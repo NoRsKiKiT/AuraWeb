@@ -59,6 +59,11 @@ struct StartPageView: View {
                             .tracking(-0.6)
                             .lineLimit(1)
                             .padding(.horizontal, 52)
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) {
+                                guard settings.doubleTapPanicAction else { return }
+                                store.triggerPanicAction()
+                            }
                     }
                     HStack(alignment: .center) {
                         if !settings.homeHeaderCentered {
@@ -67,6 +72,11 @@ struct StartPageView: View {
                                 .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText))
                                 .tracking(-0.6)
                                 .lineLimit(1)
+                                .contentShape(Rectangle())
+                                .onTapGesture(count: 2) {
+                                    guard settings.doubleTapPanicAction else { return }
+                                    store.triggerPanicAction()
+                                }
                         }
 
                         Spacer()
@@ -81,16 +91,12 @@ struct StartPageView: View {
                                     .foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.9))
                             }
                             .frame(width: 40, height: 40)
+                            .contentShape(Circle())
                         }
                         .buttonStyle(LiquidPressStyle())
                     }
                 }
                 .padding(.top, metrics.isCompact ? 10 : 18)
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) {
-                    guard settings.doubleTapPanicAction else { return }
-                    store.triggerPanicAction()
-                }
 
                 // Избранное (adaptive Safari grid)
                 VStack(alignment: .leading, spacing: 16) {

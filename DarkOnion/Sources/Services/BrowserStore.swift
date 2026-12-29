@@ -104,6 +104,7 @@ final class BrowserStore: ObservableObject {
     @Published var isSpeakingPage: Bool = false
     @Published var activeLiveTranslateHosts: Set<String> = []
     private var pendingScrollProgress: [UUID: Double] = [:]
+    private var tabsPendingScrollRestore: [UUID: String] = [:]
     var fillLoginCommand: ((String, String) -> Void)?
 
     // Isolated persistent datastore ID for Vault (`porno`) so comics keep login/chapter while isolated from regular tabs
@@ -352,6 +353,8 @@ final class BrowserStore: ObservableObject {
         let wasActive = (tab.id == activeTabID)
         let tabScope = tab.scope
         tabSnapshots.removeValue(forKey: tab.id)
+        pendingScrollProgress.removeValue(forKey: tab.id)
+        tabsPendingScrollRestore.removeValue(forKey: tab.id)
         tabs.removeAll { $0.id == tab.id }
 
         if wasActive {
@@ -392,7 +395,11 @@ final class BrowserStore: ObservableObject {
 
     func closeAllTabs(in scope: TabScope) {
         let ids = Set(tabs.filter { $0.scope == scope }.map(\.id))
-        for id in ids { tabSnapshots.removeValue(forKey: id) }
+        for id in ids {
+            tabSnapshots.removeValue(forKey: id)
+            pendingScrollProgress.removeValue(forKey: id)
+            tabsPendingScrollRestore.removeValue(forKey: id)
+        }
         tabs.removeAll { $0.scope == scope }
         MediaNowPlayingService.shared.clear()
         isLoading = false
@@ -446,6 +453,36 @@ final class BrowserStore: ObservableObject {
         openResolvedURL(targetURL, rawTitle: trimmed, inNewTab: inNewTab)
     }
 
+    static func normalizedPageKey(_ url: URL?) -> String {
+        guard let url else { return "" }
+        guard var host = url.host?.lowercased(), !host.isEmpty else {
+            return url.standardizedFileURL.path.lowercased()
+        }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        var path = url.path
+        while path.count > 1 && path.hasSuffix("/") {
+            path.removeLast()
+        }
+        let query = url.query.map { "?\($0)" } ?? ""
+        return "\(host)\(path)\(query)"
+    }
+
+    func consumePendingScrollRestore(tabID: UUID, url: URL?) -> Double? {
+        guard let expectedKey = tabsPendingScrollRestore[tabID] else { return nil }
+        let currentKey = Self.normalizedPageKey(url)
+        guard !currentKey.isEmpty, expectedKey == currentKey else {
+            tabsPendingScrollRestore.removeValue(forKey: tabID)
+            return nil
+        }
+        tabsPendingScrollRestore.removeValue(forKey: tabID)
+        guard let tab = tabs.first(where: { $0.id == tabID }),
+              tab.scrollProgress.isFinite,
+              tab.scrollProgress > 0.02 else {
+            return nil
+        }
+        return max(0.0, min(1.0, tab.scrollProgress))
+    }
+
     func openResolvedURL(_ targetURL: URL, rawTitle: String? = nil, inNewTab: Bool = false) {
         let cleanURL = AppSettings.shared.stripTrackingParams
             ? URLSanitizer.stripTrackingParameters(from: targetURL)
@@ -458,10 +495,18 @@ final class BrowserStore: ObservableObject {
         if inNewTab || activeTab == nil {
             newTab(scope: activeScope, url: cleanURL, makeActive: true)
         } else if let idx = tabs.firstIndex(where: { $0.id == activeTabID }) {
+            let tabID = tabs[idx].id
+            let oldKey = Self.normalizedPageKey(tabs[idx].url)
+            let newKey = Self.normalizedPageKey(cleanURL)
             let hadURL = tabs[idx].urlString != nil
             tabs[idx].urlString = cleanURL.absoluteString
             tabs[idx].title = cleanURL.host ?? rawTitle ?? "Aura Web"
             tabs[idx].lastAccessedAt = Date()
+            if oldKey != newKey {
+                tabs[idx].scrollProgress = 0
+                pendingScrollProgress.removeValue(forKey: tabID)
+                tabsPendingScrollRestore.removeValue(forKey: tabID)
+            }
             addressInput = cleanURL.absoluteString
             saveTabs()
             if hadURL {
@@ -473,8 +518,12 @@ final class BrowserStore: ObservableObject {
 
     func openHomePage() {
         guard let idx = tabs.firstIndex(where: { $0.id == activeTabID }) else { return }
+        let tabID = tabs[idx].id
         tabs[idx].urlString = nil
         tabs[idx].title = "Aura Web"
+        tabs[idx].scrollProgress = 0
+        pendingScrollProgress.removeValue(forKey: tabID)
+        tabsPendingScrollRestore.removeValue(forKey: tabID)
         canGoBack = false
         canGoForward = false
         isLoading = false
@@ -489,9 +538,21 @@ final class BrowserStore: ObservableObject {
         var changed = false
         if let url {
             let newURL = url.absoluteString
+            let oldKey = Self.normalizedPageKey(tabs[idx].url)
+            let newKey = Self.normalizedPageKey(url)
             if tabs[idx].urlString != newURL {
                 tabs[idx].urlString = newURL
                 changed = true
+            }
+            if !oldKey.isEmpty && oldKey != newKey {
+                if tabs[idx].scrollProgress != 0 {
+                    tabs[idx].scrollProgress = 0
+                    changed = true
+                }
+                pendingScrollProgress.removeValue(forKey: tabID)
+                if tabsPendingScrollRestore[tabID] != newKey {
+                    tabsPendingScrollRestore.removeValue(forKey: tabID)
+                }
             }
             if tabID == activeTabID && !isEditingAddress && addressInput != newURL {
                 addressInput = newURL
@@ -836,6 +897,13 @@ final class BrowserStore: ObservableObject {
             } else {
                 tabs = decoded.filter { $0.scope == .vault }
             }
+            tabsPendingScrollRestore.removeAll()
+            for tab in tabs where tab.url != nil && tab.scrollProgress.isFinite && tab.scrollProgress > 0.02 {
+                let key = Self.normalizedPageKey(tab.url)
+                if !key.isEmpty {
+                    tabsPendingScrollRestore[tab.id] = key
+                }
+            }
         }
         if let decoded = SecureCryptoBox.loadEncrypted([FavoriteItem].self, forKey: favoritesKey) {
             favorites = decoded
@@ -886,6 +954,12 @@ final class BrowserStore: ObservableObject {
         let tab = newTab(scope: activeScope, url: url, makeActive: true)
         if let idx = tabs.firstIndex(where: { $0.id == tab.id }) {
             tabs[idx].scrollProgress = item.scrollProgress
+            if item.scrollProgress.isFinite && item.scrollProgress > 0.02 {
+                let key = Self.normalizedPageKey(url)
+                if !key.isEmpty {
+                    tabsPendingScrollRestore[tab.id] = key
+                }
+            }
             saveTabs()
         }
     }

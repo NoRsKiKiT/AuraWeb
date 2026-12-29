@@ -42,7 +42,7 @@ struct TabsOverviewView: View {
     }
 
     private var visibleTabs: [TabItem] {
-        let base = store.tabs(for: selectedScope)
+        let base = store.tabs(for: selectedScope).filter { $0.url != nil }
         let q = vaultSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return base }
         let matchedTagIDs = Set(store.vaultTags.filter { $0.name.lowercased().contains(q) }.map(\.id))
@@ -273,23 +273,18 @@ struct TabsOverviewView: View {
     private var tabsScrollArea: some View {
         ScrollView(showsIndicators: false) {
             if visibleTabs.isEmpty {
-                VStack(spacing: 14) {
-                    Image(systemName: selectedScope == .incognito ? "eyeglasses" : (selectedScope == .vault ? "lock.open" : "square.on.square"))
-                        .font(.system(size: 42, weight: .light))
-                        .foregroundStyle(secondary.opacity(0.6))
-                    Text(L10n.t("Вкладок пока нет", "No open tabs"))
-                        .font(ThemePalette.uiFont(17, weight: .semibold))
-                        .foregroundStyle(primary)
-                    Text(L10n.t("Нажмите +, чтобы открыть ссылку или выполнить поиск.", "Tap + to open a link or search."))
-                        .font(ThemePalette.uiFont(13))
+                let isSearching = !vaultSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if isSearching {
+                    Text(L10n.t("Ничего не найдено", "No matches"))
+                        .font(ThemePalette.uiFont(14, weight: .medium))
                         .foregroundStyle(secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 40)
+                        .frame(maxWidth: .infinity, minHeight: 220)
+                        .contentShape(Rectangle())
+                } else {
+                    Color.clear
+                        .frame(maxWidth: .infinity, minHeight: 420)
+                        .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, minHeight: 420)
-                .padding(.top, 40)
-                .padding(.bottom, 140)
-                .contentShape(Rectangle())
             } else {
                 LazyVGrid(columns: gridColumns, spacing: 18) {
                     ForEach(visibleTabs) { tab in
@@ -444,7 +439,7 @@ struct TabsOverviewView: View {
     }
 
     private var capsuleScopeSwitcher: some View {
-        let regularCount = store.tabs(for: .regular).count
+        let regularCount = store.tabs(for: .regular).filter { $0.url != nil }.count
         let activeIdx = scopeOrder.firstIndex(of: selectedScope) ?? 1
         let labels: [String] = [
             L10n.t("Частный доступ", "Private"),

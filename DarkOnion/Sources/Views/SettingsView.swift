@@ -19,10 +19,6 @@ struct SettingsView: View {
     @State private var pendingImportURL: URL?
     @State private var showImportPassAlert = false
     @State private var importPassphrase = ""
-    @ObservedObject private var updateChecker = UpdateCheckerService.shared
-    @ObservedObject private var archive = OfflineArchiveManager.shared
-    @ObservedObject private var appleTranslation = AppleTranslationBridge.shared
-    @ObservedObject private var vaultMedia = VaultMediaStore.shared
 
     private var isLight: Bool { settings.themeMode == .light }
     private var rowBg: Color { ThemePalette.surface(mode: settings.themeMode) }
@@ -72,23 +68,67 @@ struct SettingsView: View {
 
                     HStack(spacing: 12) {
                         iosIcon("magnifyingglass", Color(hex: "007AFF"))
-                        Picker(L10n.t("Поисковик", "Search"), selection: $settings.defaultSearchEngine) {
+                        Text(L10n.t("Поисковик", "Search"))
+                            .font(ThemePalette.uiFont(15.5, weight: .regular))
+                            .foregroundStyle(textPrimary)
+                        Spacer(minLength: 8)
+                        Menu {
                             ForEach(SearchEngine.selectableSearchEngines) { eng in
-                                Text(eng.isOnion ? "\(eng.title) (.onion)" : eng.title).tag(eng)
+                                Button {
+                                    Haptics.selection()
+                                    settings.defaultSearchEngine = eng
+                                } label: {
+                                    if settings.defaultSearchEngine == eng {
+                                        Label(eng.isOnion ? "\(eng.title) (.onion)" : eng.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(eng.isOnion ? "\(eng.title) (.onion)" : eng.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(settings.defaultSearchEngine.isOnion ? "\(settings.defaultSearchEngine.title) (.onion)" : settings.defaultSearchEngine.title)
+                                    .font(ThemePalette.uiFont(14.5))
+                                    .foregroundStyle(textSecondary)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(textSecondary.opacity(0.75))
                             }
                         }
-                        .tint(textSecondary)
                     }
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
                         iosIcon("translate", Color(hex: "5856D6"))
-                        Picker(L10n.t("Перевод", "Translate"), selection: $settings.translationTarget) {
+                        Text(L10n.t("Перевод", "Translate"))
+                            .font(ThemePalette.uiFont(15.5, weight: .regular))
+                            .foregroundStyle(textPrimary)
+                        Spacer(minLength: 8)
+                        Menu {
                             ForEach(TranslationLanguage.allCases) { lang in
-                                Text(lang.title).tag(lang)
+                                Button {
+                                    Haptics.selection()
+                                    settings.translationTarget = lang
+                                } label: {
+                                    if settings.translationTarget == lang {
+                                        Label(lang.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(lang.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(settings.translationTarget.title)
+                                    .font(ThemePalette.uiFont(14.5))
+                                    .foregroundStyle(textSecondary)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(textSecondary.opacity(0.75))
                             }
                         }
-                        .tint(textSecondary)
                     }
                     .listRowBackground(rowBg)
 
@@ -116,10 +156,7 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
 
                     NavigationLink(value: SettingsRoute.mediaVault) {
-                        compactRow("faceid", Color(hex: "34C759"),
-                                   settings.neutralVaultLabel,
-                                   vaultMedia.items.isEmpty ? "Face ID" : "\(vaultMedia.photoCount) ф • \(vaultMedia.videoCount) в",
-                                   showChevron: false)
+                        VaultSettingsRow(title: settings.neutralVaultLabel, textPrimary: textPrimary, textSecondary: textSecondary)
                     }
                     .listRowBackground(rowBg)
                 }
@@ -147,9 +184,7 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
 
                     NavigationLink(value: SettingsRoute.archive) {
-                        compactRow("tray.full.fill", Color(hex: "30B0C7"),
-                                   L10n.t("Оффлайн-архив", "Offline Archive"),
-                                   "\(archive.items.count)", showChevron: false)
+                        ArchiveSettingsRow(textPrimary: textPrimary, textSecondary: textSecondary)
                     }
                     .listRowBackground(rowBg)
                 }
@@ -157,10 +192,7 @@ struct SettingsView: View {
                 // 4. Updates, About & Diagnostics
                 Section {
                     Button { showUpdatesSheet = true } label: {
-                        compactRow("arrow.down.app.fill", Color(hex: "34C759"),
-                                   L10n.t("Обновления", "Updates"),
-                                   updateChecker.hasUpdateBadge ? L10n.t("Новая версия", "New Version") : "V 1.0",
-                                   valueAccent: updateChecker.hasUpdateBadge)
+                        UpdatesSettingsRow(textPrimary: textPrimary, textSecondary: textSecondary)
                     }
                     .listRowBackground(rowBg)
 
@@ -193,7 +225,7 @@ struct SettingsView: View {
                 case .general: generalSettingsSubmenu
                 case .privacy: PrivacySettingsView(settings: settings, browser: browser)
                 case .passwords: PasswordManagerView(settings: settings, isEmbedded: true)
-                case .mediaVault: VaultMediaStorageView(mediaStore: vaultMedia, settings: settings)
+                case .mediaVault: VaultMediaStorageView(mediaStore: VaultMediaStore.shared, settings: settings)
                 case .personalization: PersonalizationView(settings: settings)
                 case .downloads: DownloadsView(settings: settings, isEmbedded: true)
                 case .history: HistoryView(store: browser, settings: settings, isEmbedded: true)
@@ -215,7 +247,7 @@ struct SettingsView: View {
                     .presentationDragIndicator(.visible)
                     .presentationCornerRadius(28)
             }
-            .sheet(isPresented: $showUpdatesSheet) { GitHubUpdatesSheet(settings: settings, tor: tor, checker: updateChecker) }
+            .sheet(isPresented: $showUpdatesSheet) { GitHubUpdatesSheet(settings: settings, tor: tor, checker: UpdateCheckerService.shared) }
             .sheet(isPresented: $showDiagnosticsSheet) {
                 NavigationStack {
                     DiagnosticsView(tor: tor, bridgeStore: bridgeStore, settings: settings)
@@ -231,12 +263,13 @@ struct SettingsView: View {
                 // Defer network check well past the sheet presentation animation so Settings opens smoothly
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 guard !Task.isCancelled else { return }
+                let checker = UpdateCheckerService.shared
                 let shouldCheck: Bool = {
-                    guard let last = updateChecker.lastCheckedAt else { return true }
+                    guard let last = checker.lastCheckedAt else { return true }
                     return Date().timeIntervalSince(last) > 300
                 }()
-                if shouldCheck && updateChecker.state != .checking {
-                    await updateChecker.checkForUpdates(useTorProxy: settings.updateCheckViaTor)
+                if shouldCheck && checker.state != .checking {
+                    await checker.checkForUpdates(useTorProxy: settings.updateCheckViaTor)
                 }
             }
         }
@@ -263,7 +296,6 @@ struct SettingsView: View {
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .strokeBorder(glowColor.opacity(0.45), lineWidth: 1.5)
                         )
-                        .shadow(color: glowColor.opacity(isLight ? 0.18 : 0.32), radius: 10, y: 4)
                     Circle()
                         .fill(torStatusDotColor)
                         .frame(width: 15, height: 15)
@@ -328,13 +360,7 @@ struct SettingsView: View {
                     Haptics.light()
                     showBridgesModal = true
                 }
-                heroActionCard(
-                    symbol: "arrow.down.app.fill",
-                    title: L10n.t("Обновл.", "Updates"),
-                    subtitle: updateChecker.hasUpdateBadge ? L10n.t("Новое!", "New!") : L10n.t("Актуально", "Latest"),
-                    accent: updateChecker.hasUpdateBadge ? Color(hex: "34C759") : Color(hex: "5856D6"),
-                    badge: updateChecker.hasUpdateBadge
-                ) {
+                UpdatesHeroActionCard(isLight: isLight, textPrimary: textPrimary, textSecondary: textSecondary) {
                     Haptics.light()
                     showUpdatesSheet = true
                 }
@@ -565,29 +591,11 @@ struct SettingsView: View {
                 .listRowBackground(rowBg)
 
                 if #available(iOS 18.0, *) {
-                    Button {
-                        Haptics.light()
-                        appleTranslation.requestLanguagePackDownload(source: "en", target: settings.translationTarget.rawValue)
-                    } label: {
-                        HStack {
-                            Text(L10n.t("Оффлайн-пакет перевода iOS", "iOS Offline Translation Pack"))
-                                .foregroundStyle(textPrimary)
-                            Spacer()
-                            if appleTranslation.isCheckingPack {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Text(appleTranslation.isPackInstalledForCurrentTarget
-                                     ? L10n.t("Установлен", "Installed")
-                                     : L10n.t("Скачать", "Download"))
-                                    .font(ThemePalette.uiFont(13.5, weight: .medium))
-                                    .foregroundStyle(appleTranslation.isPackInstalledForCurrentTarget ? Color(hex: "34C759") : Color(hex: "007AFF"))
-                            }
-                        }
-                    }
-                    .listRowBackground(rowBg)
-                    .task {
-                        await appleTranslation.refreshPackStatus(source: "en", target: settings.translationTarget.rawValue)
-                    }
+                    OfflineTranslationPackRow(
+                        targetLangCode: settings.translationTarget.rawValue,
+                        textPrimary: textPrimary,
+                        rowBg: rowBg
+                    )
                 }
             }
 
@@ -1018,5 +1026,166 @@ private struct GitHubUpdatesSheet: View {
             Text(val).font(.system(size: 13.5, design: .monospaced)).foregroundStyle(textSecondary).lineLimit(1)
         }
         .listRowBackground(rowBg)
+    }
+}
+
+private struct VaultSettingsRow: View {
+    let title: String
+    let textPrimary: Color
+    let textSecondary: Color
+    @ObservedObject private var vaultMedia = VaultMediaStore.shared
+
+    var body: some View {
+        HStack(spacing: 12) {
+            TelegramSquircleIcon(symbol: "faceid", colors: [Color(hex: "34C759")], size: 28)
+            Text(title)
+                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                .foregroundStyle(textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text(vaultMedia.items.isEmpty ? "Face ID" : "\(vaultMedia.photoCount) ф • \(vaultMedia.videoCount) в")
+                .font(ThemePalette.uiFont(14.5))
+                .foregroundStyle(textSecondary)
+                .lineLimit(1)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+private struct ArchiveSettingsRow: View {
+    let textPrimary: Color
+    let textSecondary: Color
+    @ObservedObject private var archive = OfflineArchiveManager.shared
+
+    var body: some View {
+        HStack(spacing: 12) {
+            TelegramSquircleIcon(symbol: "tray.full.fill", colors: [Color(hex: "30B0C7")], size: 28)
+            Text(L10n.t("Оффлайн-архив", "Offline Archive"))
+                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                .foregroundStyle(textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text("\(archive.items.count)")
+                .font(ThemePalette.uiFont(14.5))
+                .foregroundStyle(textSecondary)
+                .lineLimit(1)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+private struct UpdatesSettingsRow: View {
+    let textPrimary: Color
+    let textSecondary: Color
+    @ObservedObject private var updateChecker = UpdateCheckerService.shared
+
+    var body: some View {
+        let hasBadge = updateChecker.hasUpdateBadge
+        HStack(spacing: 12) {
+            TelegramSquircleIcon(symbol: "arrow.down.app.fill", colors: [Color(hex: "34C759")], size: 28)
+            Text(L10n.t("Обновления", "Updates"))
+                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                .foregroundStyle(textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if hasBadge {
+                Text(L10n.t("Новая версия", "New Version"))
+                    .font(ThemePalette.uiFont(11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(Color(hex: "34C759")))
+            } else {
+                Text("V 1.0")
+                    .font(ThemePalette.uiFont(14.5))
+                    .foregroundStyle(textSecondary)
+                    .lineLimit(1)
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary.opacity(0.45))
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+private struct UpdatesHeroActionCard: View {
+    let isLight: Bool
+    let textPrimary: Color
+    let textSecondary: Color
+    let action: () -> Void
+    @ObservedObject private var updateChecker = UpdateCheckerService.shared
+
+    var body: some View {
+        let badge = updateChecker.hasUpdateBadge
+        let accent = badge ? Color(hex: "34C759") : Color(hex: "5856D6")
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(accent.opacity(isLight ? 0.14 : 0.22))
+                            .frame(width: 30, height: 30)
+                        Image(systemName: "arrow.down.app.fill")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
+                    Spacer()
+                    if badge {
+                        Circle().fill(Color(hex: "34C759")).frame(width: 8, height: 8)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(L10n.t("Обновл.", "Updates"))
+                        .font(ThemePalette.uiFont(13, weight: .bold))
+                        .foregroundStyle(textPrimary)
+                        .lineLimit(1)
+                    Text(badge ? L10n.t("Новое!", "New!") : L10n.t("Актуально", "Latest"))
+                        .font(ThemePalette.uiFont(10.5, weight: .medium))
+                        .foregroundStyle(badge ? Color(hex: "34C759") : textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(isLight ? Color.black.opacity(0.035) : Color.white.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+        }
+        .buttonStyle(LiquidPressStyle())
+    }
+}
+
+@available(iOS 18.0, *)
+private struct OfflineTranslationPackRow: View {
+    let targetLangCode: String
+    let textPrimary: Color
+    let rowBg: Color
+    @ObservedObject private var appleTranslation = AppleTranslationBridge.shared
+
+    var body: some View {
+        Button {
+            Haptics.light()
+            appleTranslation.requestLanguagePackDownload(source: "en", target: targetLangCode)
+        } label: {
+            HStack {
+                Text(L10n.t("Оффлайн-пакет перевода iOS", "iOS Offline Translation Pack"))
+                    .foregroundStyle(textPrimary)
+                Spacer()
+                if appleTranslation.isCheckingPack {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text(appleTranslation.isPackInstalledForCurrentTarget
+                         ? L10n.t("Установлен", "Installed")
+                         : L10n.t("Скачать", "Download"))
+                        .font(ThemePalette.uiFont(13.5, weight: .medium))
+                        .foregroundStyle(appleTranslation.isPackInstalledForCurrentTarget ? Color(hex: "34C759") : Color(hex: "007AFF"))
+                }
+            }
+        }
+        .listRowBackground(rowBg)
+        .task {
+            await appleTranslation.refreshPackStatus(source: "en", target: targetLangCode)
+        }
     }
 }

@@ -582,6 +582,7 @@ struct WebViewContainer: UIViewRepresentable {
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             if !parent.store.isEditingAddress,
+               (scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating),
                let tabID = currentTabID,
                tabID == parent.store.activeTabID {
                 let inset = scrollView.adjustedContentInset
@@ -944,14 +945,11 @@ struct WebViewContainer: UIViewRepresentable {
                         }
                     }
                 }
-                // Restore comic / Read Later scroll position softly for this tab
+                // Restore scroll position once for session-restored or Read Later tabs only
                 if self.parent.settings.restoreScrollPosition,
                    let tabID = self.currentTabID,
-                   let tab = self.parent.store.tabs.first(where: { $0.id == tabID }),
-                   tab.scrollProgress.isFinite,
-                   tab.scrollProgress > 0.02 {
-                    let clamped = max(0.0, min(1.0, tab.scrollProgress))
-                    let js = "setTimeout(function(){ var maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight); window.scrollTo(0, maxY * \(clamped)); }, 250);"
+                   let clamped = self.parent.store.consumePendingScrollRestore(tabID: tabID, url: webView.url) {
+                    let js = "setTimeout(function(){ if (!location.hash && window.scrollY < 40) { var maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight); if (maxY > 80) window.scrollTo(0, maxY * \(clamped)); } }, 250);"
                     webView.evaluateJavaScript(js, completionHandler: nil)
                 }
                 if let tabID = self.currentTabID, !(self.parent.tab.scope == .vault && self.parent.settings.vaultBlurPreviews) {
