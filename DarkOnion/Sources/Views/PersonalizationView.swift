@@ -31,9 +31,47 @@ struct PersonalizationView: View {
     var body: some View {
         VStack(spacing: 12) {
             // Pinned Preview & Tab Switcher OUTSIDE ScrollView -> instant 100% reliable first-tap response!
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 compactLivePreview
                 tabSwitcher
+                NavigationLink {
+                    WidgetCustomizationView(settings: settings)
+                } label: {
+                    HStack(spacing: 10) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(accent.opacity(0.18))
+                                .frame(width: 28, height: 28)
+                            Image(systemName: "square.grid.2x2.fill")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(accent)
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(L10n.t("Виджеты", "Widgets"))
+                                .font(ThemePalette.uiFont(14, weight: .semibold))
+                                .foregroundStyle(textPrimary)
+                            Text(L10n.t("3 размера • настройка показаний и стиля", "3 sizes • metrics & style"))
+                                .font(ThemePalette.uiFont(11.5))
+                                .foregroundStyle(textSecondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(textSecondary.opacity(0.75))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(cardBg)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(borderCol, lineWidth: 0.7)
+                            )
+                    )
+                }
+                .buttonStyle(FastCardPressStyle())
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)

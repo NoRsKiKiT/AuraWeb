@@ -2,416 +2,430 @@ import WidgetKit
 import SwiftUI
 import ActivityKit
 
-// MARK: - Shared Widget Palette (Matches Aura Web Unified Slate-Navy Design)
+// MARK: - Timeline Provider (Reads shared App Group snapshot when available)
 
-private enum AuraWidgetPalette {
-    static let background = LinearGradient(
-        colors: [Color(red: 0.04, green: 0.06, blue: 0.10), Color(red: 0.07, green: 0.10, blue: 0.16)],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
-    static let cardFill = Color.white.opacity(0.08)
-    static let cardBorder = Color.white.opacity(0.12)
-    static let accent = Color(red: 0.04, green: 0.52, blue: 1.0)
-    static let green = Color(red: 0.19, green: 0.82, blue: 0.35)
-    static let textPrimary = Color.white
-    static let textSecondary = Color(red: 0.60, green: 0.65, blue: 0.72)
-}
-
-// MARK: - Timeline Entries & Provider
-
-struct AuraWidgetEntry: TimelineEntry {
+struct AuraLiveWidgetEntry: TimelineEntry {
     let date: Date
+    let config: AuraWidgetConfig
+    let snapshot: AuraWidgetSnapshot
 }
 
-struct AuraStaticProvider: TimelineProvider {
-    func placeholder(in context: Context) -> AuraWidgetEntry { AuraWidgetEntry(date: .now) }
-    func getSnapshot(in context: Context, completion: @escaping (AuraWidgetEntry) -> Void) {
-        completion(AuraWidgetEntry(date: .now))
+struct AuraLiveWidgetProvider: TimelineProvider {
+    func placeholder(in context: Context) -> AuraLiveWidgetEntry {
+        AuraLiveWidgetEntry(
+            date: .now,
+            config: .default,
+            snapshot: AuraWidgetSnapshot(
+                torConnected: true,
+                torConnecting: false,
+                torStatusText: "Tor ON",
+                transportLabel: "WebTunnel",
+                pingMs: 142,
+                blockedCount: 38,
+                exitIP: "185.220.100.x",
+                openTabsCount: 4
+            )
+        )
     }
-    func getTimeline(in context: Context, completion: @escaping (Timeline<AuraWidgetEntry>) -> Void) {
-        let next = Calendar.current.date(byAdding: .hour, value: 6, to: .now) ?? .now
-        completion(Timeline(entries: [AuraWidgetEntry(date: .now)], policy: .after(next)))
+
+    func getSnapshot(in context: Context, completion: @escaping (AuraLiveWidgetEntry) -> Void) {
+        completion(makeCurrentEntry())
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<AuraLiveWidgetEntry>) -> Void) {
+        let entry = makeCurrentEntry()
+        let next = Calendar.current.date(byAdding: .minute, value: 15, to: .now) ?? .now
+        completion(Timeline(entries: [entry], policy: .after(next)))
+    }
+
+    private func makeCurrentEntry() -> AuraLiveWidgetEntry {
+        let cfg = AuraWidgetBridge.loadConfig()
+        let snap = AuraWidgetBridge.loadSnapshot()
+        return AuraLiveWidgetEntry(date: .now, config: cfg, snapshot: snap)
     }
 }
 
-// MARK: - Q20 #1: Quick Search Widget (Быстрый поиск + Голос)
+// MARK: - Exactly 3 Home Screen Widget Sizes: Square (Small), Medium, Large
 
-struct QuickSearchWidgetView: View {
-    var entry: AuraStaticProvider.Entry
+struct AuraMultiSizeWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    var entry: AuraLiveWidgetEntry
+
+    private var cfg: AuraWidgetConfig { entry.config }
+    private var snap: AuraWidgetSnapshot { entry.snapshot }
+    private var accent: Color { cfg.style.accentColor }
+    private var green: Color { Color(red: 0.19, green: 0.82, blue: 0.45) }
+    private var textSecondary: Color { Color(red: 0.62, green: 0.68, blue: 0.76) }
+    private var isSharedLive: Bool { AuraWidgetBridge.isAppGroupShared }
+
+    private var statusColor: Color {
+        if snap.torConnected { return green }
+        if snap.torConnecting { return Color(red: 0.98, green: 0.75, blue: 0.14) }
+        return textSecondary
+    }
+
+    private var pingLabel: String {
+        snap.pingMs > 0 ? "\(snap.pingMs) мс" : (isSharedLive ? "—" : "Live")
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "globe.americas.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(AuraWidgetPalette.accent)
-                Text("Aura Web")
-                    .font(.system(size: 13.5, weight: .bold))
-                    .foregroundStyle(AuraWidgetPalette.textPrimary)
+        Group {
+            switch family {
+            case .systemSmall:
+                smallSquareView
+            case .systemMedium:
+                mediumView
+            case .systemLarge:
+                largeView
+            default:
+                mediumView
+            }
+        }
+        .containerBackground(cfg.style.backgroundGradient, for: .widget)
+    }
+
+    // 1) Square (systemSmall)
+    private var smallSquareView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(statusColor.opacity(0.18))
+                        .frame(width: 32, height: 32)
+                    Image(systemName: snap.torConnected ? "checkmark.shield.fill" : "shield.lefthalf.filled")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(statusColor)
+                }
                 Spacer()
-                Link(destination: URL(string: "darkonion://tor-open")!) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "shield.lefthalf.filled")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text("Tor")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(AuraWidgetPalette.green)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
-                    .background(Capsule().fill(AuraWidgetPalette.green.opacity(0.16)))
+                if cfg.showPing {
+                    Text(pingLabel)
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(snap.torConnected ? green : textSecondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(Color.white.opacity(0.09)))
                 }
             }
 
-            HStack(spacing: 8) {
-                Link(destination: URL(string: "darkonion://search")!) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(AuraWidgetPalette.textSecondary)
-                        Text("Поиск или адрес сайта…")
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(AuraWidgetPalette.textSecondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(AuraWidgetPalette.cardFill)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                    .strokeBorder(AuraWidgetPalette.cardBorder, lineWidth: 0.7)
-                            )
-                    )
-                }
+            Spacer(minLength: 2)
 
-                Link(destination: URL(string: "darkonion://voice")!) {
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 39, height: 39)
-                        .background(
-                            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                .fill(AuraWidgetPalette.accent)
-                        )
-                }
+            if cfg.showTorStatus {
+                Text(snap.torConnected ? "Tor ON" : (snap.torConnecting ? "Запуск…" : "Aura Web"))
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
             }
 
-            HStack(spacing: 8) {
-                widgetChip("Tor ON/OFF", symbol: "power", url: "darkonion://tor-toggle", tint: AuraWidgetPalette.green)
-                widgetChip("Новый IP", symbol: "arrow.triangle.2.circlepath", url: "darkonion://tor-new-circuit", tint: AuraWidgetPalette.accent)
-                widgetChip("Защита", symbol: "checkmark.shield.fill", url: "darkonion://privacy", tint: .orange)
+            if cfg.showBlockedCount {
+                HStack(spacing: 4) {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(accent)
+                    Text(isSharedLive || snap.blockedCount > 0 ? "Блок: \(snap.blockedCount)" : "Aura Block")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(textSecondary)
+                        .lineLimit(1)
+                }
+            } else if cfg.showTransport {
+                Text(snap.transportLabel)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(textSecondary)
+                    .lineLimit(1)
+            }
+
+            if cfg.showTabCount {
+                Text("Вкладок: \(snap.openTabsCount)")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(textSecondary.opacity(0.85))
             }
         }
         .padding(13)
-        .containerBackground(AuraWidgetPalette.background, for: .widget)
-        .widgetURL(URL(string: "darkonion://search"))
+        .widgetURL(URL(string: "darkonion://tor-open"))
     }
 
-    private func widgetChip(_ title: String, symbol: String, url: String, tint: Color) -> some View {
-        Link(destination: URL(string: url)!) {
-            HStack(spacing: 4) {
+    // 2) Medium Rectangle (systemMedium)
+    private var mediumView: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 9, height: 9)
+                    Text(cfg.showTorStatus ? snap.torStatusText : "Aura Web")
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                Spacer()
+                if cfg.showPing {
+                    metricPill(label: pingLabel, tint: snap.torConnected ? green : textSecondary)
+                }
+                if cfg.showTabCount {
+                    metricPill(label: "\(snap.openTabsCount) вкл.", tint: accent)
+                }
+            }
+
+            HStack(spacing: 8) {
+                if cfg.showBlockedCount {
+                    statTile(
+                        title: "Aura Block",
+                        value: isSharedLive || snap.blockedCount > 0 ? "\(snap.blockedCount)" : "ON",
+                        symbol: "checkmark.shield.fill",
+                        tint: accent
+                    )
+                }
+                if cfg.showTransport {
+                    statTile(
+                        title: "Транспорт",
+                        value: snap.transportLabel,
+                        symbol: "antenna.radiowaves.left.and.right",
+                        tint: statusColor
+                    )
+                }
+                if cfg.showExitIP {
+                    statTile(
+                        title: "Выход",
+                        value: snap.exitIP,
+                        symbol: "globe",
+                        tint: .cyan
+                    )
+                }
+            }
+
+            if cfg.showSearchBar || cfg.showQuickActions {
+                HStack(spacing: 8) {
+                    if cfg.showSearchBar {
+                        Link(destination: URL(string: "darkonion://search")!) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(textSecondary)
+                                Text("Поиск в Aura Web…")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(textSecondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.08)))
+                        }
+                    }
+                    if cfg.showQuickActions {
+                        Link(destination: URL(string: "darkonion://tor-new-circuit")!) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, height: 30)
+                                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(accent.opacity(0.85)))
+                        }
+                        Link(destination: URL(string: "darkonion://tor-toggle")!) {
+                            Image(systemName: "power")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundStyle(snap.torConnected ? .black : .white)
+                                .frame(width: 34, height: 30)
+                                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(snap.torConnected ? green : Color.white.opacity(0.14)))
+                        }
+                    }
+                }
+            }
+        }
+        .padding(13)
+        .widgetURL(URL(string: "darkonion://tor-open"))
+    }
+
+    // 3) Large Dashboard (systemLarge)
+    private var largeView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Header
+            HStack {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(accent.opacity(0.22))
+                            .frame(width: 40, height: 40)
+                        Text("A")
+                            .font(.system(size: 20, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Aura Web")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(.white)
+                        Text(cfg.showTorStatus ? snap.torStatusText : "Приватный браузер")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(statusColor)
+                    }
+                }
+                Spacer()
+                Link(destination: URL(string: "darkonion://tor-toggle")!) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "power")
+                        Text(snap.torConnected ? "ON" : "OFF")
+                    }
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(snap.torConnected ? .black : .white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(snap.torConnected ? green : Color.white.opacity(0.14)))
+                }
+            }
+
+            // Live Metrics Grid
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                if cfg.showPing {
+                    largeMetricCard(title: "Пинг Tor", value: pingLabel, symbol: "waveform.path.ecg", tint: snap.torConnected ? green : textSecondary)
+                }
+                if cfg.showBlockedCount {
+                    largeMetricCard(title: "Aura Block", value: isSharedLive || snap.blockedCount > 0 ? "\(snap.blockedCount)" : "ON", symbol: "checkmark.shield.fill", tint: accent)
+                }
+                if cfg.showTransport {
+                    largeMetricCard(title: "Транспорт", value: snap.transportLabel, symbol: "antenna.radiowaves.left.and.right", tint: statusColor)
+                }
+                if cfg.showTabCount {
+                    largeMetricCard(title: "Вкладки", value: "\(snap.openTabsCount)", symbol: "square.on.square", tint: .cyan)
+                }
+            }
+
+            if cfg.showExitIP {
+                HStack(spacing: 8) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.cyan)
+                    Text("Выходной IP:")
+                        .font(.system(size: 12))
+                        .foregroundStyle(textSecondary)
+                    Text(snap.exitIP)
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.07)))
+            }
+
+            if cfg.showSearchBar {
+                HStack(spacing: 8) {
+                    Link(destination: URL(string: "darkonion://search")!) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(textSecondary)
+                            Text("Поиск в Aura Web или .onion…")
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(textSecondary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 40)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.08)))
+                    }
+                    Link(destination: URL(string: "darkonion://voice")!) {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(accent))
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            if cfg.showQuickActions {
+                HStack(spacing: 8) {
+                    actionChip("Новый IP", symbol: "arrow.triangle.2.circlepath", url: "darkonion://tor-new-circuit", tint: accent)
+                    actionChip("Защита", symbol: "shield.checkered", url: "darkonion://privacy", tint: green)
+                    actionChip("Tor", symbol: "slider.horizontal.3", url: "darkonion://tor-open", tint: .orange)
+                }
+            }
+        }
+        .padding(15)
+        .widgetURL(URL(string: "darkonion://tor-open"))
+    }
+
+    private func metricPill(label: String, tint: Color) -> some View {
+        Text(label)
+            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(tint.opacity(0.16)))
+    }
+
+    private func statTile(title: String, value: String, symbol: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(tint)
+            Text(value)
+                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Text(title)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(textSecondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.white.opacity(0.07)))
+    }
+
+    private func largeMetricCard(title: String, value: String, symbol: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
                 Image(systemName: symbol)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(tint)
+                Spacer()
+            }
+            Text(value)
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(textSecondary)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.07)))
+    }
+
+    private func actionChip(_ title: String, symbol: String, url: String, tint: Color) -> some View {
+        Link(destination: URL(string: url)!) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(tint)
                 Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(AuraWidgetPalette.textPrimary)
-                    .lineLimit(1)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(AuraWidgetPalette.cardFill)
-            )
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.white.opacity(0.08)))
         }
     }
 }
 
-struct QuickSearchWidget: Widget {
-    let kind = "QuickSearchWidget"
-
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: AuraStaticProvider()) { entry in
-            QuickSearchWidgetView(entry: entry)
-        }
-        .configurationDisplayName("Быстрый поиск")
-        .description("Строка поиска Aura Web, голосовой ввод и быстрые команды Tor.")
-        .supportedFamilies([.systemMedium])
-    }
-}
-
-// MARK: - Q20 #2: Tor Status & Controls Widget (Статус Tor и управление)
-
-struct TorWidgetView: View {
-    @Environment(\.widgetFamily) private var family
-    var entry: AuraStaticProvider.Entry
-
-    var body: some View {
-        if family == .systemSmall {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(AuraWidgetPalette.green.opacity(0.18))
-                            .frame(width: 34, height: 34)
-                        Image(systemName: "shield.lefthalf.filled")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(AuraWidgetPalette.green)
-                    }
-                    Spacer()
-                    Text("TOR")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(AuraWidgetPalette.textSecondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2.5)
-                        .background(Capsule().fill(Color.white.opacity(0.10)))
-                }
-                Spacer(minLength: 4)
-                Text("Aura Web")
-                    .font(.system(size: 15.5, weight: .bold))
-                    .foregroundStyle(AuraWidgetPalette.textPrimary)
-                Text("Запуск / переключение")
-                    .font(.system(size: 11))
-                    .foregroundStyle(AuraWidgetPalette.textSecondary)
-                    .lineLimit(1)
-            }
-            .padding(14)
-            .containerBackground(AuraWidgetPalette.background, for: .widget)
-            .widgetURL(URL(string: "darkonion://tor-toggle"))
-        } else {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "shield.lefthalf.filled")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(AuraWidgetPalette.green)
-                        Text("Tor • Aura Web")
-                            .font(.system(size: 14.5, weight: .bold))
-                            .foregroundStyle(AuraWidgetPalette.textPrimary)
-                    }
-                    Text("Управление каналом и цепочками без захода в настройки.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(AuraWidgetPalette.textSecondary)
-                        .lineLimit(2)
-                    Spacer(minLength: 2)
-                    Text("Живой пинг — в Dynamic Island")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(AuraWidgetPalette.textSecondary.opacity(0.85))
-                }
-                VStack(spacing: 8) {
-                    Link(destination: URL(string: "darkonion://tor-toggle")!) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "power")
-                            Text("ON/OFF")
-                        }
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.black)
-                        .frame(width: 104, height: 34)
-                        .background(Capsule().fill(AuraWidgetPalette.green))
-                    }
-                    Link(destination: URL(string: "darkonion://tor-new-circuit")!) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                            Text("Новый IP")
-                        }
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 104, height: 32)
-                        .background(Capsule().fill(AuraWidgetPalette.accent.opacity(0.28)))
-                        .overlay(Capsule().strokeBorder(AuraWidgetPalette.accent.opacity(0.55), lineWidth: 0.7))
-                    }
-                    Link(destination: URL(string: "darkonion://tor-open")!) {
-                        Text("Управление")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(AuraWidgetPalette.textSecondary)
-                    }
-                }
-            }
-            .padding(14)
-            .containerBackground(AuraWidgetPalette.background, for: .widget)
-            .widgetURL(URL(string: "darkonion://tor-open"))
-        }
-    }
-}
-
-struct DarkOnionHomeWidget: Widget {
+struct AuraStatusWidget: Widget {
     let kind = "DarkOnionHomeWidget"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: AuraStaticProvider()) { entry in
-            TorWidgetView(entry: entry)
+        StaticConfiguration(kind: kind, provider: AuraLiveWidgetProvider()) { entry in
+            AuraMultiSizeWidgetView(entry: entry)
         }
-        .configurationDisplayName("Статус Tor и управление")
-        .description("Быстрое включение Tor, смена IP-цепочки и переход к мостам.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .configurationDisplayName("Aura Web")
+        .description("3 размера (квадрат, средний, большой) — настраивается в Персонализации → Виджеты.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 
-// MARK: - Q20 #4: Aura Block Shield Widget (Счётчик Aura Block)
-
-struct AuraBlockWidgetView: View {
-    @Environment(\.widgetFamily) private var family
-    var entry: AuraStaticProvider.Entry
-
-    private let bars: [CGFloat] = [0.38, 0.62, 0.48, 0.85, 0.72, 0.94, 0.68]
-
-    var body: some View {
-        if family == .systemSmall {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: "checkmark.shield.fill")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(AuraWidgetPalette.accent)
-                    Spacer()
-                    Text("ON")
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(AuraWidgetPalette.green)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(AuraWidgetPalette.green.opacity(0.16)))
-                }
-                miniBarChart(maxHeight: 28).frame(height: 28)
-                Text("Aura Block")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(AuraWidgetPalette.textPrimary)
-                Text("Трекеры и окна")
-                    .font(.system(size: 11))
-                    .foregroundStyle(AuraWidgetPalette.textSecondary)
-                    .lineLimit(1)
-            }
-            .padding(14)
-            .containerBackground(AuraWidgetPalette.background, for: .widget)
-            .widgetURL(URL(string: "darkonion://privacy"))
-        } else {
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "checkmark.shield.fill")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(AuraWidgetPalette.accent)
-                        Text("Aura Block")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(AuraWidgetPalette.textPrimary)
-                    }
-                    Text("Блокировка рекламы, попапов, трекеров и редиректов.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(AuraWidgetPalette.textSecondary)
-                        .lineLimit(2)
-                    Spacer(minLength: 2)
-                    Text("Нажмите, чтобы открыть отчёт")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(AuraWidgetPalette.accent)
-                }
-                VStack(alignment: .trailing, spacing: 8) {
-                    Text("ЗАЩИТА")
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(AuraWidgetPalette.green)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(AuraWidgetPalette.green.opacity(0.16)))
-                    miniBarChart(maxHeight: 48)
-                        .frame(width: 96, height: 48)
-                }
-            }
-            .padding(14)
-            .containerBackground(AuraWidgetPalette.background, for: .widget)
-            .widgetURL(URL(string: "darkonion://privacy"))
-        }
-    }
-
-    private func miniBarChart(maxHeight: CGFloat) -> some View {
-        HStack(alignment: .bottom, spacing: 5) {
-            ForEach(Array(bars.enumerated()), id: \.offset) { idx, ratio in
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(AuraWidgetPalette.accent.opacity(idx == 5 ? 1.0 : 0.38))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: max(6, ratio * maxHeight))
-            }
-        }
-    }
-}
-
-struct AuraBlockWidget: Widget {
-    let kind = "AuraBlockWidget"
-
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: AuraStaticProvider()) { entry in
-            AuraBlockWidgetView(entry: entry)
-        }
-        .configurationDisplayName("Aura Block")
-        .description("Быстрый переход к щиту и отчёту блокировщика рекламы и трекеров.")
-        .supportedFamilies([.systemSmall, .systemMedium])
-    }
-}
-
-// MARK: - Q20 #6: Lock Screen Widgets (Экран блокировки)
-
-struct AuraLockScreenWidgetView: View {
-    @Environment(\.widgetFamily) private var family
-    var entry: AuraStaticProvider.Entry
-
-    var body: some View {
-        switch family {
-        case .accessoryCircular:
-            ZStack {
-                AccessoryWidgetBackground()
-                VStack(spacing: 1) {
-                    Image(systemName: "shield.lefthalf.filled")
-                        .font(.system(size: 18, weight: .semibold))
-                    Text("TOR")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                }
-            }
-            .containerBackground(.clear, for: .widget)
-            .widgetURL(URL(string: "darkonion://tor-toggle"))
-
-        case .accessoryRectangular:
-            HStack(spacing: 8) {
-                Image(systemName: "shield.lefthalf.filled")
-                    .font(.system(size: 20, weight: .semibold))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Aura Web")
-                        .font(.system(size: 13.5, weight: .bold))
-                    Text("Tor ON/OFF • Поиск")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .containerBackground(.clear, for: .widget)
-            .widgetURL(URL(string: "darkonion://tor-toggle"))
-
-        case .accessoryInline:
-            Label("Aura Web • Tor", systemImage: "shield.lefthalf.filled")
-                .containerBackground(.clear, for: .widget)
-                .widgetURL(URL(string: "darkonion://tor-open"))
-
-        default:
-            Image(systemName: "shield.lefthalf.filled")
-                .containerBackground(.clear, for: .widget)
-        }
-    }
-}
-
-struct AuraLockScreenWidget: Widget {
-    let kind = "AuraLockScreenWidget"
-
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: AuraStaticProvider()) { entry in
-            AuraLockScreenWidgetView(entry: entry)
-        }
-        .configurationDisplayName("Aura Web • Экран блокировки")
-        .description("Мгновенный запуск Aura Web и переключатель Tor прямо с экрана блокировки.")
-        .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline])
-    }
-}
-
-// MARK: - Live Activity & Interactive Dynamic Island (iPhone 14 Pro – 17 Pro Max, Lock Screen on iPhone 12+)
+// MARK: - Real-Time Live Activity & Dynamic Island (Works even on free Sideloadly!)
 
 struct DarkOnionLiveActivity: Widget {
     var body: some WidgetConfiguration {
@@ -428,9 +442,9 @@ struct DarkOnionLiveActivity: Widget {
                     Text(context.state.statusText)
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(.white)
-                    Text("\(context.state.transportLabel) • \(context.state.isConnected ? "\(context.state.latencyMs) мс" : "\(context.state.progress)%")")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.72))
+                    Text("\(context.state.transportLabel) • \(context.state.isConnected ? "\(context.state.latencyMs) мс" : "\(context.state.progress)%") • Блок \(context.state.blockedCount)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white.opacity(0.76))
                 }
                 Spacer()
                 Link(destination: URL(string: "darkonion://tor-new-circuit")!) {
@@ -442,7 +456,7 @@ struct DarkOnionLiveActivity: Widget {
                 }
             }
             .padding(14)
-            .activityBackgroundTint(Color.black)
+            .activityBackgroundTint(Color(red: 0.04, green: 0.06, blue: 0.10))
             .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
@@ -466,17 +480,13 @@ struct DarkOnionLiveActivity: Widget {
                                 .tint(.green)
                         }
                         HStack {
-                            Text(context.state.transportLabel)
-                                .font(.system(size: 12))
+                            Text("\(context.state.transportLabel) • Блок: \(context.state.blockedCount) • Вкл: \(context.state.openTabsCount)")
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            Link("Новая цепочка", destination: URL(string: "darkonion://tor-new-circuit")!)
+                            Link("Новый IP", destination: URL(string: "darkonion://tor-new-circuit")!)
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(.green)
-                            Link("Управление", destination: URL(string: "darkonion://tor-open")!)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.leading, 8)
                         }
                     }
                 }
@@ -499,10 +509,7 @@ struct DarkOnionLiveActivity: Widget {
 @main
 struct DarkOnionWidgetsBundle: WidgetBundle {
     var body: some Widget {
-        QuickSearchWidget()
-        DarkOnionHomeWidget()
-        AuraBlockWidget()
-        AuraLockScreenWidget()
+        AuraStatusWidget()
         DarkOnionLiveActivity()
     }
 }

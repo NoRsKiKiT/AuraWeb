@@ -53,9 +53,9 @@ final class BrowserStore: ObservableObject {
     @Published var showReaderMode: Bool = false
     @Published var readerTitle: String = ""
     @Published var readerBlocks: [String] = []
-    @Published var showComicReader: Bool = false
-    @Published var comicReaderImages: [String] = []
     @Published var isHideElementMode: Bool = false
+    @Published var hideElementsHiddenCount: Int = 0
+    @Published var shieldPulseSeq: Int = 0
     @Published var showOfflineArchive: Bool = false
     @Published var showVideoDownloader: Bool = false
     @Published var showQRScanner: Bool = false
@@ -85,8 +85,8 @@ final class BrowserStore: ObservableObject {
     var navigateCommand: ((URL) -> Void)?
     var findCommand: ((String, Bool) -> Void)?
     var extractReaderCommand: ((@escaping (String, [String]) -> Void) -> Void)?
-    var extractComicImagesCommand: ((@escaping ([String]) -> Void) -> Void)?
     var setHideElementModeCommand: ((Bool) -> Void)?
+    var finishHideElementsCommand: ((Bool) -> Void)?
     var saveOfflineArchiveCommand: (() -> Void)?
     var fetchCookiesForURLCommand: ((URL, @escaping (String?, String?, String?) -> Void) -> Void)?
     var videoSeekCommand: ((Double) -> Void)?

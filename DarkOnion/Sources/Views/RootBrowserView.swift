@@ -258,16 +258,6 @@ struct RootBrowserView: View {
         }
         .sheet(isPresented: $store.showSiteSecurity) { SiteSecuritySheet(store: store, tor: tor) }
         .sheet(isPresented: $store.showReaderMode) { ReaderModeView(title: store.readerTitle, blocks: store.readerBlocks) }
-        .fullScreenCover(isPresented: $store.showComicReader) {
-            ComicReaderView(
-                urls: store.comicReaderImages,
-                pageTitle: store.activeTab?.title ?? "",
-                referer: store.activeTab?.urlString,
-                useTor: tor.phase.isConnected,
-                initialTranslate: store.isPageTranslated,
-                settings: settings
-            )
-        }
         .sheet(isPresented: $store.showOfflineArchive) { OfflineArchiveView(store: store, settings: settings) }
         .sheet(isPresented: $store.showVideoDownloader) { VideoDownloaderSheet(store: store, tor: tor, settings: settings) }
         .sheet(isPresented: $store.showQRScanner) {
@@ -687,19 +677,7 @@ struct RootBrowserView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 5)
-                        // Q11: Fullscreen Vertical Comic Reader right below Translate
-                        safariShieldRow("rectangle.stack.fill", L10n.t("Читалка комиксов", "Comic Reader"), fg: fg) {
-                            closeShieldMenu()
-                            store.extractComicImagesCommand? { urls in
-                                if urls.isEmpty {
-                                    store.showToast(L10n.t("Подходящие картинки не найдены", "No comic images found"), symbol: "photo.on.rectangle.angled", style: .warning)
-                                } else {
-                                    store.comicReaderImages = urls
-                                    store.showComicReader = true
-                                }
-                            }
-                        }
-                        // Q15: Temporary Safari-style Hide Elements (restores on reload!)
+                        // Temporary Safari-style Hide Elements (restores on reload or X cancel)
                         safariShieldRow(
                             "eye.slash.circle",
                             store.isHideElementMode
@@ -709,11 +687,18 @@ struct RootBrowserView: View {
                             fg: fg
                         ) {
                             let next = !store.isHideElementMode
-                            store.isHideElementMode = next
                             closeShieldMenu()
-                            store.setHideElementModeCommand?(next)
                             if next {
-                                store.showToast(L10n.t("Нажмите на любой элемент на сайте", "Tap any element to hide it"), symbol: "eye.slash", style: .info)
+                                store.hideElementsHiddenCount = 0
+                                withAnimation(Motion.smooth(reduced: settings.reducedMotionOverride)) {
+                                    store.isHideElementMode = true
+                                }
+                                store.setHideElementModeCommand?(true)
+                            } else {
+                                store.finishHideElementsCommand?(true)
+                                withAnimation(Motion.smooth(reduced: settings.reducedMotionOverride)) {
+                                    store.isHideElementMode = false
+                                }
                             }
                         }
 

@@ -4,6 +4,7 @@ import Network
 import CFNetwork
 import Darwin
 import ActivityKit
+import WidgetKit
 @preconcurrency import CTor
 import IPtProxy
 
@@ -35,6 +36,7 @@ final class TorManager: ObservableObject {
     @Published private(set) var lastSpeedTest: TorSpeedTestResult?
     @Published private(set) var connectedSince: Date?
     @Published private(set) var torExitCheckStatus: String = ""
+    @Published private(set) var lastExitIP: String = ""
     @Published private(set) var isVerifyingExit: Bool = false
 
     private var torThread: TorThread?
@@ -63,6 +65,8 @@ final class TorManager: ObservableObject {
     private var attemptedBridges: [TorBridge] = []
     private var failoverAttempts = 0
     private var liveActivity: Activity<TorActivityAttributes>?
+    private var lastWidgetReloadAt: Date = .distantPast
+    private var lastLiveActivityPushAt: Date = .distantPast
 
     private let deadVPNInterfaceKey = "DarkOnion.DeadVPNDirectIface"
     private let deadVPNTimestampKey = "DarkOnion.DeadVPNDirectAt"
@@ -499,10 +503,14 @@ final class TorManager: ObservableObject {
             options.setObject("1", forKey: "ClientPreferIPv6ORPort" as NSString)
         }
         options.setObject("1", forKey: "UseEntryGuards" as NSString)
-        options.setObject("2", forKey: "NumEntryGuards" as NSString)
+        options.setObject("3", forKey: "NumEntryGuards" as NSString)
         // Disable aggressive CBT learning so 6-hop .onion v3 rendezvous circuits are not aborted early
         options.setObject("0", forKey: "LearnCircuitBuildTimeout" as NSString)
         options.setObject("60", forKey: "CircuitBuildTimeout" as NSString)
+        options.setObject("45", forKey: "CircuitStreamTimeout" as NSString)
+        options.setObject("48", forKey: "MaxClientCircuitsPending" as NSString)
+        options.setObject("1", forKey: "ExcludeSingleHopRelays" as NSString)
+        options.setObject("1", forKey: "EnforceDistinctSubnets" as NSString)
         options.setObject("30", forKey: "KeepalivePeriod" as NSString)
         options.setObject("120", forKey: "SocksTimeout" as NSString)
         options.setObject("0", forKey: "ConnectionPadding" as NSString)
@@ -1291,12 +1299,15 @@ final class TorManager: ObservableObject {
                     let ip = (json["IP"] as? String) ?? "?"
                     recordLatency(ms)
                     if isTor {
+                        lastExitIP = ip
                         torExitCheckStatus = "OK • Tor IP \(ip) (\(Self.formatLatency(ms)))"
                         appendLog("Проверка Tor OK: IP \(ip) за \(ms) мс")
                     } else {
+                        lastExitIP = ip
                         torExitCheckStatus = L10n.t("Выход IP \(ip) (не Tor)", "Exit IP \(ip) (not Tor)")
                         appendLog("Проверка Tor warning: IsTor=false IP=\(ip)")
                     }
+                    pushWidgetSnapshot(reloadTimelines: true)
                     Haptics.success()
                     return
                 }
@@ -1324,8 +1335,10 @@ final class TorManager: ObservableObject {
                 }
                 guard !ip.isEmpty, ip.count <= 45 else { continue }
                 recordLatency(ms)
+                lastExitIP = ip
                 torExitCheckStatus = "OK • IP \(ip) (\(Self.formatLatency(ms)))"
                 appendLog("Проверка Tor OK (fallback): IP \(ip) за \(ms) мс")
+                pushWidgetSnapshot(reloadTimelines: true)
                 Haptics.success()
                 return
             } catch {
@@ -1576,20 +1589,67 @@ final class TorManager: ObservableObject {
 
     // MARK: - Live Activity & Dynamic Island Updates
 
+    private func currentExitLabel() -> String {
+        guard phase.isConnected, !lastExitIP.isEmpty else { return "" }
+        return lastExitIP
+    }
+
+    func notifyTelemetryChanged() {
+        let now = Date()
+        if now.timeIntervalSince(lastLiveActivityPushAt) >= 2.0 {
+            lastLiveActivityPushAt = now
+            syncLiveActivity()
+        }
+        if now.timeIntervalSince(lastWidgetReloadAt) >= 15.0 {
+            pushWidgetSnapshot(reloadTimelines: true)
+        } else {
+            pushWidgetSnapshot(reloadTimelines: false)
+        }
+    }
+
+    func pushWidgetSnapshot(reloadTimelines: Bool = true) {
+        let totalBlocked = AppSettings.shared.totalBlockedTrackers + AppSettings.shared.totalBlockedRedirects
+        let openTabs = BrowserStore.shared.tabs.count
+        var isConnecting = false
+        if case .connecting = phase { isConnecting = true }
+        let snap = AuraWidgetSnapshot(
+            torConnected: phase.isConnected,
+            torConnecting: isConnecting,
+            torStatusText: phase.statusText,
+            transportLabel: activeTransportLabel,
+            pingMs: currentLatencyMs,
+            blockedCount: totalBlocked,
+            exitIP: currentExitLabel().isEmpty ? "—" : currentExitLabel(),
+            openTabsCount: openTabs,
+            updatedAt: Date()
+        )
+        AuraWidgetBridge.saveSnapshot(snap)
+        if reloadTimelines {
+            lastWidgetReloadAt = Date()
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
     private func syncLiveActivity() {
+        pushWidgetSnapshot(reloadTimelines: Date().timeIntervalSince(lastWidgetReloadAt) >= 12.0)
         guard AppSettings.shared.liveActivityEnabled else { endLiveActivity(); return }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let progress: Int
         if case .connecting(let p, _) = phase { progress = p } else if phase.isConnected { progress = 100 } else { progress = 0 }
         let isErr: Bool
         if case .error = phase { isErr = true } else { isErr = false }
+        let totalBlocked = AppSettings.shared.totalBlockedTrackers + AppSettings.shared.totalBlockedRedirects
+        let openTabs = BrowserStore.shared.tabs.count
         let state = TorActivityAttributes.ContentState(
             statusText: phase.statusText,
             transportLabel: activeTransportLabel,
             progress: progress,
             latencyMs: currentLatencyMs,
             isConnected: phase.isConnected,
-            isError: isErr
+            isError: isErr,
+            blockedCount: totalBlocked,
+            openTabsCount: openTabs,
+            exitLabel: currentExitLabel()
         )
         if let existing = liveActivity {
             Task { await existing.update(.init(state: state, staleDate: nil)) }

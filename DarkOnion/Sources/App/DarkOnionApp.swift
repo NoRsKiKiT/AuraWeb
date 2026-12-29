@@ -93,6 +93,7 @@ struct DarkOnionApp: App {
                     try? AVAudioSession.sharedInstance().setActive(true)
                     browser.autoEnterPiPIfPlayingCommand?()
                     browser.flushPendingSaves()
+                    tor.pushWidgetSnapshot(reloadTimelines: true)
                     PasswordManagerService.shared.lock()
                     if settings.clearDataOnExit {
                         Task { await browser.wipeAllBrowsingData(includeVault: false) }

@@ -204,6 +204,7 @@ struct WebViewContainer: UIViewRepresentable {
         private var lastTouchedImageURL: URL?
         private var lastTouchedImageAt: Date = .distantPast
         private var lastContextMenuAt: Date = .distantPast
+        private var lastCrossOriginPopupAt: Date = .distantPast
         private var lastEmittedProgress: Double = -1
         private var comicScrollObserver: NSObjectProtocol?
         private var retriedOnionURLs: Set<String> = []
@@ -355,19 +356,20 @@ struct WebViewContainer: UIViewRepresentable {
             store.autoEnterPiPIfPlayingCommand = { [weak webView] in
                 webView?.evaluateJavaScript("window.__darkOnionEnterPiPIfPlaying && window.__darkOnionEnterPiPIfPlaying();", completionHandler: nil)
             }
-            store.translatePageCommand = { [weak webView] lang in
+            store.translatePageCommand = { [weak webView, weak settings] lang in
                 guard let webView else { return }
-                webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang), completionHandler: nil)
-            }
-            store.extractComicImagesCommand = { [weak webView] completion in
-                guard let webView else { completion([]); return }
-                webView.evaluateJavaScript(ContentBlockerService.comicImagesExtractScriptSource) { result, _ in
-                    let urls = (result as? [String]) ?? []
-                    DispatchQueue.main.async { completion(urls) }
-                }
+                let useAcc = settings?.ocrQualityAccurate ?? true
+                webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: useAcc), completionHandler: nil)
             }
             store.setHideElementModeCommand = { [weak webView] enabled in
-                webView?.evaluateJavaScript(ContentBlockerService.hideElementPickerScriptSource(enabled: enabled), completionHandler: nil)
+                let action = enabled ? "start" : "commit"
+                let label = L10n.t("Скрыть", "Hide")
+                webView?.evaluateJavaScript(ContentBlockerService.hideElementPickerScriptSource(action: action, hideLabel: label), completionHandler: nil)
+            }
+            store.finishHideElementsCommand = { [weak webView] commit in
+                let action = commit ? "commit" : "cancel"
+                let label = L10n.t("Скрыть", "Hide")
+                webView?.evaluateJavaScript(ContentBlockerService.hideElementPickerScriptSource(action: action, hideLabel: label), completionHandler: nil)
             }
             store.fillLoginCommand = { [weak webView] user, pass in
                 guard let webView,
@@ -661,11 +663,17 @@ struct WebViewContainer: UIViewRepresentable {
                     let clamped = min(50, b)
                     self.parent.settings.totalBlockedTrackers += clamped
                     self.parent.settings.recordBlockedEvent(clamped)
+                    self.parent.store.shieldPulseSeq += 1
                 }
                 if let r = dict["redirect"] as? Int, r > 0 {
                     let clamped = min(50, r)
                     self.parent.settings.totalBlockedRedirects += clamped
                     self.parent.settings.recordBlockedEvent(clamped)
+                    self.parent.store.shieldPulseSeq += 1
+                    Haptics.soft()
+                }
+                if let hc = dict["hideElementsCount"] as? Int {
+                    self.parent.store.hideElementsHiddenCount = max(0, hc)
                 }
                 if let mp = dict["mediaPlaybackState"] as? [String: Any] {
                     MediaNowPlayingService.shared.update(
@@ -930,13 +938,14 @@ struct WebViewContainer: UIViewRepresentable {
                         return
                     }
                 }
-                // Block known ad/popunder navigation redirects
+                // Block known ad/popunder navigation redirects (Aura Block v3)
                 if parent.settings.effectiveAdBlockMode(for: webView.url?.host) == .premium,
-                   let host = url.host?.lowercased(),
-                   ContentBlockerService.premiumAdAndAdultPopupDomains.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+                   ContentBlockerService.isSuspiciousAdURL(url) {
                     Task { @MainActor in
                         self.parent.settings.totalBlockedRedirects += 1
                         self.parent.settings.recordBlockedEvent(1)
+                        self.parent.store.shieldPulseSeq += 1
+                        Haptics.soft()
                     }
                     decisionHandler(.cancel)
                     return
@@ -1015,7 +1024,8 @@ struct WebViewContainer: UIViewRepresentable {
 
                 if pref.autoTranslateRU || shouldLiveTranslate {
                     let lang = self.parent.settings.translationTarget.rawValue
-                    webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang), completionHandler: nil)
+                    let useAcc = self.parent.settings.ocrQualityAccurate
+                    webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: useAcc), completionHandler: nil)
                 } else if pref.autoReaderMode {
                     self.parent.store.extractReaderCommand? { title, blocks in
                         Task { @MainActor in
@@ -1199,28 +1209,38 @@ struct WebViewContainer: UIViewRepresentable {
             webView.loadHTMLString(html, baseURL: nil)
         }
 
-        // Anti-Redirect on popup windows: allow genuine link taps, block known ad domains & non-http(s)/script popups silently
+        // Aura Block v3 Anti-Redirect on popup windows: block suspicious ad URLs even on taps, block script popups & burst redirects
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             guard navigationAction.targetFrame == nil, let url = navigationAction.request.url else { return nil }
             let scheme = url.scheme?.lowercased() ?? ""
             guard scheme == "http" || scheme == "https" else { return nil }
             guard !parent.tor.shouldBlockClearnetRequests else { return nil }
-            let pref = parent.settings.preference(for: webView.url?.host)
+            let sourceHost = webView.url?.host?.lowercased() ?? ""
+            let pref = parent.settings.preference(for: sourceHost.isEmpty ? nil : sourceHost)
+            let effectiveAdBlock = parent.settings.effectiveAdBlockMode(for: sourceHost.isEmpty ? nil : sourceHost)
             let destHost = url.host?.lowercased() ?? ""
-            let isKnownAdHost = !destHost.isEmpty && ContentBlockerService.premiumAdAndAdultPopupDomains.contains(where: {
-                destHost == $0 || destHost.hasSuffix("." + $0)
-            })
+            let isSuspiciousAd = ContentBlockerService.isSuspiciousAdURL(url)
             let isUserLinkTap = navigationAction.navigationType == .linkActivated
             let isCrossHost: Bool = {
-                guard let sourceHost = webView.url?.host?.lowercased(), !sourceHost.isEmpty, !destHost.isEmpty else { return false }
+                guard !sourceHost.isEmpty, !destHost.isEmpty else { return false }
                 return destHost != sourceHost && !destHost.hasSuffix("." + sourceHost) && !sourceHost.hasSuffix("." + destHost)
             }()
-            if parent.settings.antiRedirectEnabled && pref.antiRedirectEnabled && (isKnownAdHost || (!isUserLinkTap && isCrossHost)) {
-                Task { @MainActor in
-                    self.parent.settings.totalBlockedRedirects += 1
-                    self.parent.settings.recordBlockedEvent(1)
+            let shouldFilter = (effectiveAdBlock == .premium) || parent.settings.blockPopups || (parent.settings.antiRedirectEnabled && pref.antiRedirectEnabled)
+            if shouldFilter {
+                let now = Date()
+                let isBurstCrossOriginPopup = isCrossHost && now.timeIntervalSince(lastCrossOriginPopupAt) < 2.5
+                if isSuspiciousAd || !isUserLinkTap || isBurstCrossOriginPopup {
+                    Task { @MainActor in
+                        self.parent.settings.totalBlockedRedirects += 1
+                        self.parent.settings.recordBlockedEvent(1)
+                        self.parent.store.shieldPulseSeq += 1
+                        Haptics.soft()
+                    }
+                    return nil
                 }
-                return nil
+                if isCrossHost {
+                    lastCrossOriginPopupAt = now
+                }
             }
             let makeActive = !parent.settings.openLinksInBackground
             Task { @MainActor in self.parent.store.newTab(scope: self.parent.tab.scope, url: url, makeActive: makeActive) }

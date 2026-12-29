@@ -16,7 +16,7 @@ final class ContentBlockerService {
         guard mode != .off else { return nil }
         if let existing = cachedLists[mode] { return existing }
         guard let store = WKContentRuleListStore.default() else { return nil }
-        let identifier = "DarkOnionBlocker_\(mode.rawValue)_v2"
+        let identifier = "DarkOnionBlocker_\(mode.rawValue)_v3"
         if let compiled = try? await store.contentRuleList(forIdentifier: identifier) {
             cachedLists[mode] = compiled
             return compiled
@@ -39,21 +39,55 @@ final class ContentBlockerService {
         "criteo.com", "criteo.net", "pubmatic.com", "rubiconproject.com",
         "openx.net", "casalemedia.com", "hotjar.com", "mixpanel.com",
         "amplitude.com", "segment.io", "sentry.io", "bugsnag.com",
-        "fullstory.com", "clarity.ms", "tiktokv.com", "ads-twitter.com"
+        "fullstory.com", "clarity.ms", "tiktokv.com", "ads-twitter.com",
+        "quantserve.com", "chartbeat.com", "newrelic.com", "nr-data.net"
     ]
 
     static let premiumAdAndAdultPopupDomains: [String] = [
-        "popads.net", "popcash.net", "propellerads.com", "exoclick.com", "exosrv.com",
-        "juicyads.com", "trafficjunky.net", "trafficstars.com", "ero-advertising.com",
-        "coinhive.com", "cryptoloot.pro", "adsterra.com", "highrevenuegate.com",
-        "clickadu.com", "hilltopads.net", "adcash.com", "plugrush.com", "bongacams.com",
-        "chaturbate.com", "stripchat.com", "adxpansion.com", "tsyndicate.com", "realsrv.com",
-        "magsrv.com", "a.realsrv.com", "syndication.exosrv.com", "onclickads.net",
+        "popads.net", "popcash.net", "propellerads.com", "propellerclick.com", "propu.sh",
+        "exoclick.com", "exosrv.com", "syndication.exosrv.com", "syndication.realsrv.com",
+        "juicyads.com", "poweredby.jads.co", "jads.co", "trafficjunky.net", "trafficjunky.com",
+        "trafficstars.com", "ero-advertising.com", "coinhive.com", "cryptoloot.pro",
+        "adsterra.com", "highrevenuegate.com", "highperformanceformat.com", "effectivegatecpm.com",
+        "profitabledisplaynetwork.com", "profitableratecpm.com", "pl23143809.effectivegatecpm.com",
+        "clickadu.com", "clickaine.com", "hilltopads.net", "hilltopads.com", "adcash.com",
+        "plugrush.com", "bongacams.com", "chaturbate.com", "stripchat.com", "cam4.com",
+        "livejasmin.com", "jerkmate.com", "adxpansion.com", "tsyndicate.com", "realsrv.com",
+        "magsrv.com", "a.realsrv.com", "s.magsrv.com", "onclickads.net", "onclkds.com",
+        "onclickalgo.com", "onclickmega.com", "onclicksuper.com", "go.onclasrv.com",
         "adskeeper.com", "mgid.com", "revcontent.com", "zergnet.com", "adtelligent.com",
         "cleverwebserver.com", "twinrdsrv.com", "bidgear.com", "pubfuture.com", "pushame.com",
-        "dolohen.com", "deloton.com", "pushwhy.com", "go.onclasrv.com", "whourl.com",
-        "onclkds.com", "acscdn.com", "alwingulla.com", "highperformanceformat.com"
+        "dolohen.com", "deloton.com", "pushwhy.com", "whourl.com", "acscdn.com",
+        "alwingulla.com", "ptgncdn.com", "popunder.net", "popunder.ru", "admaven.com",
+        "ad-maven.com", "dwin1.com", "monetag.com", "pushground.com", "richads.com",
+        "galaksion.com", "evadav.com", "rollerads.com", "kadam.net", "trafficforce.com",
+        "trafficfactory.biz", "exdynsrv.com", "pemsrv.com", "optimizesrv.com", "opoxv.com",
+        "betteradsystem.com", "syndicate.exosrv.com", "rtmark.net", "o333o.com", "iclickcdn.com",
+        "clksite.com", "clkmon.com", "shorte.st", "ouo.io", "adf.ly", "adspyglass.com",
+        "adtrue.com", "bidvertiser.com", "infolinks.com", "zeropark.com", "voluumtrk.com",
+        "bemobtracks.com", "redtrack.io", "trackwill.com", "track.rutarget.ru", "betweendigital.com",
+        "adfox.ru", "direct.yandex.ru", "yabs.yandex.ru", "adv.ru", "popunder.org", "vlitag.com"
     ]
+
+    static let suspiciousAdPathPatterns: [String] = [
+        "popunder", "clickunder", "smartlink", "directlink", "preroll", "adserver",
+        "zoneid=", "click_id=", "clickid=", "subid=", "ad_id=", "adid=", "pop_id=",
+        "/afu.php", "/pop.php", "/pop.js", "/popunder.js", "/click.php", "/redirect.php",
+        "/go.php?", "/out.php?", "/track/click", "/srv/redirect", "/c.php?z="
+    ]
+
+    static func isSuspiciousAdURL(_ url: URL) -> Bool {
+        let host = url.host?.lowercased() ?? ""
+        if !host.isEmpty && premiumAdAndAdultPopupDomains.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+            return true
+        }
+        let full = url.absoluteString.lowercased()
+        // Never flag common media/image files
+        if full.hasSuffix(".jpg") || full.hasSuffix(".jpeg") || full.hasSuffix(".png") || full.hasSuffix(".webp") || full.hasSuffix(".gif") || full.hasSuffix(".mp4") || full.hasSuffix(".m3u8") {
+            return false
+        }
+        return suspiciousAdPathPatterns.contains(where: { full.contains($0) })
+    }
 
     private static func buildRulesJSON(mode: AdBlockMode) -> String? {
         var domains = standardTrackerDomains
@@ -72,16 +106,20 @@ final class ContentBlockerService {
         }
 
         if mode == .premium {
+            // Scope keyword rules away from "image" / "style-sheet" so site photos & lightboxes never break!
             rules.append([
-                "trigger": ["url-filter": ".*(popunder|clickunder|popup|interstitial|adserver|coin-hive|cryptonight|banner[-_]?ad|preroll[-_]?ad).*"],
+                "trigger": [
+                    "url-filter": ".*(popunder|clickunder|adserver|coin-hive|cryptonight|preroll[-_]?ad|vast[-_]?ad|vpaid|smartlink|directlink|afu\\.php|click\\.php\\?zone).*",
+                    "resource-type": ["script", "popup", "raw", "document"]
+                ],
                 "action": ["type": "block"]
             ])
-            // Cosmetic hiding like AdBlock Premium
+            // Expanded cosmetic hiding (AdGuard / uBlock / AdBlock Premium grade)
             rules.append([
                 "trigger": ["url-filter": ".*"],
                 "action": [
                     "type": "css-display-none",
-                    "selector": ".ad-banner, .adsbox, .popunder, .adsbygoogle, [id^='google_ads_'], [class*='ad-container'], [class*='banner-ad'], [class*='sponsor-box'], .exo-ipp, .tj-banner, .juicyads, .ad-overlay, .video-ad-overlay"
+                    "selector": ".ad-banner, .adsbox, .popunder, .adsbygoogle, [id^='google_ads_'], [id^='div-gpt-ad'], [class*='ad-container'], [class*='banner-ad'], [class*='sponsor-box'], [class*='sticky-ad'], [class*='floating-ad'], .exo-ipp, .tj-banner, .juicyads, .ad-overlay, .video-ad-overlay, .preroll-overlay, [data-ad-slot], [data-ad-zone], iframe[src*='exosrv'], iframe[src*='realsrv'], iframe[src*='magsrv'], iframe[src*='tsyndicate'], iframe[src*='juicyads'], iframe[src*='trafficjunky'], iframe[src*='adsterra']"
                 ]
             ])
         }
@@ -89,53 +127,167 @@ final class ContentBlockerService {
         return String(data: data, encoding: .utf8)
     }
 
-    // Anti-Redirect & Anti-Popup Shield (stops sneaky window.open / click-hijack tabs on comic & video pages!)
-    static let antiRedirectScriptSource: String = """
+    // Aura Block Anti-Redirect, Anti-Popunder & Click-Hijack Shield (documentStart, all frames!)
+    static let antiRedirectScriptSource: String = #"""
     (function() {
       if (window.__darkOnionAntiRedirect) return;
       window.__darkOnionAntiRedirect = true;
       var origOpen = window.open;
-      var adHosts = ['popads.net','popcash.net','propellerads.com','exoclick.com','exosrv.com','juicyads.com','trafficjunky.net','trafficstars.com','ero-advertising.com','adsterra.com','highrevenuegate.com','clickadu.com','hilltopads.net','adcash.com','plugrush.com','bongacams.com','chaturbate.com','stripchat.com','tsyndicate.com','realsrv.com','magsrv.com','onclickads.net','onclkds.com','mgid.com','adskeeper.com','revcontent.com','acscdn.com','alwingulla.com','highperformanceformat.com'];
-      function isAdHost(h) {
-        if (!h) return false;
-        h = h.toLowerCase();
-        for (var i = 0; i < adHosts.length; i++) {
-          if (h === adHosts[i] || h.endsWith('.' + adHosts[i])) return true;
-        }
+      var origAnchorClick = HTMLAnchorElement.prototype.click;
+      var lastTapAt = 0;
+      var lastTapTarget = null;
+      var adHosts = ['popads.net','popcash.net','propellerads.com','propellerclick.com','propu.sh','exoclick.com','exosrv.com','juicyads.com','jads.co','trafficjunky.net','trafficjunky.com','trafficstars.com','ero-advertising.com','adsterra.com','highrevenuegate.com','effectivegatecpm.com','profitableratecpm.com','clickadu.com','clickaine.com','hilltopads.net','hilltopads.com','adcash.com','plugrush.com','bongacams.com','chaturbate.com','stripchat.com','cam4.com','livejasmin.com','jerkmate.com','tsyndicate.com','realsrv.com','magsrv.com','onclickads.net','onclkds.com','onclickalgo.com','onclickmega.com','mgid.com','adskeeper.com','revcontent.com','acscdn.com','alwingulla.com','highperformanceformat.com','admaven.com','ad-maven.com','monetag.com','richads.com','galaksion.com','evadav.com','rollerads.com','kadam.net','exdynsrv.com','pemsrv.com','opoxv.com','adspyglass.com','zeropark.com','voluumtrk.com','clksite.com','clkmon.com','shorte.st','ouo.io','adf.ly','popunder.net','popunder.org','vlitag.com'];
+      var badPaths = /popunder|clickunder|smartlink|directlink|adserver|zoneid=|click_id=|clickid=|subid=|\/afu\.php|\/pop\.php|\/pop\.js|\/click\.php|\/redirect\.php|\/out\.php\?|\/go\.php\?/i;
+      function emitBlocked() {
+        try { window.webkit.messageHandlers.darkOnionStats.postMessage({ redirect: 1 }); } catch(e) {}
+      }
+      function baseDomain(h) {
+        if (!h) return '';
+        var p = h.toLowerCase().split('.');
+        return p.length <= 2 ? h.toLowerCase() : p.slice(-2).join('.');
+      }
+      function isAdURL(raw) {
+        try {
+          if (!raw || typeof raw !== 'string') return false;
+          var u = new URL(raw, location.href);
+          var h = (u.host || '').toLowerCase();
+          for (var i = 0; i < adHosts.length; i++) {
+            if (h === adHosts[i] || h.endsWith('.' + adHosts[i])) return true;
+          }
+          if (badPaths.test(u.href)) return true;
+        } catch(e) {}
         return false;
       }
+      function isCrossOrigin(raw) {
+        try {
+          var u = new URL(raw, location.href);
+          if (!/^https?:$/i.test(u.protocol)) return false;
+          return baseDomain(u.host) !== baseDomain(location.host);
+        } catch(e) { return false; }
+      }
+      function fakeWin() {
+        return { closed: true, close: function(){}, focus: function(){}, blur: function(){}, postMessage: function(){}, location: { href: '' } };
+      }
+      document.addEventListener('pointerdown', function(e) {
+        lastTapAt = Date.now();
+        lastTapTarget = e.target;
+      }, true);
+      document.addEventListener('touchstart', function(e) {
+        lastTapAt = Date.now();
+        lastTapTarget = e.target;
+      }, { capture: true, passive: true });
+
+      // 1) Block popup window.open hijacks (returns harmless stub so anti-adblockers don't loop)
       window.open = function(url, name, specs) {
         try {
-          if (url && typeof url === 'string') {
-            var u = new URL(url, location.href);
-            var userActive = !!(navigator.userActivation && navigator.userActivation.isActive);
-            if (isAdHost(u.host) || (!userActive && u.host && u.host !== location.host)) {
-              try { window.webkit.messageHandlers.darkOnionStats.postMessage({ redirect: 1 }); } catch(e) {}
-              return null;
+          var raw = (url && typeof url === 'string') ? url : '';
+          if (!raw || raw === 'about:blank' || isAdURL(raw) || /^javascript:|^data:|^blob:/i.test(raw)) {
+            emitBlocked();
+            return fakeWin();
+          }
+          var recentTap = (Date.now() - lastTapAt) < 900;
+          var tapOnLink = lastTapTarget && lastTapTarget.closest && lastTapTarget.closest('a[href]');
+          if (isCrossOrigin(raw) && (!recentTap || !tapOnLink)) {
+            emitBlocked();
+            return fakeWin();
+          }
+          if (isCrossOrigin(raw) && tapOnLink && tapOnLink.href && baseDomain(new URL(tapOnLink.href, location.href).host) !== baseDomain(new URL(raw, location.href).host)) {
+            emitBlocked();
+            return fakeWin();
+          }
+        } catch(e) { emitBlocked(); return fakeWin(); }
+        return origOpen ? origOpen.apply(this, arguments) : fakeWin();
+      };
+
+      // 2) Block scripted synthetic anchor.click() opening cross-origin _blank ad tabs
+      HTMLAnchorElement.prototype.click = function() {
+        try {
+          var tgt = (this.getAttribute('target') || '').toLowerCase();
+          var href = this.getAttribute('href') || this.href || '';
+          if (href && (isAdURL(href) || ((tgt === '_blank' || tgt === '_new') && isCrossOrigin(href) && !this.isConnected))) {
+            emitBlocked();
+            return;
+          }
+        } catch(e) {}
+        return origAnchorClick.apply(this, arguments);
+      };
+
+      // 3) Capture-phase guard against invisible full-screen click-shield <a> & ad target="_blank" redirects
+      document.addEventListener('click', function(e) {
+        try {
+          var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+          if (!a) return;
+          var href = a.getAttribute('href') || a.href || '';
+          if (!href || href.startsWith('#') || href.startsWith('javascript:')) return;
+          if (isAdURL(href)) {
+            e.preventDefault(); e.stopPropagation();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            emitBlocked();
+            return;
+          }
+          var cs = window.getComputedStyle(a);
+          var r = a.getBoundingClientRect();
+          var isInvisibleOverlay = (parseFloat(cs.opacity || '1') < 0.08 && r.width > window.innerWidth * 0.45 && r.height > window.innerHeight * 0.35);
+          if (isInvisibleOverlay && isCrossOrigin(href)) {
+            e.preventDefault(); e.stopPropagation();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            try { a.remove(); } catch(err) {}
+            emitBlocked();
+            return;
+          }
+          var tgt = (a.getAttribute('target') || '').toLowerCase();
+          if ((tgt === '_blank' || tgt === '_new') && isCrossOrigin(href) && (cs.position === 'fixed' || parseInt(cs.zIndex || '0', 10) > 999)) {
+            e.preventDefault(); e.stopPropagation();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            emitBlocked();
+            return;
+          }
+        } catch(e) {}
+      }, true);
+
+      // 4) Block sneaky cross-origin <meta http-equiv="refresh"> redirects & transparent click-hijack overlays
+      function purgeOverlays() {
+        try {
+          var metas = document.querySelectorAll('meta[http-equiv="refresh" i]');
+          for (var m = 0; m < metas.length; m++) {
+            var content = metas[m].getAttribute('content') || '';
+            var match = content.match(/url\s*=\s*['"]?([^'"]+)/i);
+            if (match && match[1] && isCrossOrigin(match[1])) {
+              metas[m].remove();
+              emitBlocked();
+            }
+          }
+          var nodes = document.querySelectorAll('div[style*="z-index"], a[style*="z-index"], div[onclick][style*="position"], div[style*="opacity: 0"], a[style*="opacity: 0"]');
+          var limit = Math.min(nodes.length, 60);
+          for (var i = 0; i < limit; i++) {
+            var el = nodes[i];
+            if (el.getAttribute && el.getAttribute('data-do-picker')) continue;
+            var cs = window.getComputedStyle(el);
+            var isTopLayer = (cs.position === 'fixed' || cs.position === 'absolute') && (parseInt(cs.zIndex || '0', 10) > 999 || parseFloat(cs.opacity || '1') < 0.05);
+            if (isTopLayer) {
+              var rect = el.getBoundingClientRect();
+              if (rect.width > window.innerWidth * 0.60 && rect.height > window.innerHeight * 0.40 && (el.innerText || '').trim().length < 6 && !el.querySelector('video, img')) {
+                el.remove();
+                emitBlocked();
+              }
             }
           }
         } catch(e) {}
-        return origOpen ? origOpen.apply(this, arguments) : null;
-      };
-      // Remove invisible full-screen click-hijack overlays frequently placed over video players / page arrows
-      function purgeOverlays() {
-        var nodes = document.querySelectorAll('div[style*="z-index"], a[style*="z-index"], div[onclick][style*="position"]');
-        for (var i = 0; i < nodes.length && i < 60; i++) {
-          var el = nodes[i];
-          var cs = window.getComputedStyle(el);
-          if ((cs.position === 'fixed' || cs.position === 'absolute') && parseInt(cs.zIndex || '0', 10) > 9999) {
-            var rect = el.getBoundingClientRect();
-            if (rect.width > window.innerWidth * 0.7 && rect.height > window.innerHeight * 0.5 && (el.innerText || '').trim().length < 8) {
-              el.remove();
-              try { window.webkit.messageHandlers.darkOnionStats.postMessage({ redirect: 1 }); } catch(e) {}
-            }
-          }
+      }
+      setTimeout(purgeOverlays, 500);
+      setTimeout(purgeOverlays, 1800);
+      if (window.MutationObserver) {
+        var purgeTimer = null;
+        var mo = new MutationObserver(function() {
+          if (purgeTimer) return;
+          purgeTimer = setTimeout(function() { purgeTimer = null; purgeOverlays(); }, 450);
+        });
+        if (document.documentElement) {
+          mo.observe(document.documentElement, { childList: true, subtree: true });
         }
       }
-      setTimeout(purgeOverlays, 750);
-      setTimeout(purgeOverlays, 2400);
     })();
-    """
+    """#
 
     // Safari-style Cookie Banner & Age-Gate Hider
     static func cookieBannerScriptSource(mode: CookieBannerMode) -> String {
@@ -622,15 +774,23 @@ final class ContentBlockerService {
     })();
     """#
 
-    // Safari-style Fast Webpage + Continuous Comic-Scroll Image Translator
-    static func livePageTranslateScriptSource(target: String = "ru") -> String {
+    // Safari-style Fast/Accurate Webpage + Live Comic-Scroll Image Translator
+    static func livePageTranslateScriptSource(target: String = "ru", accurate: Bool = true) -> String {
         let allowed = ["ru", "en", "uk", "de", "es"]
         let safeTarget = allowed.contains(target) ? target : "ru"
         let codeUpper = safeTarget.uppercased()
+        let accurateFlag = accurate ? "true" : "false"
+        let maxCanvasW = accurate ? 1600 : 880
+        let jpegQuality = accurate ? "0.85" : "0.62"
+        let maxDataLen = accurate ? 1400000 : 420000
         return #"""
         (function() {
           var targetLang = "\#(safeTarget)";
           var codeLabel = "\#(codeUpper)";
+          var isAccurate = \#(accurateFlag);
+          var maxCanvasW = \#(maxCanvasW);
+          var jpegQuality = \#(jpegQuality);
+          var maxDataLen = \#(maxDataLen);
           if (window.__doTranslateActive) {
             window.__doRestoreOriginal && window.__doRestoreOriginal(true);
             return 'restored';
@@ -659,6 +819,21 @@ final class ContentBlockerService {
             return (r.bottom > -24 && r.top < vh + 24 && r.right > -24 && r.left < vw + 24);
           }
 
+          function positionLayer(layer, img, host) {
+            var imgRect = img.getBoundingClientRect();
+            var hostRect = host.getBoundingClientRect();
+            var w = imgRect.width || img.offsetWidth;
+            var h = imgRect.height || img.offsetHeight;
+            if (w < 110 || h < 80) return false;
+            var top = (imgRect.top - hostRect.top) + (host.scrollTop || 0);
+            var left = (imgRect.left - hostRect.left) + (host.scrollLeft || 0);
+            layer.style.top = top.toFixed(1) + 'px';
+            layer.style.left = left.toFixed(1) + 'px';
+            layer.style.width = w.toFixed(1) + 'px';
+            layer.style.height = h.toFixed(1) + 'px';
+            return { w: w, h: h };
+          }
+
           function removeOverlayElement(layer) {
             if (!layer) return;
             var src = layer.getAttribute('data-src') || '';
@@ -668,7 +843,6 @@ final class ContentBlockerService {
             }
             if (layer.parentNode) layer.parentNode.removeChild(layer);
             if (src && window.__doTranslatedImgs) {
-              // Only unmark URL if no other active on-screen overlay uses it
               var stillActive = false;
               var all = document.querySelectorAll('.__do-ocr-layer');
               for (var i = 0; i < all.length; i++) {
@@ -699,22 +873,16 @@ final class ContentBlockerService {
             for (var i = layers.length - 1; i >= 0; i--) {
               var layer = layers[i];
               var owner = layer.__doOwnerImg || null;
+              var host = layer.parentElement || null;
               var layerSrc = layer.getAttribute('data-src') || '';
               var ownerSrc = owner ? (owner.currentSrc || owner.src || '') : '';
-              if (!owner || !owner.isConnected || !layerSrc || ownerSrc !== layerSrc || !isImgOnScreen(owner)) {
+              if (!owner || !host || !owner.isConnected || !layerSrc || ownerSrc !== layerSrc || !isImgOnScreen(owner)) {
                 removeOverlayElement(layer);
                 continue;
               }
-              var w = owner.offsetWidth || owner.getBoundingClientRect().width;
-              var h = owner.offsetHeight || owner.getBoundingClientRect().height;
-              if (w < 110 || h < 80) {
+              if (!positionLayer(layer, owner, host)) {
                 removeOverlayElement(layer);
-                continue;
               }
-              layer.style.top = owner.offsetTop + 'px';
-              layer.style.left = owner.offsetLeft + 'px';
-              layer.style.width = w + 'px';
-              layer.style.height = h + 'px';
             }
           }
 
@@ -750,8 +918,8 @@ final class ContentBlockerService {
               }
               var host = img.parentElement;
               if (!host) continue;
-              if (window.getComputedStyle(host).position === 'static') host.style.position = 'relative';
-              // Clear any previous layer bound to this img OR stale unowned layers in same container (prevents page 1 + page 2 stacking!)
+              var hostPos = window.getComputedStyle(host).position;
+              if (hostPos === 'static') host.style.position = 'relative';
               clearOverlayForImg(img);
               var existing = host.querySelectorAll('.__do-ocr-layer');
               for (var k = existing.length - 1; k >= 0; k--) {
@@ -762,15 +930,16 @@ final class ContentBlockerService {
                   removeOverlayElement(ex);
                 }
               }
-              var w = img.offsetWidth || img.getBoundingClientRect().width;
-              var h = img.offsetHeight || img.getBoundingClientRect().height;
-              if (w < 110 || h < 80) continue;
               var layer = document.createElement('div');
               layer.className = '__do-ocr-layer';
               layer.setAttribute('data-src', imgUrl);
               layer.__doOwnerImg = img;
-              layer.style.cssText = 'position:absolute;top:' + img.offsetTop + 'px;left:' + img.offsetLeft + 'px;width:' + w + 'px;height:' + h + 'px;pointer-events:none;overflow:hidden;z-index:2147482000;';
-              // Sort largest-area first and skip tiny overlapping duplicate OCR rectangles
+              layer.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;overflow:hidden;z-index:2147482000;box-sizing:border-box;';
+              var dims = positionLayer(layer, img, host);
+              if (!dims) continue;
+              var w = dims.w;
+              var h = dims.h;
+
               var cleanBlocks = [];
               var sortedBlocks = blocks.slice().sort(function(a, b) {
                 return (b.w * b.h) - (a.w * a.h);
@@ -785,57 +954,53 @@ final class ContentBlockerService {
                   var iy = Math.max(0, Math.min(cand.y + cand.h, prev.y + prev.h) - Math.max(cand.y, prev.y));
                   var inter = ix * iy;
                   var minArea = Math.max(0.0001, Math.min(cand.w * cand.h, prev.w * prev.h));
-                  if (inter / minArea > 0.55) { overlaps = true; break; }
+                  if (inter / minArea > 0.50) { overlaps = true; break; }
                 }
                 if (!overlaps) cleanBlocks.push(cand);
               }
+              var fontFloor = isAccurate ? 7.0 : 6.5;
               for (var j = 0; j < cleanBlocks.length; j++) {
                 var b = cleanBlocks[j];
-                // Solid mask rect slightly padded over original English text
-                var padX = Math.max(0.010, b.w * 0.08);
-                var padY = Math.max(0.008, b.h * 0.09);
+                var padX = Math.max(0.008, b.w * 0.06);
+                var padY = Math.max(0.006, b.h * 0.07);
                 var maskX = Math.max(0, (b.x - padX) * w);
                 var maskY = Math.max(0, (b.y - padY) * h);
                 var maskW = Math.min(w - maskX, (b.w + padX * 2) * w);
                 var maskH = Math.min(h - maskY, (b.h + padY * 2) * h);
                 var bgCol = b.bg || '#FFFFFF';
                 var fgCol = b.fg || '#111111';
-                // Always lay down an opaque cover mask over original English strokes first
+
                 var mask = document.createElement('div');
-                mask.style.cssText = 'position:absolute;left:' + maskX.toFixed(1) + 'px;top:' + maskY.toFixed(1) + 'px;width:' + maskW.toFixed(1) + 'px;height:' + maskH.toFixed(1) + 'px;background:' + bgCol + ';border-radius:10px;pointer-events:none;';
+                mask.style.cssText = 'position:absolute;left:' + maskX.toFixed(1) + 'px;top:' + maskY.toFixed(1) + 'px;width:' + maskW.toFixed(1) + 'px;height:' + maskH.toFixed(1) + 'px;background:' + bgCol + ';border-radius:8px;pointer-events:none;';
                 layer.appendChild(mask);
 
-                // Widen narrow vertical manga bubbles slightly around center so Russian words do NOT shatter 1-2 chars per line
                 var boxW = maskW;
                 var boxH = maskH;
+                var boxX = maskX;
                 if (boxH > boxW * 1.15 && b.t.length >= 6) {
                   var cx = maskX + maskW / 2;
-                  var desiredW = Math.min(w * 0.30, Math.max(boxW * 1.55, Math.min(112, boxH * 0.85)));
+                  var desiredW = Math.min(w * 0.34, Math.max(boxW * 1.55, Math.min(126, boxH * 0.88)));
                   boxW = Math.max(boxW, desiredW);
-                  var boxX = Math.max(2, Math.min(w - boxW - 2, cx - boxW / 2));
-                } else {
-                  var boxX = maskX;
+                  boxX = Math.max(2, Math.min(w - boxW - 2, cx - boxW / 2));
                 }
                 var box = document.createElement('div');
-                box.setAttribute('lang', 'ru');
+                box.setAttribute('lang', targetLang);
                 box.textContent = b.t;
-                var startFont = Math.max(6.0, Math.min(14.5, Math.sqrt((boxW * boxH) / Math.max(8, b.t.length * 1.15)) * 1.05));
-                box.style.cssText = 'position:absolute;left:' + boxX.toFixed(1) + 'px;top:' + maskY.toFixed(1) + 'px;width:' + boxW.toFixed(1) + 'px;min-height:' + boxH.toFixed(1) + 'px;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:9px;padding:2px 4px;box-sizing:border-box;font:600 ' + startFont.toFixed(1) + 'px/1.10 -apple-system,BlinkMacSystemFont,sans-serif;overflow:hidden;word-break:normal;overflow-wrap:normal;hyphens:auto;letter-spacing:-0.01em;border:0.5px solid rgba(0,0,0,0.06);';
+                var startFont = Math.max(fontFloor, Math.min(15.0, Math.sqrt((boxW * boxH) / Math.max(7, b.t.length * 1.05)) * 1.08));
+                box.style.cssText = 'position:absolute;left:' + boxX.toFixed(1) + 'px;top:' + maskY.toFixed(1) + 'px;width:' + boxW.toFixed(1) + 'px;min-height:' + boxH.toFixed(1) + 'px;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:8px;padding:2px 4px;box-sizing:border-box;font:600 ' + startFont.toFixed(1) + 'px/1.12 -apple-system,BlinkMacSystemFont,sans-serif;overflow:hidden;word-break:normal;overflow-wrap:normal;hyphens:auto;letter-spacing:-0.01em;border:0.5px solid rgba(0,0,0,0.06);';
                 layer.appendChild(box);
-                // Fit strictly inside bubble dimensions (words whole, down to 5.5px on dense mobile manga)
                 var curF = startFont;
                 var guard = 0;
-                while ((box.scrollHeight > boxH + 1 || box.scrollWidth > boxW + 1) && curF > 5.5 && guard < 24) {
+                while ((box.scrollHeight > boxH + 1 || box.scrollWidth > boxW + 1) && curF > fontFloor && guard < 22) {
                   curF -= 0.5;
                   box.style.fontSize = curF.toFixed(1) + 'px';
                   guard++;
                 }
-                // Only as a last resort for super-long single word, allow clean break without clipping height
                 if (box.scrollWidth > boxW + 2) {
                   box.style.overflowWrap = 'break-word';
                 }
                 if (box.scrollHeight > boxH + 2) {
-                  box.style.top = Math.max(2, maskY - (box.scrollHeight - boxH) / 2).toFixed(1) + 'px';
+                  box.style.top = Math.max(2, Math.min(h - box.scrollHeight - 2, maskY - (box.scrollHeight - boxH) / 2)).toFixed(1) + 'px';
                 }
               }
               host.appendChild(layer);
@@ -865,7 +1030,35 @@ final class ContentBlockerService {
             notify({ pageTranslateState: false, userToggled: !!userToggled });
           };
 
-          var skipTags = { SCRIPT:1, STYLE:1, NOSCRIPT:1, CODE:1, PRE:1, TEXTAREA:1, INPUT:1, SELECT:1, SVG:1 };
+          var skipTags = {
+            SCRIPT:1, STYLE:1, NOSCRIPT:1, CODE:1, PRE:1, TEXTAREA:1, INPUT:1, SELECT:1, SVG:1,
+            OPTION:1, KBD:1, SAMP:1, VAR:1, TITLE:1
+          };
+
+          function shouldSkipParent(parent) {
+            if (!parent || skipTags[parent.tagName]) return true;
+            if (parent.isContentEditable) return true;
+            if (parent.closest && parent.closest('.__do-ocr-layer, .notranslate, [translate="no"], [contenteditable="true"], code, pre, svg')) return true;
+            try {
+              var st = window.getComputedStyle(parent);
+              if (st && (st.display === 'none' || st.visibility === 'hidden')) return true;
+            } catch(e) {}
+            return false;
+          }
+
+          function shouldSkipText(val) {
+            if (val.length < 2 || val.length > 1600) return true;
+            if (/^(https?:\/\/|www\.|mailto:|@[\w.-]+)/i.test(val)) return true;
+            if (/^[\w.+-]+@[\w-]+\.[\w.-]+$/.test(val)) return true;
+            if (/^v?\d+(\.\d+){1,4}(-[\w.-]+)?$/i.test(val)) return true;
+            var letMatch = val.match(/[A-Za-z\u00C0-\u024F\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g);
+            if (!letMatch || letMatch.length < 2) return true;
+            if (targetLang === 'ru' || targetLang === 'uk') {
+              var cyr = val.match(/[\u0400-\u04FF]/g);
+              if (cyr && (cyr.length / letMatch.length) > 0.72) return true;
+            }
+            return false;
+          }
 
           function dispatchBatches(ordered, firstSize, nextSize) {
             if (!ordered.length) return;
@@ -896,9 +1089,9 @@ final class ContentBlockerService {
               if (!root || (root.nodeType !== 1 && root.nodeType !== 3 && root.nodeType !== 9)) continue;
               if (root.nodeType === 3) {
                 var tp = root.parentElement;
-                if (!tp || skipTags[tp.tagName] || window.__doSeenNodes.has(root)) continue;
+                if (window.__doSeenNodes.has(root) || shouldSkipParent(tp)) continue;
                 var tv = (root.nodeValue || '').trim();
-                if (tv.length < 2 || tv.length > 1600) continue;
+                if (shouldSkipText(tv)) continue;
                 window.__doSeenNodes.add(root);
                 window.__doOrigTextNodes.push({ node: root, orig: root.nodeValue });
                 visibleItems.push({ node: root, text: root.nodeValue });
@@ -909,16 +1102,10 @@ final class ContentBlockerService {
               while ((n = walker.nextNode())) {
                 if (window.__doSeenNodes.has(n)) continue;
                 var parent = n.parentElement;
-                if (!parent || skipTags[parent.tagName] || (parent.closest && parent.closest('.__do-ocr-layer'))) continue;
+                if (shouldSkipParent(parent)) continue;
                 var raw = n.nodeValue || '';
                 var val = raw.trim();
-                if (val.length < 2 || val.length > 1600) continue;
-                var letMatch = val.match(/[A-Za-z\u00C0-\u024F\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g);
-                if (!letMatch || letMatch.length < 2) continue;
-                if (targetLang === 'ru' || targetLang === 'uk') {
-                  var cyr = val.match(/[\u0400-\u04FF]/g);
-                  if (cyr && (cyr.length / letMatch.length) > 0.72) continue;
-                }
+                if (shouldSkipText(val)) continue;
                 window.__doSeenNodes.add(n);
                 window.__doOrigTextNodes.push({ node: n, orig: raw });
                 var entry = { node: n, text: raw };
@@ -933,23 +1120,24 @@ final class ContentBlockerService {
               }
             }
             var ordered = visibleItems.concat(offscreenItems);
-            dispatchBatches(ordered, useViewportPriority ? 12 : 64, 68);
+            dispatchBatches(ordered, useViewportPriority ? 12 : 56, 64);
           }
 
           function tryCanvasDataURL(img) {
             try {
               if (!img.complete || img.naturalWidth < 120 || img.naturalHeight < 85) return null;
-              var maxW = 1100;
-              var scale = Math.min(1, maxW / img.naturalWidth);
+              var scale = Math.min(1, maxCanvasW / img.naturalWidth);
               var cw = Math.max(1, Math.round(img.naturalWidth * scale));
               var ch = Math.max(1, Math.round(img.naturalHeight * scale));
               var c = document.createElement('canvas');
               c.width = cw; c.height = ch;
               var ctx = c.getContext('2d');
               if (!ctx) return null;
+              ctx.imageSmoothingEnabled = true;
+              ctx.imageSmoothingQuality = isAccurate ? 'high' : 'medium';
               ctx.drawImage(img, 0, 0, cw, ch);
-              var dataUrl = c.toDataURL('image/jpeg', 0.70);
-              if (dataUrl && dataUrl.length < 560000) return dataUrl;
+              var dataUrl = c.toDataURL('image/jpeg', jpegQuality);
+              if (dataUrl && dataUrl.length < maxDataLen) return dataUrl;
             } catch(e) {}
             return null;
           }
@@ -1015,7 +1203,7 @@ final class ContentBlockerService {
             scrollTimer = setTimeout(function() {
               scrollTimer = null;
               scanVisibleImages();
-            }, 60);
+            }, 80);
           };
           window.addEventListener('scroll', window.__doScrollHandler, { passive: true });
 
@@ -1024,7 +1212,6 @@ final class ContentBlockerService {
           };
           window.addEventListener('resize', window.__doResizeHandler, { passive: true });
 
-          // Keep live translation active across SPA tag/comic-page route switches, immediately clearing old overlays
           function rescanForSPARoute() {
             if (!window.__doTranslateActive) return;
             if (location.href !== window.__doLastHref) {
@@ -1054,7 +1241,6 @@ final class ContentBlockerService {
             });
           }
 
-          // Incremental MutationObserver: immediately removes stale overlays on src swap or DOM replacement
           if (window.MutationObserver) {
             var pendingRoots = [];
             var mutTimer = null;
@@ -1088,7 +1274,7 @@ final class ContentBlockerService {
                 var batch = pendingRoots.splice(0, 60);
                 scanRoots(batch, false);
                 scanVisibleImages();
-              }, 180);
+              }, 220);
             });
             window.__doMutObserver.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset'] });
           }
@@ -1469,89 +1655,218 @@ final class ContentBlockerService {
         """#
     }
 
-    // Q11: Extract chapter/comic images in DOM order for clean vertical strip reader
-    static let comicImagesExtractScriptSource = #"""
-    (function() {
-      var seen = {};
-      var urls = [];
-      var imgs = document.querySelectorAll ? document.querySelectorAll('img') : [];
-      function abs(u) {
-        if (!u) return '';
-        u = ('' + u).trim();
-        if (!u || u.indexOf('data:') === 0 || u.indexOf('blob:') === 0 || u.indexOf('javascript:') === 0) return '';
-        try { return new URL(u, location.href).href; } catch(e) { return ''; }
-      }
-      for (var i = 0; i < imgs.length; i++) {
-        var img = imgs[i];
-        var raw = img.getAttribute('data-original') || img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.currentSrc || img.src || '';
-        var url = abs(raw);
-        if (!url) continue;
-        var lower = url.toLowerCase();
-        if (lower.indexOf('favicon') !== -1 || lower.indexOf('avatar') !== -1 || lower.indexOf('logo') !== -1 || lower.indexOf('sprite') !== -1 || lower.indexOf('.svg') !== -1) continue;
-        var rect = img.getBoundingClientRect ? img.getBoundingClientRect() : { width: 0, height: 0 };
-        var w = Math.max(img.naturalWidth || 0, rect.width || 0);
-        var h = Math.max(img.naturalHeight || 0, rect.height || 0);
-        var hasLazy = !!(img.getAttribute('data-original') || img.getAttribute('data-src') || img.getAttribute('data-lazy-src'));
-        if (!hasLazy && w > 0 && w < 220 && h < 220) continue;
-        if (seen[url]) continue;
-        seen[url] = true;
-        urls.push(url);
-        if (urls.length >= 200) break;
-      }
-      return urls;
-    })();
-    """#
-
-    // Q15: Temporary Safari-style Hide Element (reloading restores all hidden elements)
-    static func hideElementPickerScriptSource(enabled: Bool) -> String {
-        let flag = enabled ? "true" : "false"
+    // Safari Distraction Control style Hide Elements picker ("start" | "commit" | "cancel")
+    static func hideElementPickerScriptSource(action: String, hideLabel: String = "Скрыть") -> String {
+        let safeAction: String
+        switch action {
+        case "start", "commit", "cancel": safeAction = action
+        default: safeAction = "commit"
+        }
+        let safeLabel = hideLabel == "Hide" ? "Hide" : "Скрыть"
         return #"""
         (function() {
           var STYLE_ID = '__darkonion-hide-picker-style';
+          var ACTION = "\#(safeAction)";
+          var HIDE_LABEL = "\#(safeLabel)";
           if (!window.__doHidePickerState) {
-            window.__doHidePickerState = { active: false, handler: null };
+            window.__doHidePickerState = {
+              active: false,
+              handler: null,
+              scrollHandler: null,
+              resizeHandler: null,
+              selected: null,
+              frame: null,
+              btn: null,
+              hiddenStack: []
+            };
           }
           var st = window.__doHidePickerState;
-          function cleanup() {
+
+          function notifyCount() {
+            try {
+              window.webkit.messageHandlers.darkOnionStats.postMessage({
+                hideElementsCount: st.hiddenStack ? st.hiddenStack.length : 0
+              });
+            } catch(e) {}
+          }
+
+          function removeOverlay() {
+            if (st.frame && st.frame.parentNode) st.frame.parentNode.removeChild(st.frame);
+            if (st.btn && st.btn.parentNode) st.btn.parentNode.removeChild(st.btn);
+            st.frame = null;
+            st.btn = null;
+            st.selected = null;
+          }
+
+          function cleanupListeners() {
             if (st.handler) {
               document.removeEventListener('click', st.handler, true);
               st.handler = null;
             }
+            if (st.scrollHandler) {
+              window.removeEventListener('scroll', st.scrollHandler, true);
+              st.scrollHandler = null;
+            }
+            if (st.resizeHandler) {
+              window.removeEventListener('resize', st.resizeHandler, true);
+              st.resizeHandler = null;
+            }
             var old = document.getElementById(STYLE_ID);
             if (old && old.parentNode) old.parentNode.removeChild(old);
+            removeOverlay();
             st.active = false;
           }
-          if (!\#(flag)) {
-            cleanup();
-            return false;
+
+          function positionOverlay() {
+            var el = st.selected;
+            if (!el || !el.isConnected || !st.frame || !st.btn) {
+              removeOverlay();
+              return;
+            }
+            var r = el.getBoundingClientRect();
+            if (r.width < 4 || r.height < 4) {
+              removeOverlay();
+              return;
+            }
+            var vw = window.innerWidth || 390;
+            var vh = window.innerHeight || 844;
+            var pad = 3;
+            var left = Math.max(2, r.left - pad);
+            var top = Math.max(2, r.top - pad);
+            var width = Math.min(vw - left - 2, r.width + pad * 2);
+            var height = Math.min(vh - top - 2, r.height + pad * 2);
+            st.frame.style.left = left.toFixed(1) + 'px';
+            st.frame.style.top = top.toFixed(1) + 'px';
+            st.frame.style.width = Math.max(12, width).toFixed(1) + 'px';
+            st.frame.style.height = Math.max(12, height).toFixed(1) + 'px';
+
+            var btnW = 104;
+            var btnH = 38;
+            var btnLeft = Math.max(12, Math.min(vw - btnW - 12, left + width / 2 - btnW / 2));
+            var safeBottom = vh - 118;
+            var btnTop;
+            if (r.bottom + 10 + btnH <= safeBottom) {
+              btnTop = r.bottom + 10;
+            } else if (r.top - btnH - 10 >= 56) {
+              btnTop = r.top - btnH - 10;
+            } else {
+              btnTop = Math.max(64, Math.min(safeBottom - btnH, r.top + r.height / 2 - btnH / 2));
+            }
+            st.btn.style.left = btnLeft.toFixed(1) + 'px';
+            st.btn.style.top = btnTop.toFixed(1) + 'px';
           }
-          cleanup();
-          st.active = true;
-          var style = document.createElement('style');
-          style.id = STYLE_ID;
-          style.textContent = '* { cursor: crosshair !important; }';
-          (document.head || document.documentElement).appendChild(style);
-          st.handler = function(e) {
-            if (!st.active) return;
-            var el = e.target;
+
+          function hideSelected() {
+            var el = st.selected;
             if (!el || el === document.body || el === document.documentElement) return;
-            e.preventDefault();
-            e.stopPropagation();
-            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            var entry = {
+              el: el,
+              display: el.style.display,
+              opacity: el.style.opacity,
+              transform: el.style.transform,
+              transition: el.style.transition
+            };
+            st.hiddenStack.push(entry);
+            removeOverlay();
             try {
-              el.style.transition = 'opacity 0.22s ease, transform 0.22s ease';
-              el.style.outline = '2px dashed #0A84FF';
+              el.style.transition = 'opacity 0.22s cubic-bezier(0.22,1,0.36,1), transform 0.22s cubic-bezier(0.22,1,0.36,1)';
               el.style.opacity = '0';
-              el.style.transform = 'scale(0.96)';
+              el.style.transform = 'scale(0.95)';
               setTimeout(function() {
                 el.style.display = 'none';
-              }, 220);
+              }, 210);
             } catch(err) {
               el.style.display = 'none';
             }
+            notifyCount();
+          }
+
+          function selectElement(el) {
+            if (!el || el === document.body || el === document.documentElement) return;
+            if (st.selected === el && st.frame) return;
+            removeOverlay();
+            st.selected = el;
+
+            var frame = document.createElement('div');
+            frame.setAttribute('data-do-picker', '1');
+            frame.style.cssText = 'position:fixed;z-index:2147483645;pointer-events:none;border:2.5px solid #0A84FF;background:rgba(10,132,255,0.14);border-radius:10px;box-shadow:0 0 0 1px rgba(255,255,255,0.35) inset,0 8px 24px rgba(10,132,255,0.28);transition:all 0.16s cubic-bezier(0.22,1,0.36,1);box-sizing:border-box;';
+
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.setAttribute('data-do-picker', '1');
+            btn.textContent = HIDE_LABEL;
+            btn.style.cssText = 'position:fixed;z-index:2147483646;min-width:104px;height:38px;padding:0 18px;border:none;border-radius:999px;background:linear-gradient(180deg,#2E9CFF 0%,#0A84FF 100%);color:#FFFFFF;font:600 15px/1 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:-0.01em;box-shadow:0 8px 22px rgba(10,132,255,0.48),0 0 0 1px rgba(255,255,255,0.28) inset;cursor:pointer;-webkit-tap-highlight-color:transparent;display:flex;align-items:center;justify-content:center;';
+            btn.addEventListener('click', function(ev) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+              hideSelected();
+            }, true);
+
+            (document.body || document.documentElement).appendChild(frame);
+            (document.body || document.documentElement).appendChild(btn);
+            st.frame = frame;
+            st.btn = btn;
+            positionOverlay();
+          }
+
+          if (ACTION === 'cancel') {
+            var stack = st.hiddenStack || [];
+            for (var i = stack.length - 1; i >= 0; i--) {
+              var item = stack[i];
+              try {
+                item.el.style.display = item.display || '';
+                item.el.style.opacity = item.opacity || '';
+                item.el.style.transform = item.transform || '';
+                item.el.style.transition = item.transition || '';
+              } catch(e) {}
+            }
+            st.hiddenStack = [];
+            cleanupListeners();
+            notifyCount();
+            return 'cancelled';
+          }
+
+          if (ACTION === 'commit') {
+            st.hiddenStack = [];
+            cleanupListeners();
+            return 'committed';
+          }
+
+          cleanupListeners();
+          st.hiddenStack = [];
+          st.active = true;
+          var style = document.createElement('style');
+          style.id = STYLE_ID;
+          style.textContent = '* { cursor: crosshair !important; -webkit-user-select: none !important; user-select: none !important; }';
+          (document.head || document.documentElement).appendChild(style);
+
+          st.handler = function(e) {
+            if (!st.active) return;
+            var el = e.target;
+            if (!el) return;
+            if (el.getAttribute && el.getAttribute('data-do-picker') === '1') return;
+            if (el.closest && el.closest('[data-do-picker="1"]')) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            if (el === document.body || el === document.documentElement) {
+              removeOverlay();
+              return;
+            }
+            selectElement(el);
+          };
+          st.scrollHandler = function() {
+            if (st.selected) positionOverlay();
+          };
+          st.resizeHandler = function() {
+            if (st.selected) positionOverlay();
           };
           document.addEventListener('click', st.handler, true);
-          return true;
+          window.addEventListener('scroll', st.scrollHandler, true);
+          window.addEventListener('resize', st.resizeHandler, true);
+          notifyCount();
+          return 'started';
         })();
         """#
     }

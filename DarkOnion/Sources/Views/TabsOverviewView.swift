@@ -122,14 +122,8 @@ struct TabsOverviewView: View {
                     .animation(
                         (isDraggingPager || isDraggingCapsule)
                             ? nil
-                            : .spring(response: 0.46, dampingFraction: 0.88, blendDuration: 0.14),
+                            : .spring(response: 0.62, dampingFraction: 0.90, blendDuration: 0.22),
                         value: activeIdx
-                    )
-                    .animation(
-                        (isDraggingPager || isDraggingCapsule)
-                            ? nil
-                            : .spring(response: 0.46, dampingFraction: 0.88, blendDuration: 0.14),
-                        value: combinedDrag
                     )
                     .contentShape(Rectangle())
                     .simultaneousGesture(
@@ -307,7 +301,7 @@ struct TabsOverviewView: View {
         if selectedScope == .incognito && target != .incognito {
             vaultAuth.lockIncognitoOnly()
         }
-        withAnimation(.spring(response: 0.46, dampingFraction: 0.88, blendDuration: 0.14)) {
+        withAnimation(.spring(response: 0.62, dampingFraction: 0.90, blendDuration: 0.22)) {
             selectedScope = target
             searchText = ""
             showSearchField = false
@@ -562,7 +556,7 @@ struct TabsOverviewView: View {
                     .animation(
                         isDraggingCapsule
                             ? nil
-                            : .spring(response: 0.44, dampingFraction: 0.86, blendDuration: 0.14),
+                            : .spring(response: 0.62, dampingFraction: 0.90, blendDuration: 0.22),
                         value: activeIdx
                     )
                     .animation(.spring(response: 0.26, dampingFraction: 0.82), value: isDraggingCapsule)
@@ -608,7 +602,7 @@ struct TabsOverviewView: View {
                         } else {
                             targetIdx = activeIdx
                         }
-                        withAnimation(.spring(response: 0.44, dampingFraction: 0.86, blendDuration: 0.14)) {
+                        withAnimation(.spring(response: 0.62, dampingFraction: 0.90, blendDuration: 0.22)) {
                             isDraggingCapsule = false
                             capsuleDragOffset = 0
                             switchScope(to: scopeOrder[targetIdx])

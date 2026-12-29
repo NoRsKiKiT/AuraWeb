@@ -9,6 +9,9 @@ struct TorActivityAttributes: ActivityAttributes {
         var latencyMs: Int
         var isConnected: Bool
         var isError: Bool
+        var blockedCount: Int = 0
+        var openTabsCount: Int = 0
+        var exitLabel: String = ""
     }
 
     var modeTitle: String

@@ -367,6 +367,9 @@ final class AppSettings: ObservableObject {
         let cutoffKey = Self.dayKeyFormatter.string(from: cutoff)
         updated = updated.filter { $0.key >= cutoffKey }
         dailyBlockedStats = updated
+        Task { @MainActor in
+            TorManager.shared.notifyTelemetryChanged()
+        }
     }
 
     func last7DaysBlockedSeries() -> [(label: String, count: Int)] {

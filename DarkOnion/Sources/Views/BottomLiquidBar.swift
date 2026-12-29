@@ -42,6 +42,111 @@ struct BottomLiquidBar: View {
 
     var body: some View {
         let collapsed = store.isBarCollapsed && !isOnHomePage
+        Group {
+            if store.isHideElementMode && !isOnHomePage {
+                hideElementsBar
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)),
+                        removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom))
+                    ))
+            } else {
+                normalBar(collapsed: collapsed)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, metrics.horizontalPadding)
+        .padding(.bottom, metrics.bottomBarPaddingBottom)
+        .animation(Motion.spring(reduced: settings.reducedMotionOverride), value: collapsed)
+        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: store.isHideElementMode)
+    }
+
+    private var hideElementsBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                Haptics.light()
+                store.finishHideElementsCommand?(false)
+                withAnimation(Motion.smooth(reduced: settings.reducedMotionOverride)) {
+                    store.isHideElementMode = false
+                    store.hideElementsHiddenCount = 0
+                }
+                store.showToast(L10n.t("Скрытия отменены", "Changes reverted"), symbol: "arrow.uturn.backward", style: .info)
+            } label: {
+                ZStack {
+                    LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: true)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(iconTint.opacity(0.92))
+                }
+                .frame(width: metrics.bottomBarButtonSize, height: metrics.bottomBarButtonSize)
+            }
+            .buttonStyle(LiquidPressStyle())
+
+            HStack(spacing: 7) {
+                Image(systemName: "eye.slash.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(hex: "0A84FF"))
+                Text(
+                    store.hideElementsHiddenCount > 0
+                        ? L10n.t("Скрыто: \(store.hideElementsHiddenCount)", "Hidden: \(store.hideElementsHiddenCount)")
+                        : L10n.t("Нажмите на элемент", "Tap an element")
+                )
+                .font(ThemePalette.uiFont(14, weight: .semibold))
+                .foregroundStyle(iconTint.opacity(0.92))
+                .lineLimit(1)
+                .contentTransition(.numericText())
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
+            .frame(height: metrics.bottomBarCapsuleHeight)
+            .background(
+                LiquidGlassBackground(shape: Capsule(), tintOpacity: settings.glassOpacity, interactive: false)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color(hex: "0A84FF").opacity(0.55), lineWidth: 1.0)
+                    )
+            )
+
+            Button {
+                Haptics.success()
+                let hidden = store.hideElementsHiddenCount
+                store.finishHideElementsCommand?(true)
+                withAnimation(Motion.smooth(reduced: settings.reducedMotionOverride)) {
+                    store.isHideElementMode = false
+                    store.hideElementsHiddenCount = 0
+                }
+                if hidden > 0 {
+                    store.showToast(L10n.t("Скрыто элементов: \(hidden)", "Hidden items: \(hidden)"), symbol: "checkmark.circle.fill", style: .success)
+                }
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(hex: "2E9CFF"), Color(hex: "0A84FF")],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .shadow(color: Color(hex: "0A84FF").opacity(0.45), radius: 10, y: 4)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: metrics.bottomBarButtonSize, height: metrics.bottomBarButtonSize)
+            }
+            .buttonStyle(LiquidPressStyle())
+        }
+    }
+
+    private var auraRimColor: Color {
+        if tor.phase.isConnected { return ThemePalette.online.opacity(0.58) }
+        if tor.phase.isConnecting { return ThemePalette.warning.opacity(0.55) }
+        if case .error = tor.phase { return ThemePalette.danger.opacity(0.58) }
+        if tor.isExternalVPNActive { return Color(hex: "60A5FA").opacity(0.44) }
+        return Color.white.opacity(isLight ? 0.0 : 0.14)
+    }
+
+    private func normalBar(collapsed: Bool) -> some View {
         HStack(spacing: metrics.isCompact ? 9 : 11) {
             // LEFT: Back Button (non-clickable on Home page)
             Button {
@@ -74,6 +179,16 @@ struct BottomLiquidBar: View {
             // CENTER: Floating Address & Tor Capsule (Swipe L/R tabs, Up overview, Down tab search!)
             ZStack(alignment: .bottom) {
                 LiquidGlassBackground(shape: Capsule(), tintOpacity: settings.glassOpacity, interactive: true)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(auraRimColor, lineWidth: tor.phase.isConnected || tor.phase.isConnecting ? 1.15 : 0.65)
+                            .animation(.easeInOut(duration: 0.45), value: tor.phase.isConnected)
+                    )
+                    .shadow(
+                        color: tor.phase.isConnected ? ThemePalette.online.opacity(0.20) : Color.clear,
+                        radius: tor.phase.isConnected ? 10 : 0,
+                        y: 2
+                    )
 
                 if !isOnHomePage && settings.showLoadingBarOnCapsule && store.isLoading && store.loadProgress > 0.02 && store.loadProgress < 0.99 {
                     GeometryReader { geo in
@@ -96,6 +211,7 @@ struct BottomLiquidBar: View {
                         }
                     } label: {
                         OnionShieldGlyph(statusColor: statusDotColor, size: collapsed ? 18 : 21, isLight: isLight, pulsing: tor.phase.isConnecting)
+                            .symbolEffect(.bounce, value: store.shieldPulseSeq)
                             .frame(width: 38, height: 42)
                             .contentShape(Rectangle())
                     }
@@ -209,10 +325,12 @@ struct BottomLiquidBar: View {
                         Text(realTabCount > 99 ? "99" : "\(realTabCount)")
                             .font(.system(size: 9.5, weight: .bold, design: .rounded))
                             .foregroundStyle(isLight ? .white : .black)
+                            .contentTransition(.numericText())
                             .padding(.horizontal, 4.5)
                             .padding(.vertical, 1.5)
                             .background(Capsule().fill(iconTint))
                             .offset(x: collapsed ? 11 : 13, y: collapsed ? -10 : -12)
+                            .animation(.spring(response: 0.30, dampingFraction: 0.78), value: realTabCount)
                     }
                 }
                 .frame(width: collapsed ? 38 : metrics.bottomBarButtonSize, height: collapsed ? 38 : metrics.bottomBarButtonSize)
@@ -224,9 +342,6 @@ struct BottomLiquidBar: View {
                 Button(L10n.t("Частный доступ", "Private"), systemImage: "eyeglasses") { store.newTab(scope: .incognito) }
             }
         }
-        .padding(.horizontal, metrics.horizontalPadding)
-        .padding(.bottom, metrics.bottomBarPaddingBottom)
-        .animation(Motion.spring(reduced: settings.reducedMotionOverride), value: collapsed)
     }
 }
 
