@@ -264,10 +264,16 @@ enum Haptics {
 
 enum Motion {
     static func spring(reduced: Bool = false) -> Animation {
-        reduced ? .easeOut(duration: 0.12) : .smooth(duration: 0.24)
+        reduced ? .easeOut(duration: 0.14) : .spring(response: 0.36, dampingFraction: 0.86)
     }
     static func snappy(reduced: Bool = false) -> Animation {
-        reduced ? .easeOut(duration: 0.08) : .snappy(duration: 0.20, extraBounce: 0.0)
+        reduced ? .easeOut(duration: 0.10) : .spring(response: 0.30, dampingFraction: 0.86)
+    }
+    static func smooth(reduced: Bool = false) -> Animation {
+        reduced ? .easeOut(duration: 0.14) : .smooth(duration: 0.34)
+    }
+    static func popover(reduced: Bool = false) -> Animation {
+        reduced ? .easeOut(duration: 0.12) : .spring(response: 0.38, dampingFraction: 0.82)
     }
 }
 

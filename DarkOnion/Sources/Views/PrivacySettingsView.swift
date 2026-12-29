@@ -18,222 +18,192 @@ struct PrivacySettingsView: View {
     private var totalBlocked: Int { settings.totalBlockedTrackers + settings.totalBlockedRedirects }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 12) {
-                // 1. Compact Aura Block Shield Dashboard
-                VStack(spacing: 10) {
-                    HStack(spacing: 11) {
+        List {
+            // 1. Hero Aura Block Shield Dashboard (Brave Shields + Safari Privacy Report)
+            Section {
+                VStack(spacing: 14) {
+                    HStack(spacing: 14) {
                         ZStack {
                             Circle()
                                 .fill(accent.opacity(isLight ? 0.14 : 0.18))
-                                .frame(width: 42, height: 42)
+                                .frame(width: 54, height: 54)
                             Image(systemName: settings.adBlockMode == .off ? "shield.slash.fill" : "checkmark.shield.fill")
-                                .font(.system(size: 20, weight: .semibold))
+                                .font(.system(size: 26, weight: .semibold))
                                 .foregroundStyle(accent)
                         }
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text("Aura Block")
-                                    .font(ThemePalette.uiFont(17, weight: .bold))
+                                    .font(ThemePalette.uiFont(19, weight: .bold))
                                     .foregroundStyle(textPrimary)
                                 if settings.adBlockMode == .premium {
                                     Text("PRO")
-                                        .font(.system(size: 9, weight: .heavy))
+                                        .font(.system(size: 9.5, weight: .heavy))
                                         .foregroundStyle(.white)
-                                        .padding(.horizontal, 5.5)
-                                        .padding(.vertical, 1.5)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
                                         .background(Capsule().fill(Color(hex: "34C759")))
                                 }
                             }
                             Text(settings.adBlockMode.description)
-                                .font(ThemePalette.uiFont(11.5))
+                                .font(ThemePalette.uiFont(12))
                                 .foregroundStyle(textSecondary)
                                 .lineLimit(2)
                         }
                         Spacer(minLength: 0)
                     }
 
-                    HStack(spacing: 7) {
+                    // 3 Mini Counters
+                    HStack(spacing: 8) {
                         metricBox(L10n.t("Всего", "Total"), "\(totalBlocked)", accent)
                         metricBox(L10n.t("Трекеры", "Trackers"), "\(settings.totalBlockedTrackers)", Color(hex: "0A84FF"))
-                        metricBox(L10n.t("Попапы", "Popups"), "\(settings.totalBlockedRedirects)", Color(hex: "FF9500"))
+                        metricBox(L10n.t("Редиректы", "Popups"), "\(settings.totalBlockedRedirects)", Color(hex: "FF9500"))
                     }
 
+                    // Mode Segmented Control
                     Picker("", selection: $settings.adBlockMode) {
-                        ForEach(AdBlockMode.allCases) { m in Text(m.title).tag(m) }
+                        ForEach(AdBlockMode.allCases) { m in
+                            Text(m.title).tag(m)
+                        }
                     }
                     .pickerStyle(.segmented)
-                    .onChange(of: settings.adBlockMode) { _, _ in Haptics.selection() }
 
                     BlockedStatsBarChart(settings: settings)
                 }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(rowBg))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+                .padding(.vertical, 6)
+                .listRowBackground(rowBg)
+            }
 
-                // 2. Shields
-                privacyCard(L10n.t("ЩИТЫ AURA BLOCK", "AURA BLOCK SHIELDS")) {
-                    iconToggle("hand.raised.fill", Color(hex: "FF3B30"), L10n.t("Блокировать попапы", "Block pop-ups"), isOn: $settings.blockPopups)
-                    pDivider
-                    iconToggle("arrow.uturn.backward.circle.fill", Color(hex: "FF9500"), L10n.t("Анти-редирект", "Anti-redirect"), isOn: $settings.antiRedirectEnabled)
-                    pDivider
-                    iconMenuRow("eye.slash.fill", Color(hex: "5856D6"), L10n.t("Cookie-баннеры", "Cookie banners"), value: settings.cookieBannerMode.title) {
-                        ForEach(CookieBannerMode.allCases) { c in
-                            Button(c.title) { settings.cookieBannerMode = c; Haptics.selection() }
-                        }
+            // 2. Aura Block Shields (Brave + AdBlock Premium parity)
+            Section(L10n.t("ЩИТЫ AURA BLOCK", "AURA BLOCK SHIELDS")) {
+                iconToggle("hand.raised.fill", Color(hex: "FF3B30"), L10n.t("Блокировать всплывающие окна", "Block pop-ups"), isOn: $settings.blockPopups)
+                iconToggle("arrow.uturn.backward.circle.fill", Color(hex: "FF9500"), L10n.t("Анти-редирект и кликджекинг", "Anti-redirect & clickjacking"), isOn: $settings.antiRedirectEnabled)
+                HStack(spacing: 12) {
+                    TelegramSquircleIcon(symbol: "eye.slash.fill", colors: [Color(hex: "5856D6")], size: 28)
+                    Picker(L10n.t("Cookie-баннеры", "Cookie banners"), selection: $settings.cookieBannerMode) {
+                        ForEach(CookieBannerMode.allCases) { c in Text(c.title).tag(c) }
                     }
-                    pDivider
-                    iconMenuRow("bolt.shield.fill", Color(hex: "AF52DE"), L10n.t("Скрипты (JS)", "Scripts (JS)"), value: settings.securityLevel.title) {
-                        ForEach(SecurityLevel.allCases) { lvl in
-                            Button(lvl.title) { settings.securityLevel = lvl; Haptics.selection() }
-                        }
-                    }
+                    .tint(textSecondary)
                 }
+                .listRowBackground(rowBg)
+                HStack(spacing: 12) {
+                    TelegramSquircleIcon(symbol: "bolt.shield.fill", colors: [Color(hex: "AF52DE")], size: 28)
+                    Picker(L10n.t("Скрипты (JS)", "Scripts (JS)"), selection: $settings.securityLevel) {
+                        ForEach(SecurityLevel.allCases) { lvl in Text(lvl.title).tag(lvl) }
+                    }
+                    .tint(textSecondary)
+                }
+                .listRowBackground(rowBg)
+            }
 
-                // 3. Privacy (Safari / Brave)
-                privacyCard(L10n.t("ПРИВАТНОСТЬ", "PRIVACY")) {
-                    iconToggle("link.badge.plus", Color(hex: "34C759"), L10n.t("Чистить utm / fbclid", "Strip utm / fbclid"), isOn: $settings.stripTrackingParams)
-                    pDivider
-                    iconToggle("network.badge.shield.half.filled", Color(hex: "0A84FF"), L10n.t("Блок WebRTC (IP)", "Block WebRTC leak"), isOn: $settings.blockWebRTC)
-                    pDivider
-                    iconToggle("lock.fill", Color(hex: "34C759"), L10n.t("Всегда HTTPS", "HTTPS-Only"), isOn: $settings.httpsOnlyClearnet)
-                    pDivider
-                    iconToggle("theatermasks.fill", Color(hex: "30B0C7"), L10n.t("Скрывать User-Agent", "Mask fingerprint"), isOn: $settings.randomizeUserAgent)
-                    pDivider
-                    iconToggle("clock.badge.xmark", Color(hex: "8E8E93"), L10n.t("Без .onion в истории", "Skip .onion history"), isOn: $settings.skipHistoryForOnion)
-                    pDivider
-                    iconToggle("key.fill", Color(hex: "007AFF"), L10n.t("Сохранять пароли", "Offer save passwords"), isOn: $settings.offerSavePasswords)
-                    pDivider
-                    iconToggle("arrow.up.forward.app.fill", Color(hex: "FF9500"), L10n.t("Спрашивать внешние app", "Confirm external apps"), isOn: $settings.confirmExternalApps)
-                    pDivider
-                    iconToggle("trash.circle.fill", Color(hex: "FF3B30"), L10n.t("Очищать при выходе", "Clear on exit"), isOn: $settings.clearDataOnExit)
-                    pDivider
-                    HStack(spacing: 11) {
-                        TelegramSquircleIcon(symbol: "lock.shield.fill", colors: [Color(hex: "34C759")], size: 25)
-                        Text(L10n.t("Шифрование", "Encryption"))
-                            .font(ThemePalette.uiFont(14.5))
+            // 3. Safari & Brave Privacy Controls
+            Section(L10n.t("ПРИВАТНОСТЬ (SAFARI / BRAVE)", "PRIVACY (SAFARI / BRAVE)")) {
+                iconToggle("link.badge.plus", Color(hex: "34C759"), L10n.t("Удалять utm / fbclid из ссылок", "Strip tracking params (utm/fbclid)"), isOn: $settings.stripTrackingParams)
+                iconToggle("network.badge.shield.half.filled", Color(hex: "0A84FF"), L10n.t("Защита от утечки IP (WebRTC)", "Block WebRTC IP leak"), isOn: $settings.blockWebRTC)
+                iconToggle("lock.fill", Color(hex: "34C759"), L10n.t("Всегда HTTPS (кроме .onion)", "HTTPS-Only (except .onion)"), isOn: $settings.httpsOnlyClearnet)
+                iconToggle("theatermasks.fill", Color(hex: "30B0C7"), L10n.t("Скрывать отпечаток браузера", "Fingerprint protection (UA)"), isOn: $settings.randomizeUserAgent)
+                iconToggle("clock.badge.xmark", Color(hex: "8E8E93"), L10n.t("Не писать .onion в историю", "Skip .onion in history"), isOn: $settings.skipHistoryForOnion)
+                iconToggle("key.fill", Color(hex: "007AFF"), L10n.t("Предлагать сохранять пароли", "Offer to save passwords"), isOn: $settings.offerSavePasswords)
+                iconToggle("arrow.up.forward.app.fill", Color(hex: "FF9500"), L10n.t("Спрашивать перед внешними app", "Confirm external apps"), isOn: $settings.confirmExternalApps)
+                iconToggle("trash.circle.fill", Color(hex: "FF3B30"), L10n.t("Очищать данные при выходе", "Clear data on exit"), isOn: $settings.clearDataOnExit)
+                HStack(spacing: 12) {
+                    TelegramSquircleIcon(symbol: "lock.shield.fill", colors: [Color(hex: "34C759")], size: 28)
+                    Text(L10n.t("Локальное шифрование", "Local encryption"))
+                        .font(ThemePalette.uiFont(15))
+                        .foregroundStyle(textPrimary)
+                    Spacer()
+                    Text("AES-256-GCM")
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(hex: "34C759"))
+                }
+                .listRowBackground(rowBg)
+            }
+
+            // 4. Site Rules & Translation Cache
+            Section {
+                NavigationLink { siteRulesView } label: {
+                    HStack(spacing: 12) {
+                        TelegramSquircleIcon(symbol: "slider.horizontal.3", colors: [Color(hex: "636366")], size: 28)
+                        Text(L10n.t("Правила для сайтов", "Per-site rules"))
+                            .font(ThemePalette.uiFont(15.5))
                             .foregroundStyle(textPrimary)
                         Spacer()
-                        Text("AES-256-GCM")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Color(hex: "34C759"))
+                        Text("\(settings.sitePreferences.count)")
+                            .font(.system(size: 13.5, design: .monospaced))
+                            .foregroundStyle(textSecondary)
                     }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 40)
                 }
+                .listRowBackground(rowBg)
 
-                // 4. Site Rules & Translation Cache
-                privacyCard(L10n.t("ПРАВИЛА И КЭШ", "RULES & CACHE")) {
-                    NavigationLink { siteRulesView } label: {
-                        HStack(spacing: 11) {
-                            TelegramSquircleIcon(symbol: "slider.horizontal.3", colors: [Color(hex: "636366")], size: 25)
-                            Text(L10n.t("Правила для сайтов", "Per-site rules"))
-                                .font(ThemePalette.uiFont(14.5))
-                                .foregroundStyle(textPrimary)
-                            Spacer()
-                            Text("\(settings.sitePreferences.count)")
-                                .font(.system(size: 13, design: .monospaced))
-                                .foregroundStyle(textSecondary)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary.opacity(0.45))
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 41)
-                        .contentShape(Rectangle())
-                    }
-                    if !browser.activeLiveTranslateHosts.isEmpty {
-                        pDivider
-                        Button {
-                            browser.activeLiveTranslateHosts.removeAll()
-                            browser.isPageTranslated = false
-                            Haptics.light()
-                        } label: {
-                            HStack(spacing: 11) {
-                                TelegramSquircleIcon(symbol: "translate", colors: [Color(hex: "5856D6")], size: 25)
-                                Text(L10n.t("Сбросить сайты перевода", "Reset translated sites"))
-                                    .font(ThemePalette.uiFont(14.5))
-                                    .foregroundStyle(textPrimary)
-                                Spacer()
-                                Text("\(browser.activeLiveTranslateHosts.count)")
-                                    .font(.system(size: 13, design: .monospaced))
-                                    .foregroundStyle(textSecondary)
-                            }
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 41)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    pDivider
+                if !browser.activeLiveTranslateHosts.isEmpty {
                     Button {
-                        guard !isClearingCache else { return }
-                        isClearingCache = true
+                        browser.activeLiveTranslateHosts.removeAll()
+                        browser.isPageTranslated = false
                         Haptics.light()
-                        Task {
-                            await WebCacheService.clearWebCachesOnly()
-                            cacheSizeBytes = await WebCacheService.calculateCacheSizeBytes()
-                            isClearingCache = false
-                            browser.showToast(L10n.t("Кэш сайтов очищен", "Web cache cleared"), symbol: "sparkles", style: .success)
-                        }
                     } label: {
-                        HStack(spacing: 11) {
-                            TelegramSquircleIcon(symbol: "internaldrive.fill", colors: [Color(hex: "0A84FF")], size: 25)
-                            Text(L10n.t("Очистить кэш сайтов", "Clear Web Cache"))
-                                .font(ThemePalette.uiFont(14.5))
+                        HStack(spacing: 12) {
+                            TelegramSquircleIcon(symbol: "translate", colors: [Color(hex: "5856D6")], size: 28)
+                            Text(L10n.t("Сбросить сайты с переводом", "Reset live-translated sites"))
+                                .font(ThemePalette.uiFont(15.5))
                                 .foregroundStyle(textPrimary)
                             Spacer()
-                            if isClearingCache {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Text(WebCacheService.formatBytes(cacheSizeBytes))
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .foregroundStyle(textSecondary)
-                            }
+                            Text("\(browser.activeLiveTranslateHosts.count)")
+                                .font(.system(size: 13.5, design: .monospaced))
+                                .foregroundStyle(textSecondary)
                         }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 41)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    pDivider
-                    Button {
-                        showWipeConfirm = true
-                    } label: {
-                        HStack(spacing: 11) {
-                            TelegramSquircleIcon(symbol: "trash.fill", colors: [Color(hex: "FF3B30")], size: 25)
-                            Text(L10n.t("Кэш, cookies и история", "Cache, cookies & history"))
-                                .font(ThemePalette.uiFont(14.5))
-                                .foregroundStyle(Color(hex: "FF3B30"))
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 41)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    pDivider
-                    Button {
-                        showFullWipeConfirm = true
-                    } label: {
-                        HStack(spacing: 11) {
-                            TelegramSquircleIcon(symbol: "flame.fill", colors: [Color(hex: "FF3B30")], size: 25)
-                            Text(L10n.t("Полный сброс", "Full wipe"))
-                                .font(ThemePalette.uiFont(14.5))
-                                .foregroundStyle(Color(hex: "FF3B30"))
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 41)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                    .listRowBackground(rowBg)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 26)
+
+            // 5. Cache & Clear Browsing Data
+            Section(L10n.t("КЭШ И ОЧИСТКА", "CACHE & DATA")) {
+                Button {
+                    guard !isClearingCache else { return }
+                    isClearingCache = true
+                    Haptics.light()
+                    Task {
+                        await WebCacheService.clearWebCachesOnly()
+                        cacheSizeBytes = await WebCacheService.calculateCacheSizeBytes()
+                        isClearingCache = false
+                        browser.showToast(L10n.t("Кэш сайтов очищен", "Web cache cleared"), symbol: "sparkles", style: .success)
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        TelegramSquircleIcon(symbol: "internaldrive.fill", colors: [Color(hex: "0A84FF")], size: 28)
+                        Text(L10n.t("Очистить кэш сайтов", "Clear Web Cache"))
+                            .font(ThemePalette.uiFont(15))
+                            .foregroundStyle(textPrimary)
+                        Spacer()
+                        if isClearingCache {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(WebCacheService.formatBytes(cacheSizeBytes))
+                                .font(.system(size: 12.5, design: .monospaced))
+                                .foregroundStyle(textSecondary)
+                        }
+                    }
+                }
+                .listRowBackground(rowBg)
+
+                Button(role: .destructive) {
+                    showWipeConfirm = true
+                } label: {
+                    Label(L10n.t("Очистить кэш, cookies и историю", "Clear cache, cookies & history"), systemImage: "trash")
+                }
+                .listRowBackground(rowBg)
+
+                Button(role: .destructive) {
+                    showFullWipeConfirm = true
+                } label: {
+                    Label(L10n.t("Полный сброс (с приватной папкой)", "Full wipe (including private folder)"), systemImage: "flame")
+                }
+                .listRowBackground(rowBg)
+            }
         }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(.compact)
+        .scrollContentBackground(.hidden)
         .background(bg.ignoresSafeArea())
         .navigationTitle(L10n.t("Конфиденциальность", "Privacy"))
         .navigationBarTitleDisplayMode(.inline)
@@ -250,75 +220,29 @@ struct PrivacySettingsView: View {
         }
     }
 
-    private func privacyCard<Content: View>(_ header: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(header)
-                .font(ThemePalette.uiFont(10.5, weight: .semibold))
-                .foregroundStyle(textSecondary)
-                .padding(.leading, 10)
-            VStack(spacing: 0) {
-                content()
-            }
-            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(rowBg))
-            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
-        }
-    }
-
-    private var pDivider: some View {
-        Divider().overlay(ThemePalette.hairline()).padding(.leading, 48)
-    }
-
     private func metricBox(_ label: String, _ value: String, _ color: Color) -> some View {
-        VStack(spacing: 1) {
+        VStack(spacing: 2) {
             Text(value)
-                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .font(.system(size: 16, weight: .bold, design: .rounded))
                 .foregroundStyle(color)
                 .contentTransition(.numericText())
             Text(label)
-                .font(ThemePalette.uiFont(10))
+                .font(ThemePalette.uiFont(10.5))
                 .foregroundStyle(textSecondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isLight ? Color.black.opacity(0.04) : Color.white.opacity(0.06)))
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(isLight ? Color.black.opacity(0.04) : Color.white.opacity(0.06)))
     }
 
     private func iconToggle(_ symbol: String, _ color: Color, _ title: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 11) {
-            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 25)
+        HStack(spacing: 12) {
+            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 28)
             Toggle(title, isOn: isOn)
-                .font(ThemePalette.uiFont(14.5))
+                .font(ThemePalette.uiFont(15))
                 .foregroundStyle(textPrimary)
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 41)
-    }
-
-    private func iconMenuRow<MenuItems: View>(_ symbol: String, _ color: Color, _ title: String, value: String, @ViewBuilder items: () -> MenuItems) -> some View {
-        HStack(spacing: 11) {
-            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 25)
-            Text(title)
-                .font(ThemePalette.uiFont(14.5))
-                .foregroundStyle(textPrimary)
-            Spacer(minLength: 8)
-            Menu {
-                items()
-            } label: {
-                HStack(spacing: 4) {
-                    Text(value)
-                        .font(ThemePalette.uiFont(13, weight: .medium))
-                        .foregroundStyle(textSecondary)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(textSecondary.opacity(0.6))
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3.5)
-                .background(Capsule().fill(isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.07)))
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 41)
+        .listRowBackground(rowBg)
     }
 
     private var siteRulesView: some View {
@@ -383,20 +307,20 @@ private struct BlockedStatsBarChart: View {
         HStack(alignment: .bottom, spacing: 8) {
             ForEach(Array(series.enumerated()), id: \.offset) { idx, item in
                 let ratio = CGFloat(item.count) / CGFloat(maxVal)
-                let barH = max(4, ratio * 28)
-                VStack(spacing: 3) {
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                let barH = max(5, ratio * 38)
+                VStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .fill(idx == series.count - 1 ? accent : accent.opacity(0.45))
                         .frame(height: barH)
                     Text(item.label)
-                        .font(.system(size: 9, weight: .medium))
+                        .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(secondary.opacity(0.85))
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity)
             }
         }
-        .frame(height: 44, alignment: .bottom)
+        .frame(height: 54, alignment: .bottom)
         .padding(.top, 2)
     }
 }

@@ -235,7 +235,7 @@ struct TabsOverviewView: View {
         if selectedScope == .incognito && target != .incognito {
             vaultAuth.lockIncognitoOnly()
         }
-        withAnimation(.interactiveSpring(response: 0.34, dampingFraction: 0.84, blendDuration: 0.12)) {
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.86, blendDuration: 0.12)) {
             selectedScope = target
             vaultSearch = ""
             showSearchField = false

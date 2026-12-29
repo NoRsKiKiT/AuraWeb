@@ -119,21 +119,36 @@ struct RootBrowserView: View {
                     .padding(.bottom, metrics.bottomBarCapsuleHeight + 28)
                 }
 
-                // Floating iOS Liquid Glass Shield Menu (photo-3.jpg style)
+                // Floating iOS Liquid Glass Shield Menu (silky separated backdrop + spring popover)
                 if store.showShieldMenu {
-                    ZStack(alignment: .bottomLeading) {
-                        Color.black.opacity(settings.themeMode == .light ? 0.14 : 0.34)
-                            .ignoresSafeArea()
-                            .onTapGesture {
-                                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                                    store.showShieldMenu = false
-                                }
+                    Color.black.opacity(settings.themeMode == .light ? 0.16 : 0.36)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(Motion.popover(reduced: settings.reducedMotionOverride)) {
+                                store.showShieldMenu = false
                             }
-                        shieldGlassPopoverMenu(metrics: metrics)
-                            .padding(.leading, metrics.horizontalPadding + (metrics.isCompact ? 42 : 48))
-                            .padding(.bottom, metrics.bottomBarCapsuleHeight + metrics.bottomBarPaddingBottom + 18)
-                            .transition(.scale(scale: 0.86, anchor: .bottomLeading).combined(with: .opacity))
+                        }
+                        .transition(.opacity)
+                        .zIndex(21)
+
+                    VStack {
+                        Spacer()
+                        HStack {
+                            shieldGlassPopoverMenu(metrics: metrics)
+                            Spacer(minLength: 0)
+                        }
                     }
+                    .padding(.leading, metrics.horizontalPadding + (metrics.isCompact ? 42 : 48))
+                    .padding(.bottom, metrics.bottomBarCapsuleHeight + metrics.bottomBarPaddingBottom + 18)
+                    .transition(
+                        .asymmetric(
+                            insertion: .scale(scale: 0.78, anchor: .bottomLeading)
+                                .combined(with: .opacity)
+                                .combined(with: .offset(y: 10)),
+                            removal: .scale(scale: 0.86, anchor: .bottomLeading)
+                                .combined(with: .opacity)
+                        )
+                    )
                     .zIndex(22)
                 }
 
@@ -167,6 +182,7 @@ struct RootBrowserView: View {
                 AppleTranslationHostView()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(Motion.popover(reduced: settings.reducedMotionOverride), value: store.showShieldMenu)
             .background {
                 let needsWallpaper = (store.activeTab?.url == nil) || store.showTabsOverview || !settings.hasCompletedOnboarding
                 if needsWallpaper {
@@ -184,7 +200,7 @@ struct RootBrowserView: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
-        .sheet(isPresented: $store.showTabsOverview) { TabsOverviewView(store: store, settings: settings, vaultAuth: vaultAuth) }
+        .fullScreenCover(isPresented: $store.showTabsOverview) { TabsOverviewView(store: store, settings: settings, vaultAuth: vaultAuth) }
         .sheet(isPresented: $store.showTabSearch) { TabSearchOverlay(store: store, settings: settings, vaultAuth: vaultAuth) }
         .sheet(isPresented: $store.showSettings) { SettingsView(settings: settings, tor: tor, bridgeStore: bridgeStore, browser: store) }
         .sheet(isPresented: $store.showAddFavoriteSheet) { AddFavoriteSheet(store: store, settings: settings) }

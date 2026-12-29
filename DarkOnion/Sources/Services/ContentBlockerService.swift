@@ -1308,17 +1308,59 @@ final class ContentBlockerService {
 
     static let readerModeExtractScript: String = """
     (function() {
-      var title = document.title || '';
-      var root = document.querySelector('article') || document.querySelector('main') || document.body;
+      var titleEl = document.querySelector('#firstHeading, article h1, main h1, h1');
+      var title = ((titleEl && titleEl.textContent) || document.title || '').replace(/\\s+/g, ' ').trim();
+      var root = document.querySelector('#mw-content-text .mw-parser-output')
+              || document.querySelector('article')
+              || document.querySelector('[role="main"]')
+              || document.querySelector('main')
+              || document.body;
       var paras = [];
+      var seen = {};
       if (root) {
-        var nodes = root.querySelectorAll('h1, h2, h3, p, li, blockquote');
-        for (var i = 0; i < nodes.length && paras.length < 400; i++) {
-          var t = (nodes[i].innerText || '').trim();
-          if (t.length > 2) paras.push(nodes[i].tagName.toLowerCase() + '::' + t);
+        var clone = root.cloneNode(true);
+        var junkSel = [
+          'style', 'script', 'noscript', 'template', 'svg', 'canvas', 'iframe', 'object', 'embed', 'form', 'button', 'input', 'select', 'textarea',
+          'nav', 'header', 'footer', 'aside', '[role="navigation"]', '[aria-hidden="true"]',
+          '.mw-editsection', '.mw-jump-link', '.mw-indicators', '.mw-empty-elt', '.mw-cite-backlink',
+          '.navbox', '.vertical-navbox', '.sidebar', '.sistersitebox', '.metadata', '.mbox-small', '.ambox', '.tmbox', '.ombox', '.cmbox',
+          '.noprint', '.printfooter', '.catlinks', '.reference', '.reflist', '.references', '.vector-toc', '#toc', '.toc',
+          '.main-top-header', '.main-footer', '.main-box-header', '.nomobile', '.mw-ui-button', '.cdx-button', '.main-cdx-button-link'
+        ].join(',');
+        var junk = clone.querySelectorAll(junkSel);
+        for (var j = 0; j < junk.length; j++) {
+          if (junk[j].parentNode) junk[j].parentNode.removeChild(junk[j]);
+        }
+        function isCSSNoise(s) {
+          if (!s) return true;
+          if (/^\\s*[.#@][a-zA-Z0-9_-].*\\{/.test(s)) return true;
+          if (/\\{[^}]*:[^;]+;/.test(s) && (s.indexOf('background') !== -1 || s.indexOf('font-') !== -1 || s.indexOf('display:') !== -1 || s.indexOf('border') !== -1 || s.indexOf('var(--') !== -1 || s.indexOf('color:') !== -1 || s.indexOf('padding') !== -1 || s.indexOf('margin') !== -1)) return true;
+          if (s.indexOf('.mw-parser-output') !== -1 || s.indexOf('@media') !== -1 || s.indexOf('body.skin-') !== -1) return true;
+          return false;
+        }
+        var nodes = clone.querySelectorAll('h1, h2, h3, h4, p, blockquote, li');
+        for (var i = 0; i < nodes.length && paras.length < 360; i++) {
+          var el = nodes[i];
+          var tag = (el.tagName || 'p').toLowerCase();
+          if (tag === 'li' && el.closest && el.closest('table, .toc, .vector-toc, .navbox, .infobox, .mw-references-wrap')) continue;
+          if (tag === 'p' && el.closest && el.closest('.infobox, .navbox, .sidebar, .ambox')) continue;
+          var t = (el.textContent || '')
+            .replace(/\\[\\s*(?:править|edit|\\d+|источник[^\\]]*|citation needed)\\s*\\]/gi, '')
+            .replace(/\\s+/g, ' ')
+            .trim();
+          if (t.length < 3) continue;
+          if (tag === 'li' && t.length < 18 && !/[.!?]/.test(t)) continue;
+          if (isCSSNoise(t)) continue;
+          if (tag === 'h1' && t === title) continue;
+          if (seen[t]) continue;
+          seen[t] = true;
+          paras.push(tag + '::' + t);
         }
       }
-      return JSON.stringify({ title: title, blocks: paras });
+      if (paras.length === 0) {
+        paras.push('p::Не удалось извлечь текст статьи.');
+      }
+      return JSON.stringify({ title: title || 'Статья', blocks: paras });
     })();
     """
 

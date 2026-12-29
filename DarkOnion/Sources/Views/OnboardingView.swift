@@ -7,8 +7,6 @@ struct OnboardingView: View {
 
     private let totalSteps = 3
     @State private var step: Int = 0
-    @State private var movingForward: Bool = true
-    @State private var dragX: CGFloat = 0
     @State private var haloPulse: Bool = false
     @Namespace private var langPillNS
 
@@ -18,13 +16,6 @@ struct OnboardingView: View {
     private var primary: Color { ThemePalette.primaryText(highContrast: true) }
     private var secondary: Color { ThemePalette.secondaryText(highContrast: true) }
     private var accent: Color { settings.accentPalette.color }
-
-    private var slideTransition: AnyTransition {
-        .asymmetric(
-            insertion: .offset(x: movingForward ? 36 : -36).combined(with: .opacity),
-            removal: .offset(x: movingForward ? -36 : 36).combined(with: .opacity)
-        )
-    }
 
     private var stepGlowColor: Color {
         switch step {
@@ -36,8 +27,8 @@ struct OnboardingView: View {
 
     private var stepAnimation: Animation {
         settings.reducedMotionOverride
-            ? .easeOut(duration: 0.14)
-            : .spring(response: 0.40, dampingFraction: 0.86)
+            ? .easeOut(duration: 0.16)
+            : .spring(response: 0.42, dampingFraction: 0.86)
     }
 
     var body: some View {
@@ -88,53 +79,25 @@ struct OnboardingView: View {
                 .padding(.top, isShort ? 10 : 14)
                 .frame(maxWidth: contentMaxW)
 
-                // Single-Phase Silky Swipeable Content (Zero Double-Animation Stutter!)
-                ZStack {
-                    Group {
-                        switch step {
-                        case 0: welcomeSlide(isShort: isShort)
-                        case 1: shieldAndTorSlide(isShort: isShort)
-                        default: appearanceSlide(isShort: isShort)
-                        }
-                    }
-                    .frame(maxWidth: contentMaxW)
-                    .id(step)
-                    .transition(slideTransition)
+                // Native UIPageViewController-backed TabView: true 120Hz swipe left/right anywhere!
+                TabView(selection: $step) {
+                    welcomeSlide(isShort: isShort)
+                        .frame(maxWidth: contentMaxW)
+                        .tag(0)
+
+                    shieldAndTorSlide(isShort: isShort)
+                        .frame(maxWidth: contentMaxW)
+                        .tag(1)
+
+                    appearanceSlide(isShort: isShort)
+                        .frame(maxWidth: contentMaxW)
+                        .tag(2)
                 }
-                .offset(x: dragX * 0.25)
+                .tabViewStyle(.page(indexDisplayMode: .never))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .clipped()
-                .gesture(
-                    DragGesture(minimumDistance: 18)
-                        .onChanged { value in
-                            guard abs(value.translation.width) > abs(value.translation.height) * 1.15 else { return }
-                            let dx = value.translation.width
-                            if (step == 0 && dx > 0) || (step == totalSteps - 1 && dx < 0) {
-                                dragX = dx * 0.25
-                            } else {
-                                dragX = dx
-                            }
-                        }
-                        .onEnded { value in
-                            let dx = value.translation.width
-                            let pred = value.predictedEndTranslation.width
-                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                                dragX = 0
-                            }
-                            if dx < -55 || pred < -140 {
-                                if step < totalSteps - 1 {
-                                    Haptics.medium()
-                                    go(to: step + 1)
-                                }
-                            } else if dx > 55 || pred > 140 {
-                                if step > 0 {
-                                    Haptics.light()
-                                    go(to: step - 1)
-                                }
-                            }
-                        }
-                )
+                .onChange(of: step) { _, _ in
+                    Haptics.selection()
+                }
 
                 // Bottom Action Dock
                 HStack(spacing: 11) {
@@ -151,7 +114,7 @@ struct OnboardingView: View {
                                 .overlay(Circle().strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
                         }
                         .buttonStyle(LiquidPressStyle())
-                        .transition(.scale(scale: 0.8).combined(with: .opacity))
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
                     }
 
                     Button {
@@ -196,7 +159,7 @@ struct OnboardingView: View {
                         startRadius: 10,
                         endRadius: min(w, h) * 0.74
                     )
-                    .animation(.easeInOut(duration: 0.36), value: stepGlowColor)
+                    .animation(.easeInOut(duration: 0.42), value: stepGlowColor)
                 }
                 .frame(width: w, height: h)
                 .clipped()
@@ -304,7 +267,7 @@ struct OnboardingView: View {
                     Button {
                         guard !active else { return }
                         Haptics.selection()
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
                             settings.language = lang
                         }
                     } label: {
@@ -431,7 +394,7 @@ struct OnboardingView: View {
                     let active = settings.torMode == mode
                     Button {
                         Haptics.medium()
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
                             settings.torMode = mode
                         }
                     } label: {
@@ -456,6 +419,7 @@ struct OnboardingView: View {
                         .frame(maxWidth: .infinity)
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(active ? Color(hex: "0A84FF") : cardBg))
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(active ? .clear : ThemePalette.hairline(), lineWidth: 0.6))
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(LiquidPressStyle())
                 }
@@ -483,7 +447,7 @@ struct OnboardingView: View {
                     .lineLimit(1)
             }
 
-            // Live Mini Browser Preview reacting at 120Hz!
+            // Live Mini Browser Preview reacting smoothly
             VStack(spacing: 8) {
                 HStack {
                     Text("Aura Web")
@@ -518,6 +482,8 @@ struct OnboardingView: View {
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(accent.opacity(0.45), lineWidth: 1.2))
             .padding(.horizontal, 20)
+            .animation(.easeInOut(duration: 0.25), value: settings.themeMode)
+            .animation(.easeInOut(duration: 0.25), value: settings.accentPalette)
 
             // 3 Visual Theme Cards
             HStack(spacing: 9) {
@@ -527,7 +493,7 @@ struct OnboardingView: View {
                     let fgCol: Color = mode == .light ? .black : .white
                     Button {
                         Haptics.selection()
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
                             settings.themeMode = mode
                         }
                     } label: {
@@ -550,6 +516,7 @@ struct OnboardingView: View {
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(LiquidPressStyle())
                 }
@@ -562,7 +529,7 @@ struct OnboardingView: View {
                     let active = settings.accentPalette == pal
                     Button {
                         Haptics.selection()
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.80)) {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
                             settings.accentPalette = pal
                         }
                     } label: {
@@ -582,6 +549,7 @@ struct OnboardingView: View {
                             }
                         }
                         .scaleEffect(active ? 1.08 : 1.0)
+                        .contentShape(Circle().inset(by: -5))
                     }
                     .buttonStyle(LiquidPressStyle())
                 }
@@ -591,7 +559,7 @@ struct OnboardingView: View {
             .background(Capsule().fill(cardBg))
             .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
 
-            // Tactile Haptic Strength Selector (feel the feedback immediately!)
+            // Tactile Haptic Strength Selector
             VStack(spacing: 6) {
                 HStack {
                     Image(systemName: "iphone.radiowaves.left.and.right")
@@ -644,7 +612,6 @@ struct OnboardingView: View {
 
     private func go(to next: Int) {
         let clamped = max(0, min(totalSteps - 1, next))
-        movingForward = clamped >= step
         withAnimation(stepAnimation) {
             step = clamped
         }
@@ -652,7 +619,7 @@ struct OnboardingView: View {
 
     private func finish() {
         Haptics.success()
-        withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
+        withAnimation(.easeInOut(duration: 0.34)) {
             settings.hasCompletedOnboarding = true
         }
     }

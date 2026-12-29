@@ -34,11 +34,11 @@ struct PersonalizationView: View {
                 // Compact Live Interactive Preview Banner
                 compactLivePreview
 
-                // Single-Tap 4-Tab Pill Switcher (no buried submenus!)
+                // Single-Tap 4-Tab Pill Switcher (reliable full-area hits + sliding pill)
                 tabSwitcher
 
                 // Dynamic Active Panel
-                Group {
+                ZStack(alignment: .top) {
                     switch selectedTab {
                     case .theme:
                         themePanel
@@ -50,7 +50,9 @@ struct PersonalizationView: View {
                         stylePanel
                     }
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                .id(selectedTab)
+                .transition(.opacity)
+                .animation(Motion.smooth(reduced: settings.reducedMotionOverride), value: selectedTab)
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
@@ -232,35 +234,42 @@ struct PersonalizationView: View {
         }
     }
 
-    // MARK: - 4-Tab Pill Bar
+    // MARK: - 4-Tab Pill Bar (Deterministic Full-Area Hit Testing + Silky Sliding Pill)
 
     private var tabSwitcher: some View {
-        HStack(spacing: 4) {
-            ForEach(PersonalizationTab.allCases) { tab in
-                let active = selectedTab == tab
-                Button {
-                    Haptics.selection()
-                    withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
-                        selectedTab = tab
-                    }
-                } label: {
-                    Text(tab.title)
-                        .font(ThemePalette.uiFont(13.5, weight: active ? .semibold : .medium))
-                        .foregroundStyle(active ? (isLight ? .white : .black) : textPrimary.opacity(0.85))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background {
-                            if active {
-                                Capsule()
-                                    .fill(isLight ? Color(hex: "1C1C1E") : Color.white)
-                                    .matchedGeometryEffect(id: "persTabPill", in: tabNamespace)
-                            }
+        let tabs = PersonalizationTab.allCases
+        let activeIdx = tabs.firstIndex(of: selectedTab) ?? 0
+        return GeometryReader { geo in
+            let inset: CGFloat = 4
+            let segW = max(1, (geo.size.width - inset * 2) / CGFloat(tabs.count))
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(isLight ? Color(hex: "1C1C1E") : Color.white)
+                    .frame(width: segW, height: geo.size.height - inset * 2)
+                    .offset(x: inset + CGFloat(activeIdx) * segW)
+                    .animation(Motion.spring(reduced: settings.reducedMotionOverride), value: selectedTab)
+
+                HStack(spacing: 0) {
+                    ForEach(tabs) { tab in
+                        let active = selectedTab == tab
+                        Button {
+                            guard selectedTab != tab else { return }
+                            Haptics.selection()
+                            selectedTab = tab
+                        } label: {
+                            Text(tab.title)
+                                .font(ThemePalette.uiFont(13.5, weight: active ? .semibold : .medium))
+                                .foregroundStyle(active ? (isLight ? .white : .black) : textPrimary.opacity(0.86))
+                                .frame(width: segW, height: geo.size.height)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, inset)
             }
         }
-        .padding(4)
+        .frame(height: 44)
         .background(Capsule().fill(cardBg))
         .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
     }
@@ -475,7 +484,7 @@ struct PersonalizationView: View {
                                     if wp == .pureBlack {
                                         ThemePalette.background(mode: settings.themeMode)
                                     } else {
-                                        Image(wp.rawValue).resizable().scaledToFill()
+                                        WallpaperThumbView(assetName: wp.rawValue)
                                     }
                                 }
                                 .frame(height: 112)
@@ -760,5 +769,51 @@ struct PersonalizationView: View {
             .foregroundStyle(textPrimary)
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
+    }
+}
+
+@MainActor
+private final class WallpaperThumbCache {
+    static let shared = WallpaperThumbCache()
+    private let cache = NSCache<NSString, UIImage>()
+
+    func cached(_ name: String) -> UIImage? {
+        cache.object(forKey: name as NSString)
+    }
+
+    func store(_ image: UIImage, for name: String) {
+        cache.setObject(image, forKey: name as NSString)
+    }
+}
+
+private struct WallpaperThumbView: View {
+    let assetName: String
+    @State private var thumb: UIImage?
+
+    var body: some View {
+        Group {
+            if let img = thumb ?? WallpaperThumbCache.shared.cached(assetName) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Color.white.opacity(0.06)
+            }
+        }
+        .task(id: assetName) {
+            if let cached = WallpaperThumbCache.shared.cached(assetName) {
+                thumb = cached
+                return
+            }
+            let name = assetName
+            let generated: UIImage? = await Task.detached(priority: .userInitiated) {
+                guard let full = UIImage(named: name) else { return nil }
+                return full.preparingThumbnail(of: CGSize(width: 220, height: 340)) ?? full
+            }.value
+            if let generated {
+                WallpaperThumbCache.shared.store(generated, for: name)
+                thumb = generated
+            }
+        }
     }
 }
