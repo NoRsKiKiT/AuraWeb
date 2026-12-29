@@ -108,12 +108,22 @@ final class VaultMediaStore: ObservableObject {
     }
 
     func fileURL(for item: VaultMediaItem) -> URL {
-        directory.appendingPathComponent(item.fileName)
+        let base = directory.standardizedFileURL
+        let clean = (item.fileName as NSString).lastPathComponent
+        let candidate = base.appendingPathComponent(clean).standardizedFileURL
+        guard candidate.path.hasPrefix(base.path + "/") else {
+            return base.appendingPathComponent("invalid")
+        }
+        return candidate
     }
 
     func thumbURL(for item: VaultMediaItem) -> URL? {
         guard let t = item.thumbFileName else { return nil }
-        return directory.appendingPathComponent(t)
+        let base = directory.standardizedFileURL
+        let clean = (t as NSString).lastPathComponent
+        let candidate = base.appendingPathComponent(clean).standardizedFileURL
+        guard candidate.path.hasPrefix(base.path + "/") else { return nil }
+        return candidate
     }
 
     private func load() {
@@ -194,9 +204,10 @@ final class VaultMediaStore: ObservableObject {
         isImporting = true
         defer { isImporting = false }
         var added = 0
+        let maxImportBytes = 250 * 1024 * 1024
         for pItem in pickerItems {
             let isVideo = pItem.supportedContentTypes.contains(where: { $0.conforms(to: .movie) || $0.conforms(to: .video) })
-            if let data = try? await pItem.loadTransferable(type: Data.self), !data.isEmpty {
+            if let data = try? await pItem.loadTransferable(type: Data.self), !data.isEmpty, data.count <= maxImportBytes {
                 let ext = isVideo
                     ? (pItem.supportedContentTypes.first?.preferredFilenameExtension ?? "mp4")
                     : (pItem.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg")
@@ -212,18 +223,59 @@ final class VaultMediaStore: ObservableObject {
     func importFileURL(_ url: URL, defaultTag: String? = nil) -> Bool {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return false }
-        let ext = url.pathExtension.lowercased()
+        let fm = FileManager.default
+        let ext = url.pathExtension.lowercased().replacingOccurrences(of: "[^a-z0-9]", with: "", options: .regularExpression)
         let videoExts: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv", "avi"]
         let kind: VaultMediaKind = videoExts.contains(ext) ? .video : .photo
-        let initialTags = defaultTag.map { [$0] } ?? []
-        return saveRawMedia(data: data, ext: ext.isEmpty ? (kind == .video ? "mp4" : "jpg") : ext, kind: kind, tags: initialTags) != nil
+        let safeExt = ext.isEmpty ? (kind == .video ? "mp4" : "jpg") : String(ext.prefix(12))
+        let id = UUID()
+        let fileName = "\(id.uuidString).\(safeExt)"
+        let targetURL = directory.appendingPathComponent(fileName)
+        do {
+            // Stream directly on disk so large videos never trigger iOS jetsam OOM crashes
+            try fm.copyItem(at: url, to: targetURL)
+            try? fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: targetURL.path)
+            let size = (try? fm.attributesOfItem(atPath: targetURL.path)[.size] as? Int64) ?? 0
+            guard size > 0 else {
+                try? fm.removeItem(at: targetURL)
+                return false
+            }
+            var thumbName: String? = nil
+            if kind == .photo, let img = UIImage(contentsOfFile: targetURL.path), let thumbData = Self.makeJPEGThumbnail(from: img) {
+                let tName = "\(id.uuidString)_t.jpg"
+                let tURL = directory.appendingPathComponent(tName)
+                if (try? thumbData.write(to: tURL, options: [.atomic, .completeFileProtection])) != nil {
+                    thumbName = tName
+                }
+            } else if kind == .video, let frame = Self.makeVideoThumbnail(url: targetURL), let thumbData = Self.makeJPEGThumbnail(from: frame) {
+                let tName = "\(id.uuidString)_t.jpg"
+                let tURL = directory.appendingPathComponent(tName)
+                if (try? thumbData.write(to: tURL, options: [.atomic, .completeFileProtection])) != nil {
+                    thumbName = tName
+                }
+            }
+            let item = VaultMediaItem(
+                id: id,
+                kind: kind,
+                fileName: fileName,
+                thumbFileName: thumbName,
+                byteCount: size,
+                createdAt: Date(),
+                tags: defaultTag.map { [$0] } ?? []
+            )
+            items.insert(item, at: 0)
+            save()
+            return true
+        } catch {
+            try? fm.removeItem(at: targetURL)
+            return false
+        }
     }
 
     @discardableResult
     func saveRawMedia(data: Data, ext: String, kind: VaultMediaKind, tags: [String] = []) -> VaultMediaItem? {
         let id = UUID()
-        let cleanExt = ext.lowercased().replacingOccurrences(of: "[^a-z0-9]", with: "", options: .regularExpression)
+        let cleanExt = String(ext.lowercased().replacingOccurrences(of: "[^a-z0-9]", with: "", options: .regularExpression).prefix(12))
         let safeExt = cleanExt.isEmpty ? (kind == .video ? "mp4" : "jpg") : cleanExt
         let fileName = "\(id.uuidString).\(safeExt)"
         let targetURL = directory.appendingPathComponent(fileName)

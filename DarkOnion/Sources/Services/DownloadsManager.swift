@@ -27,7 +27,13 @@ final class DownloadsManager: ObservableObject {
     }
 
     func fileURL(for item: DownloadItem) -> URL {
-        downloadsDirectory.appendingPathComponent(item.filename)
+        let base = downloadsDirectory.standardizedFileURL
+        let clean = (item.filename as NSString).lastPathComponent
+        let candidate = base.appendingPathComponent(clean).standardizedFileURL
+        guard candidate.path.hasPrefix(base.path + "/") else {
+            return base.appendingPathComponent("invalid")
+        }
+        return candidate
     }
 
     private func resumeFileURL(for id: UUID) -> URL {
@@ -71,7 +77,8 @@ final class DownloadsManager: ObservableObject {
         save()
         if let handler = resumeHandlers[item.id] {
             handler()
-        } else if let url = URL(string: item.sourceURL) {
+        } else if let url = URL(string: item.sourceURL),
+                  ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             VideoDownloadService.shared.resumeQueuedDownload(item: item, url: url)
         }
     }
@@ -120,7 +127,7 @@ final class DownloadsManager: ObservableObject {
 
     func markDone(id: UUID, finalFilename: String? = nil, size: Int64) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
-        if let finalFilename { items[idx].filename = finalFilename }
+        if let finalFilename { items[idx].filename = uniqueFilename(preferred: finalFilename) }
         items[idx].fileSize = size
         items[idx].totalBytesExpected = max(items[idx].totalBytesExpected, size)
         items[idx].progress = 1.0
@@ -180,15 +187,28 @@ final class DownloadsManager: ObservableObject {
     }
 
     func uniqueFilename(preferred: String) -> String {
-        let cleaned = preferred
+        let lastComponent = (preferred as NSString).lastPathComponent
+        let sanitizedChars = lastComponent.unicodeScalars.filter { scalar in
+            !CharacterSet.controlCharacters.contains(scalar) && scalar.value != 0
+        }
+        var cleaned = String(String.UnicodeScalarView(sanitizedChars))
             .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
             .replacingOccurrences(of: ":", with: "_")
+            .replacingOccurrences(of: "..", with: "_")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = cleaned.isEmpty ? "file-\(Int(Date().timeIntervalSince1970))" : cleaned
+        while cleaned.hasPrefix(".") {
+            cleaned.removeFirst()
+        }
+        let fallback = "file-\(Int(Date().timeIntervalSince1970))"
+        let base = cleaned.isEmpty ? fallback : cleaned
         let ns = base as NSString
-        let stem = ns.deletingPathExtension
-        let ext = ns.pathExtension
-        var candidate = base
+        let rawStem = ns.deletingPathExtension
+        let stem = String(rawStem.prefix(100)).isEmpty ? fallback : String(rawStem.prefix(100))
+        let rawExt = ns.pathExtension.lowercased().replacingOccurrences(of: "[^a-z0-9]", with: "", options: .regularExpression)
+        let ext = String(rawExt.prefix(12))
+        let first = ext.isEmpty ? stem : "\(stem).\(ext)"
+        var candidate = first
         var counter = 1
         while FileManager.default.fileExists(atPath: downloadsDirectory.appendingPathComponent(candidate).path) {
             candidate = ext.isEmpty ? "\(stem)-\(counter)" : "\(stem)-\(counter).\(ext)"

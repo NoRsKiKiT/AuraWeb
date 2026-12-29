@@ -135,12 +135,17 @@ struct DarkOnionApp: App {
                 return
             default:
                 if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
-                   let target = comps.queryItems?.first(where: { $0.name == "url" })?.value {
-                    browser.openInput(target, inNewTab: true)
+                   let target = comps.queryItems?.first(where: { $0.name == "url" })?.value,
+                   let parsed = URL(string: target),
+                   let scheme = parsed.scheme?.lowercased(),
+                   scheme == "http" || scheme == "https" {
+                    browser.openInput(parsed.absoluteString, inNewTab: true)
                 }
                 return
             }
         }
-        browser.openInput(url.absoluteString, inNewTab: true)
+        if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            browser.openInput(url.absoluteString, inNewTab: true)
+        }
     }
 }

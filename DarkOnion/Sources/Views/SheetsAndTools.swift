@@ -962,10 +962,11 @@ private struct ComicReaderPageRow: View {
     private func runTranslation(on ui: UIImage) async {
         guard !didTranslate else { return }
         didTranslate = true
-        let blocks = await ImageOCRService.recognizeBlocks(from: ui, sourceLanguageRaw: ocrSourceLang)
+        let useAccurate = await MainActor.run { AppSettings.shared.ocrQualityAccurate }
+        let blocks = await ImageOCRService.recognizeBlocks(from: ui, sourceLanguageRaw: ocrSourceLang, accurate: useAccurate)
         guard !blocks.isEmpty else { return }
         let originals = blocks.map(\.text)
-        let translated = await LiveTranslationService.shared.translateBatch(originals, target: targetLang, useTor: useTor)
+        let translated = await LiveTranslationService.shared.translateBatch(originals, target: targetLang, useTor: useTor, accurate: useAccurate)
         var merged: [OCRTextBlock] = []
         for (idx, blk) in blocks.enumerated() {
             var copy = blk

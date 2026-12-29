@@ -65,21 +65,37 @@ enum KeychainVault {
 
 enum SecureCryptoBox {
     private static let masterKeyAccount = "master.aes256.key.v1"
+    private static let keyLock = NSLock()
+    private static var cachedKey: SymmetricKey?
 
-    private static func masterKey() -> SymmetricKey {
+    private static func masterKey() -> SymmetricKey? {
+        keyLock.lock()
+        defer { keyLock.unlock() }
+        if let cached = cachedKey {
+            return cached
+        }
         if let raw = KeychainVault.loadData(account: masterKeyAccount), raw.count == 32 {
-            return SymmetricKey(data: raw)
+            let key = SymmetricKey(data: raw)
+            cachedKey = key
+            return key
         }
         var bytes = [UInt8](repeating: 0, count: 32)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+            return nil
+        }
         let data = Data(bytes)
-        _ = KeychainVault.saveData(data, account: masterKeyAccount)
-        return SymmetricKey(data: data)
+        if KeychainVault.saveData(data, account: masterKeyAccount) {
+            let key = SymmetricKey(data: data)
+            cachedKey = key
+            return key
+        }
+        return nil
     }
 
     static func seal(_ plaintext: Data) -> Data? {
+        guard let key = masterKey() else { return nil }
         do {
-            let sealed = try AES.GCM.seal(plaintext, using: masterKey())
+            let sealed = try AES.GCM.seal(plaintext, using: key)
             return sealed.combined
         } catch {
             return nil
@@ -87,9 +103,10 @@ enum SecureCryptoBox {
     }
 
     static func open(_ combined: Data) -> Data? {
+        guard let key = masterKey() else { return nil }
         do {
             let box = try AES.GCM.SealedBox(combined: combined)
-            return try AES.GCM.open(box, using: masterKey())
+            return try AES.GCM.open(box, using: key)
         } catch {
             return nil
         }

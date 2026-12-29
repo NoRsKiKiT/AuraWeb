@@ -587,9 +587,14 @@ final class VideoDownloadService: NSObject, ObservableObject {
 
     private func sanitizeFilename(_ raw: String) -> String {
         let forbidden = CharacterSet(charactersIn: "\\/:*?\"<>|\n\r\t")
-        let stripped = raw.components(separatedBy: forbidden).joined(separator: "_")
+        let noControl = String(String.UnicodeScalarView(raw.unicodeScalars.filter {
+            !CharacterSet.controlCharacters.contains($0) && $0.value != 0
+        }))
+        var stripped = noControl.components(separatedBy: forbidden).joined(separator: "_")
+            .replacingOccurrences(of: "..", with: "_")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return String(stripped.prefix(48))
+        while stripped.hasPrefix(".") { stripped.removeFirst() }
+        return stripped.isEmpty ? "video" : String(stripped.prefix(48))
     }
 }
 

@@ -111,7 +111,14 @@ final class UpdateCheckerService: ObservableObject {
             let cleanNotes = rawNotes
                 .replacingOccurrences(of: #"<!--\s*build-commit:[a-fA-F0-9]{7,40}\s*-->"#, with: "", options: .regularExpression)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let relPage = URL(string: (relObj["html_url"] as? String) ?? "") ?? releaseURL
+            let isTrustedGitHubURL: (URL) -> Bool = { url in
+                guard url.scheme?.lowercased() == "https",
+                      let host = url.host?.lowercased() else { return false }
+                return host == "github.com" || host == "objects.githubusercontent.com" || host == "github-releases.githubusercontent.com"
+            }
+            let fallbackReleasePage = URL(string: "https://github.com/\(ownerRepo)/releases/tag/latest") ?? releaseURL
+            let parsedPage = URL(string: (relObj["html_url"] as? String) ?? "")
+            let relPage = (parsedPage.flatMap { isTrustedGitHubURL($0) ? $0 : nil }) ?? fallbackReleasePage
             let iso = ISO8601DateFormatter()
             let published = (relObj["published_at"] as? String).flatMap { iso.date(from: $0) }
 
@@ -119,7 +126,11 @@ final class UpdateCheckerService: ObservableObject {
             var ipaSize: Int64 = 0
             if let assets = relObj["assets"] as? [[String: Any]],
                let ipa = assets.first(where: { ($0["name"] as? String)?.lowercased().hasSuffix(".ipa") == true }) {
-                if let u = ipa["browser_download_url"] as? String { ipaURL = URL(string: u) }
+                if let u = ipa["browser_download_url"] as? String,
+                   let candidate = URL(string: u),
+                   isTrustedGitHubURL(candidate) {
+                    ipaURL = candidate
+                }
                 if let s = ipa["size"] as? Int64 { ipaSize = s }
                 else if let s = ipa["size"] as? Int { ipaSize = Int64(s) }
             }

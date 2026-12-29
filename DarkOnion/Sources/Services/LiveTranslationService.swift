@@ -7,10 +7,18 @@ actor LiveTranslationService {
     static let shared = LiveTranslationService()
 
     private var cache: [String: String] = [:]
+    private let fastSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 3.2
+        cfg.timeoutIntervalForResource = 5.5
+        cfg.httpMaximumConnectionsPerHost = 10
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: cfg)
+    }()
     private let directSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 4.5
-        cfg.timeoutIntervalForResource = 8.0
+        cfg.timeoutIntervalForRequest = 8.5
+        cfg.timeoutIntervalForResource = 14.0
         cfg.httpMaximumConnectionsPerHost = 8
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg)
@@ -18,17 +26,19 @@ actor LiveTranslationService {
     private var cachedTorGen: UUID?
     private var cachedTorSession: URLSession?
 
-    func translateBatch(_ texts: [String], target: String = "ru", useTor: Bool = false) async -> [String] {
+    func translateBatch(_ texts: [String], target: String = "ru", useTor: Bool = false, accurate: Bool = true) async -> [String] {
         guard !texts.isEmpty else { return [] }
-        var output = texts
+        // Hard-bound input batch size to prevent abusive page payloads
+        let cappedTexts = texts.count > 200 ? Array(texts.prefix(200)) : texts
+        var output = cappedTexts
         var uniqueToIndices: [String: [Int]] = [:]
         var uniqueOrder: [String] = []
 
-        for (i, raw) in texts.enumerated() {
+        for (i, raw) in cappedTexts.enumerated() {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, shouldTranslate(trimmed, target: target) else { continue }
-            let key = "\(target)|\(trimmed)"
-            if let hit = cache[key] {
+            let key = "\(target)|\(accurate ? "a" : "f")|\(trimmed)"
+            if let hit = cache[key] ?? cache["\(target)|\(trimmed)"] {
                 output[i] = Self.applyOriginalPadding(from: raw, translated: hit)
             } else {
                 if uniqueToIndices[trimmed] == nil {
@@ -42,30 +52,38 @@ actor LiveTranslationService {
 
         guard !uniqueOrder.isEmpty else { return output }
 
-        // Prefer Apple's on-device Neural Engine Translation framework (exact Safari engine) when installed
-        if !useTor, let nativeTranslated = await AppleTranslationBridge.shared.translateIfInstalled(uniqueOrder, target: target),
+        // Accurate mode prefers Apple's on-device Neural Engine Translation framework (exact Safari engine) when installed
+        if accurate && !useTor, let nativeTranslated = await AppleTranslationBridge.shared.translateIfInstalled(uniqueOrder, target: target),
            nativeTranslated.count == uniqueOrder.count {
             for (idx, orig) in uniqueOrder.enumerated() {
                 let clean = nativeTranslated[idx].trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !clean.isEmpty else { continue }
-                cache["\(target)|\(orig)"] = clean
+                cache["\(target)|a|\(orig)"] = clean
                 if let indices = uniqueToIndices[orig] {
                     for outIdx in indices {
-                        output[outIdx] = Self.applyOriginalPadding(from: texts[outIdx], translated: clean)
+                        output[outIdx] = Self.applyOriginalPadding(from: cappedTexts[outIdx], translated: clean)
                     }
                 }
             }
             return output
         }
 
-        let session = await activeSession(useTor: useTor)
+        // Fail closed if Kill-Switch forbids clearnet fallback while Tor proxy isn't active
+        let blockClearnet = await MainActor.run { TorManager.shared.shouldBlockClearnetRequests }
+        if blockClearnet && !useTor {
+            return output
+        }
+
+        let session = await activeSession(useTor: useTor, accurate: accurate)
+        guard let session else { return output }
+
         let chunks = Self.buildChunks(
             indices: Array(0..<uniqueOrder.count),
             texts: uniqueOrder,
-            maxItems: 72,
-            maxChars: 6400
+            maxItems: accurate ? 22 : 80,
+            maxChars: accurate ? 2400 : 7000
         )
-        let maxConcurrent = useTor ? 3 : 8
+        let maxConcurrent = useTor ? (accurate ? 2 : 4) : (accurate ? 6 : 10)
 
         await withTaskGroup(of: [(String, String)].self) { group in
             var iterator = chunks.makeIterator()
@@ -73,7 +91,7 @@ actor LiveTranslationService {
             func launchNext() {
                 guard let chunk = iterator.next() else { return }
                 group.addTask {
-                    await self.translateChunk(chunk, target: target, session: session)
+                    await self.translateChunk(chunk, target: target, session: session, accurate: accurate)
                 }
             }
 
@@ -83,10 +101,10 @@ actor LiveTranslationService {
 
             for await resolved in group {
                 for (orig, translated) in resolved {
-                    cache["\(target)|\(orig)"] = translated
+                    cache["\(target)|\(accurate ? "a" : "f")|\(orig)"] = translated
                     if let indices = uniqueToIndices[orig] {
                         for idx in indices {
-                            output[idx] = Self.applyOriginalPadding(from: texts[idx], translated: translated)
+                            output[idx] = Self.applyOriginalPadding(from: cappedTexts[idx], translated: translated)
                         }
                     }
                 }
@@ -137,28 +155,38 @@ actor LiveTranslationService {
         return result
     }
 
-    private func translateChunk(_ chunk: TextChunk, target: String, session: URLSession) async -> [(String, String)] {
+    private func translateChunk(_ chunk: TextChunk, target: String, session: URLSession, accurate: Bool) async -> [(String, String)] {
         // Primary: Chrome-ex exact JSON array endpoint (zero delimiter corruption!)
         if let arr = await fetchChromeExBatch(texts: chunk.texts, target: target, session: session),
            arr.count == chunk.texts.count {
             var out: [(String, String)] = []
             out.reserveCapacity(chunk.texts.count)
+            var missed: [String] = []
             for i in 0..<chunk.texts.count {
                 let clean = arr[i].trimmingCharacters(in: .whitespacesAndNewlines)
                 if !clean.isEmpty {
                     out.append((chunk.texts[i], clean))
+                } else if accurate {
+                    missed.append(chunk.texts[i])
                 }
+            }
+            if accurate && !missed.isEmpty {
+                let extras = await fallbackTranslateItems(missed, target: target, session: session, allowMyMemory: true)
+                out.append(contentsOf: extras)
             }
             return out
         }
 
-        // Parallel fallback via gtx single + MyMemory so slow networks never stall serially
-        let items = chunk.texts
-        return await withTaskGroup(of: (String, String)?.self) { group in
+        // Fast mode only retries Google gtx (skipping slower MyMemory); Accurate mode uses full multi-engine fallback
+        return await fallbackTranslateItems(chunk.texts, target: target, session: session, allowMyMemory: accurate)
+    }
+
+    private func fallbackTranslateItems(_ items: [String], target: String, session: URLSession, allowMyMemory: Bool) async -> [(String, String)] {
+        await withTaskGroup(of: (String, String)?.self) { group in
             for orig in items {
                 group.addTask {
                     var single = await self.fetchGoogleGtxSingle(text: orig, target: target, session: session)
-                    if single == nil {
+                    if single == nil && allowMyMemory {
                         single = await self.fetchMyMemory(text: orig, target: target, session: session)
                     }
                     guard let clean = single?.trimmingCharacters(in: .whitespacesAndNewlines), !clean.isEmpty else {
@@ -185,19 +213,21 @@ actor LiveTranslationService {
         return true
     }
 
-    private func activeSession(useTor: Bool) async -> URLSession {
-        guard useTor else { return directSession }
-        let (gen, proxy) = await MainActor.run {
-            (TorManager.shared.proxyGeneration, TorManager.shared.activeProxyConfiguration)
+    private func activeSession(useTor: Bool, accurate: Bool) async -> URLSession? {
+        guard useTor else { return accurate ? directSession : fastSession }
+        let (gen, proxy, blockClearnet) = await MainActor.run {
+            (TorManager.shared.proxyGeneration, TorManager.shared.activeProxyConfiguration, TorManager.shared.shouldBlockClearnetRequests)
         }
-        guard let proxy else { return directSession }
+        guard let proxy else {
+            return blockClearnet ? nil : (accurate ? directSession : fastSession)
+        }
         if cachedTorGen == gen, let existing = cachedTorSession {
             return existing
         }
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 14
-        cfg.timeoutIntervalForResource = 22
-        cfg.httpMaximumConnectionsPerHost = 4
+        cfg.timeoutIntervalForRequest = accurate ? 16 : 9
+        cfg.timeoutIntervalForResource = accurate ? 26 : 14
+        cfg.httpMaximumConnectionsPerHost = accurate ? 4 : 6
         cfg.proxyConfigurations = [proxy]
         let created = URLSession(configuration: cfg)
         cachedTorGen = gen

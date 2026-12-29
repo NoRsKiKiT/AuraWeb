@@ -66,7 +66,9 @@ final class PasswordManagerService: ObservableObject {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
-        guard !normDomain.isEmpty, !password.isEmpty else { return }
+        guard !normDomain.isEmpty, normDomain.count <= 253,
+              !password.isEmpty, password.count <= 512,
+              username.count <= 256 else { return }
         if isUnlocked, credentials.contains(where: { $0.normalizedDomain == normDomain && $0.username == username && $0.password == password }) {
             return
         }

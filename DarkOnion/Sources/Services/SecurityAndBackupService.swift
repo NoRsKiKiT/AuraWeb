@@ -219,14 +219,14 @@ enum AuraBackupService {
         df.dateFormat = "yyyy-MM-dd_HHmm"
         let filename = "AuraWeb_\(df.string(from: Date())).aurabackup"
         let outURL = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
-        try envData.write(to: outURL, options: .atomic)
+        try envData.write(to: outURL, options: [.atomic, .completeFileProtection])
         return outURL
     }
 
     static func peekIsEncrypted(url: URL) -> Bool {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else { return false }
+        guard let data = try? Data(contentsOf: url), data.count <= 10 * 1024 * 1024 else { return false }
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
         return (try? dec.decode(AuraBackupEnvelope.self, from: data))?.encrypted ?? false
@@ -235,7 +235,14 @@ enum AuraBackupService {
     static func importBackupFile(url: URL, passphrase: String) throws -> String {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        if let fileSize = attrs?[.size] as? Int64, fileSize > 10 * 1024 * 1024 {
+            throw NSError(domain: "AuraBackup", code: 4, userInfo: [NSLocalizedDescriptionKey: L10n.t("Файл резервной копии слишком большой (>10 МБ)", "Backup file exceeds 10 MB limit")])
+        }
         let data = try Data(contentsOf: url)
+        guard data.count <= 10 * 1024 * 1024 else {
+            throw NSError(domain: "AuraBackup", code: 4, userInfo: [NSLocalizedDescriptionKey: L10n.t("Файл резервной копии слишком большой (>10 МБ)", "Backup file exceeds 10 MB limit")])
+        }
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
         let envelope = try dec.decode(AuraBackupEnvelope.self, from: data)
@@ -248,6 +255,7 @@ enum AuraBackupService {
             let cleanPass = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let saltB64 = envelope.saltBase64,
                   let salt = Data(base64Encoded: saltB64),
+                  salt.count >= 16,
                   !cleanPass.isEmpty else {
                 throw NSError(domain: "AuraBackup", code: 3, userInfo: [NSLocalizedDescriptionKey: L10n.t("Введите пароль расшифровки", "Enter decryption password")])
             }
@@ -262,15 +270,22 @@ enum AuraBackupService {
         let settings = AppSettings.shared
         let store = BrowserStore.shared
 
-        if !payload.favorites.isEmpty {
-            store.favorites = payload.favorites
+        let safeFavorites = payload.favorites.filter { item in
+            guard let u = URL(string: item.urlString), let scheme = u.scheme?.lowercased() else { return false }
+            return scheme == "http" || scheme == "https"
+        }
+        if !safeFavorites.isEmpty {
+            store.favorites = safeFavorites
             store.saveFavorites()
         }
-        store.readingList = payload.readingList
+        store.readingList = payload.readingList.filter { item in
+            guard let u = URL(string: item.urlString), let scheme = u.scheme?.lowercased() else { return false }
+            return scheme == "http" || scheme == "https"
+        }
         store.saveReadingList()
         settings.sitePreferences = payload.sitePreferences
         if !payload.customBridges.isEmpty {
-            let lines = payload.customBridges.map(\.rawLine).joined(separator: "\n")
+            let lines = payload.customBridges.prefix(100).map(\.rawLine).joined(separator: "\n")
             _ = BridgeStore.shared.addCustomBridges(text: lines)
         }
         if let eng = SearchEngine(rawValue: payload.defaultSearchEngine) { settings.defaultSearchEngine = eng }
@@ -284,17 +299,17 @@ enum AuraBackupService {
         if let ol = OCRSourceLanguage(rawValue: payload.ocrSourceLanguage) { settings.ocrSourceLanguage = ol }
         if let bs = BottomBarSize(rawValue: payload.bottomBarSize) { settings.bottomBarSize = bs }
         settings.favoriteColumns = payload.favoriteColumns == 3 ? 3 : 4
-        settings.glassOpacity = payload.glassOpacity
-        settings.wallpaperBlur = payload.wallpaperBlur
-        settings.wallpaperOpacity = payload.wallpaperOpacity
+        settings.glassOpacity = min(1.0, max(0.05, payload.glassOpacity))
+        settings.wallpaperBlur = min(40.0, max(0.0, payload.wallpaperBlur))
+        settings.wallpaperOpacity = min(1.0, max(0.0, payload.wallpaperOpacity))
         settings.stripTrackingParams = payload.stripTrackingParams
-        settings.comicBrightnessDimmer = payload.comicBrightnessDimmer
+        settings.comicBrightnessDimmer = min(0.85, max(0.0, payload.comicBrightnessDimmer))
         settings.comicTapTurnPages = payload.comicTapTurnPages
         if let hs = HapticsStrength(rawValue: payload.hapticsStrength) { settings.hapticsStrength = hs }
         settings.uiSoundEnabled = payload.uiSoundEnabled
         settings.reducedMotionOverride = payload.reducedMotionOverride
-        settings.uiFontWeightLevel = payload.uiFontWeightLevel
-        settings.uiFontScale = payload.uiFontScale
+        settings.uiFontWeightLevel = min(3, max(0, payload.uiFontWeightLevel))
+        settings.uiFontScale = min(1.35, max(0.85, payload.uiFontScale))
 
         return L10n.t(
             "Восстановлено: закладок \(payload.favorites.count), правил \(payload.sitePreferences.count), мостов \(payload.customBridges.count)",

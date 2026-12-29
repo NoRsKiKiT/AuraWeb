@@ -206,6 +206,10 @@ struct WebViewContainer: UIViewRepresentable {
         private var lastContextMenuAt: Date = .distantPast
         private var lastEmittedProgress: Double = -1
         private var comicScrollObserver: NSObjectProtocol?
+        private var retriedOnionURLs: Set<String> = []
+        private var errorPageNonce: String?
+        private var errorPageFailingURL: URL?
+        private var isLoadingErrorPage = false
 
         init(_ parent: WebViewContainer) { self.parent = parent }
 
@@ -631,21 +635,44 @@ struct WebViewContainer: UIViewRepresentable {
             guard message.name == "darkOnionStats", let dict = message.body as? [String: Any] else { return }
             let isMainFrame = message.frameInfo.isMainFrame
             let currentHost = message.webView?.url?.host?.lowercased()
+            let currentScheme = message.webView?.url?.scheme?.lowercased() ?? ""
+            let allowedTranslateTargets: Set<String> = ["ru", "en", "uk", "de", "fr", "es", "it", "pt", "ja", "ko", "zh-Hans", "zh-Hant", "tr", "pl", "ar"]
             Task { @MainActor in
-                if let b = dict["blocked"] as? Int {
-                    self.parent.settings.totalBlockedTrackers += b
-                    self.parent.settings.recordBlockedEvent(b)
+                // Unspoofable error-page button: rotate Tor circuit & reload failing .onion URL
+                if isMainFrame,
+                   (dict["errorPageNewCircuit"] as? Bool) == true,
+                   let token = dict["token"] as? String,
+                   let expected = self.errorPageNonce,
+                   !expected.isEmpty,
+                   token == expected,
+                   let targetURL = self.errorPageFailingURL,
+                   let wv = message.webView {
+                    self.errorPageNonce = nil
+                    self.parent.store.showToast(L10n.t("Меняем цепочку Tor…", "Rotating Tor circuit…"), symbol: "arrow.triangle.2.circlepath", style: .info)
+                    self.parent.tor.requestNewCircuit { _ in
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 1_200_000_000)
+                            wv.load(URLRequest(url: targetURL))
+                        }
+                    }
+                    return
                 }
-                if let r = dict["redirect"] as? Int {
-                    self.parent.settings.totalBlockedRedirects += r
-                    self.parent.settings.recordBlockedEvent(r)
+                if let b = dict["blocked"] as? Int, b > 0 {
+                    let clamped = min(50, b)
+                    self.parent.settings.totalBlockedTrackers += clamped
+                    self.parent.settings.recordBlockedEvent(clamped)
+                }
+                if let r = dict["redirect"] as? Int, r > 0 {
+                    let clamped = min(50, r)
+                    self.parent.settings.totalBlockedRedirects += clamped
+                    self.parent.settings.recordBlockedEvent(clamped)
                 }
                 if let mp = dict["mediaPlaybackState"] as? [String: Any] {
                     MediaNowPlayingService.shared.update(
-                        title: (mp["title"] as? String) ?? "",
-                        host: (mp["host"] as? String) ?? "",
-                        duration: (mp["duration"] as? Double) ?? 0,
-                        currentTime: (mp["currentTime"] as? Double) ?? 0,
+                        title: String(((mp["title"] as? String) ?? "").prefix(180)),
+                        host: String(((mp["host"] as? String) ?? "").prefix(120)),
+                        duration: max(0, (mp["duration"] as? Double) ?? 0),
+                        currentTime: max(0, (mp["currentTime"] as? Double) ?? 0),
                         isPlaying: (mp["playing"] as? Bool) ?? false
                     )
                 }
@@ -656,13 +683,15 @@ struct WebViewContainer: UIViewRepresentable {
                 }
                 if let rawAll = dict["allVideoStreams"] as? [[String: Any]] {
                     var list: [DetectedVideoItem] = []
-                    for entry in rawAll {
-                        guard let u = entry["url"] as? String, !u.isEmpty else { continue }
+                    for entry in rawAll.prefix(40) {
+                        guard let u = entry["url"] as? String, !u.isEmpty,
+                              let parsed = URL(string: u),
+                              ["http", "https"].contains(parsed.scheme?.lowercased() ?? "") else { continue }
                         let lower = u.lowercased()
                         let fmt: VideoStreamFormat = lower.contains(".m3u8") ? .hls : (lower.contains(".webm") ? .webm : (lower.contains(".mov") ? .mov : (lower.contains(".m4v") ? .m4v : .mp4)))
-                        let title = ((entry["title"] as? String) ?? "Video").trimmingCharacters(in: .whitespacesAndNewlines)
-                        let host = ((entry["host"] as? String) ?? "").replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
-                        let hint = (entry["hint"] as? String) ?? ""
+                        let title = String(((entry["title"] as? String) ?? "Video").trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
+                        let host = String(((entry["host"] as? String) ?? "").replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression).prefix(120))
+                        let hint = String(((entry["hint"] as? String) ?? "").prefix(40))
                         list.append(DetectedVideoItem(id: u, urlString: u, title: title.isEmpty ? "Video" : title, format: fmt, qualityHint: hint, pageHost: host))
                     }
                     self.parent.store.fallbackVideoStreams = list
@@ -674,20 +703,23 @@ struct WebViewContainer: UIViewRepresentable {
                     if imgStr.isEmpty {
                         self.lastTouchedImageURL = nil
                         self.lastTouchedImageAt = .distantPast
-                    } else if let imgURL = URL(string: imgStr) {
+                    } else if let imgURL = URL(string: imgStr), ["http", "https"].contains(imgURL.scheme?.lowercased() ?? "") {
                         self.lastTouchedImageURL = imgURL
                         self.lastTouchedImageAt = Date()
                     }
                 }
-                if let v = dict["detectedVideo"] as? [String: Any], let vURL = v["url"] as? String {
+                if let v = dict["detectedVideo"] as? [String: Any],
+                   let vURL = v["url"] as? String,
+                   let parsed = URL(string: vURL),
+                   ["http", "https"].contains(parsed.scheme?.lowercased() ?? "") {
                     self.parent.store.registerDetectedVideo(
                         urlString: vURL,
-                        title: (v["title"] as? String) ?? "Video",
-                        host: (v["host"] as? String) ?? "",
-                        hint: (v["hint"] as? String) ?? ""
+                        title: String(((v["title"] as? String) ?? "Video").prefix(160)),
+                        host: String(((v["host"] as? String) ?? "").prefix(120)),
+                        hint: String(((v["hint"] as? String) ?? "").prefix(40))
                     )
                 }
-                if isMainFrame && self.parent.settings.offerSavePasswords && self.parent.tab.scope != .incognito {
+                if isMainFrame && (currentScheme == "http" || currentScheme == "https") && self.parent.settings.offerSavePasswords && self.parent.tab.scope != .incognito {
                     if let focused = dict["passwordFieldFocused"] as? Bool {
                         if self.parent.store.passwordFieldFocused != focused {
                             withAnimation(Motion.snappy(reduced: self.parent.settings.reducedMotionOverride)) {
@@ -706,21 +738,26 @@ struct WebViewContainer: UIViewRepresentable {
                         }
                     }
                 }
-                if let state = dict["pageTranslateState"] as? Bool {
+                if isMainFrame, let state = dict["pageTranslateState"] as? Bool {
                     self.parent.store.isPageTranslated = state
                     if (dict["userToggled"] as? Bool) == true {
                         self.parent.store.setLiveTranslate(state, for: message.webView?.url)
                     }
                 }
-                if let batch = dict["translatePageBatch"] as? [String: Any],
+                if isMainFrame,
+                   let batch = dict["translatePageBatch"] as? [String: Any],
                    let batchId = batch["id"] as? Int,
                    let texts = batch["texts"] as? [String],
+                   !texts.isEmpty,
                    let target = batch["target"] as? String,
+                   allowedTranslateTargets.contains(target),
                    let wv = message.webView {
                     let isOnionPage = (wv.url?.host?.lowercased().hasSuffix(".onion") == true)
                     let useTor = isOnionPage && self.parent.tor.phase.isConnected
+                    let useAccurate = self.parent.settings.ocrQualityAccurate
+                    let safeTexts = Array(texts.prefix(200))
                     Task {
-                        let translated = await LiveTranslationService.shared.translateBatch(texts, target: target, useTor: useTor)
+                        let translated = await LiveTranslationService.shared.translateBatch(safeTexts, target: target, useTor: useTor, accurate: useAccurate)
                         guard let jsonData = try? JSONSerialization.data(withJSONObject: translated, options: []),
                               let jsonStr = String(data: jsonData, encoding: .utf8) else { return }
                         await MainActor.run {
@@ -728,16 +765,21 @@ struct WebViewContainer: UIViewRepresentable {
                         }
                     }
                 }
-                if let imgReq = dict["translateImageURL"] as? [String: Any],
+                if isMainFrame,
+                   let imgReq = dict["translateImageURL"] as? [String: Any],
                    let urlStr = imgReq["url"] as? String,
                    let imgURL = URL(string: urlStr),
+                   ["http", "https"].contains(imgURL.scheme?.lowercased() ?? ""),
                    let target = imgReq["target"] as? String,
+                   allowedTranslateTargets.contains(target),
                    let wv = message.webView {
                     let inlineDataURL = (imgReq["dataURL"] as? String) ?? ""
                     let isOnionPage = (wv.url?.host?.lowercased().hasSuffix(".onion") == true)
                     let useTor = isOnionPage && self.parent.tor.phase.isConnected
+                    let useAccurate = self.parent.settings.ocrQualityAccurate
+                    let modeTag = useAccurate ? "acc" : "fast"
 
-                    let cacheKey = "\(target)|\(urlStr)"
+                    let cacheKey = "\(target)|\(modeTag)|\(urlStr)"
                     let sendOverlay: ([OCRTextBlock]) -> Void = { [weak wv] blocks in
                         guard !blocks.isEmpty else { return }
                         var payload: [[String: Any]] = []
@@ -776,9 +818,9 @@ struct WebViewContainer: UIViewRepresentable {
                     let processImage: (UIImage) -> Void = { [weak wv] image in
                         guard wv != nil else { return }
                         Task {
-                            var blocks = await ImageOCRService.recognizeBlocks(from: image, sourceLanguageRaw: ocrLang)
+                            var blocks = await ImageOCRService.recognizeBlocks(from: image, sourceLanguageRaw: ocrLang, accurate: useAccurate)
                             guard !blocks.isEmpty else { return }
-                            let translated = await LiveTranslationService.shared.translateBatch(blocks.map(\.text), target: target, useTor: useTor)
+                            let translated = await LiveTranslationService.shared.translateBatch(blocks.map(\.text), target: target, useTor: useTor, accurate: useAccurate)
                             for i in 0..<min(blocks.count, translated.count) {
                                 blocks[i].translatedText = translated[i]
                             }
@@ -787,7 +829,8 @@ struct WebViewContainer: UIViewRepresentable {
                         }
                     }
 
-                    if let commaIdx = inlineDataURL.firstIndex(of: ","),
+                    if inlineDataURL.count <= 8_000_000,
+                       let commaIdx = inlineDataURL.firstIndex(of: ","),
                        inlineDataURL.hasPrefix("data:image/"),
                        let rawData = Data(base64Encoded: String(inlineDataURL[inlineDataURL.index(after: commaIdx)...])),
                        let image = UIImage(data: rawData) {
@@ -846,16 +889,22 @@ struct WebViewContainer: UIViewRepresentable {
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let url = navigationAction.request.url else { decisionHandler(.allow); return }
             let scheme = url.scheme?.lowercased() ?? ""
-            // Hard block dangerous script schemes
-            if ["javascript", "vbscript"].contains(scheme) {
+            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+            // Hard block dangerous script schemes and app-internal control scheme from web content
+            if ["javascript", "vbscript", "darkonion"].contains(scheme) {
                 decisionHandler(.cancel)
                 return
             }
-            // Restrict file: URLs strictly to app's OfflineArchive and Downloads directories
+            // Block top-level data:/blob: navigations (phishing / HTML-SVG XSS vector)
+            if (scheme == "data" || scheme == "blob") && isMainFrame {
+                decisionHandler(.cancel)
+                return
+            }
+            // Restrict file: URLs strictly to app's OfflineArchive and Downloads directories (with trailing slash!)
             if scheme == "file" {
                 let path = url.standardizedFileURL.path
-                let allowedArchive = OfflineArchiveManager.shared.directory.standardizedFileURL.path
-                let allowedDownloads = DownloadsManager.shared.downloadsDirectory.standardizedFileURL.path
+                let allowedArchive = OfflineArchiveManager.shared.directory.standardizedFileURL.path + "/"
+                let allowedDownloads = DownloadsManager.shared.downloadsDirectory.standardizedFileURL.path + "/"
                 decisionHandler((path.hasPrefix(allowedArchive) || path.hasPrefix(allowedDownloads)) ? .allow : .cancel)
                 return
             }
@@ -868,7 +917,7 @@ struct WebViewContainer: UIViewRepresentable {
                 // Optional HTTPS-Only upgrade for clearnet main-frame navigations (never breaks http://*.onion!)
                 if parent.settings.httpsOnlyClearnet,
                    scheme == "http",
-                   navigationAction.targetFrame?.isMainFrame == true,
+                   isMainFrame,
                    let host = url.host?.lowercased(),
                    !host.hasSuffix(".onion"),
                    host != "localhost",
@@ -884,7 +933,7 @@ struct WebViewContainer: UIViewRepresentable {
                 // Block known ad/popunder navigation redirects
                 if parent.settings.effectiveAdBlockMode(for: webView.url?.host) == .premium,
                    let host = url.host?.lowercased(),
-                   ContentBlockerService.premiumAdAndAdultPopupDomains.contains(where: { host.hasSuffix($0) }) {
+                   ContentBlockerService.premiumAdAndAdultPopupDomains.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
                     Task { @MainActor in
                         self.parent.settings.totalBlockedRedirects += 1
                         self.parent.settings.recordBlockedEvent(1)
@@ -895,21 +944,39 @@ struct WebViewContainer: UIViewRepresentable {
                 decisionHandler(.allow)
                 return
             }
+            let safeExternalSchemes: Set<String> = ["tel", "mailto", "sms", "facetime", "maps"]
+            guard safeExternalSchemes.contains(scheme) || parent.settings.confirmExternalApps else {
+                decisionHandler(.cancel)
+                return
+            }
             let pref = parent.settings.preference(for: webView.url?.host)
             switch pref.externalAppsPolicy {
             case .deny:
                 decisionHandler(.cancel)
             case .allow:
-                UIApplication.shared.open(url)
+                if safeExternalSchemes.contains(scheme) {
+                    UIApplication.shared.open(url)
+                } else {
+                    Task { @MainActor in self.parent.store.pendingExternalURL = url }
+                }
                 decisionHandler(.cancel)
             case .ask:
                 if parent.settings.confirmExternalApps {
                     Task { @MainActor in self.parent.store.pendingExternalURL = url }
-                } else {
+                } else if safeExternalSchemes.contains(scheme) {
                     UIApplication.shared.open(url)
                 }
                 decisionHandler(.cancel)
             }
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            if isLoadingErrorPage {
+                isLoadingErrorPage = false
+                return
+            }
+            errorPageNonce = nil
+            errorPageFailingURL = nil
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
@@ -932,6 +999,9 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             Task { @MainActor in
+                if let urlStr = webView.url?.absoluteString {
+                    self.retriedOnionURLs.remove(urlStr)
+                }
                 self.parent.store.isHideElementMode = false
                 let shouldLiveTranslate = self.parent.store.isLiveTranslateEnabled(for: webView.url)
                 self.parent.store.isPageTranslated = shouldLiveTranslate
@@ -998,6 +1068,19 @@ struct WebViewContainer: UIViewRepresentable {
 
             let host = failingURL.host ?? rawURL
             let isOnion = host.lowercased().hasSuffix(".onion")
+            let transientOnionCodes: Set<Int> = [NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut, NSURLErrorCannotConnectToHost]
+            // Auto-retry transient .onion stream drops (e.g. -1005 while v3 rendezvous circuit settles) once silently
+            if isOnion && parent.tor.phase.isConnected && transientOnionCodes.contains(nsErr.code) {
+                let retryKey = failingURL.absoluteString
+                if !retriedOnionURLs.contains(retryKey) {
+                    retriedOnionURLs.insert(retryKey)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak webView] in
+                        webView?.load(URLRequest(url: failingURL))
+                    }
+                    return
+                }
+            }
+
             let isLight = ThemePalette.isLight
             let bg = isLight ? "#F5F5F7" : (parent.settings.pureOLEDBlack ? "#000000" : "#111114")
             let cardBg = isLight ? "#FFFFFF" : (parent.settings.pureOLEDBlack ? "#0E0E10" : "#1C1C1F")
@@ -1026,19 +1109,30 @@ struct WebViewContainer: UIViewRepresentable {
                 )
             } else if isOnion {
                 hintText = L10n.t(
-                    "Onion-сервис сейчас медлит или недоступен. Откройте щит снизу → «Тест» канала или смените цепочку / мосты.",
-                    "The onion service timed out or is unreachable. Open the shield menu to test the circuit or switch bridges."
+                    "Onion-сервис сейчас медлит или сбросил соединение. Попробуйте сменить цепочку или повторить.",
+                    "The onion service timed out or dropped the stream. Rotate the circuit or try again."
                 )
             } else if parent.tor.phase.isConnected {
                 hintText = L10n.t(
-                    "Канал Tor мог застрять. Попробуйте повторить или сменить цепочку в меню щита.",
-                    "The Tor circuit may have stalled. Try again or rotate the circuit in the shield menu."
+                    "Канал Tor мог застрять. Попробуйте повторить или сменить цепочку.",
+                    "The Tor circuit may have stalled. Try again or rotate the circuit."
                 )
             } else {
                 hintText = L10n.t(
                     "Проверьте соединение или адрес сайта и попробуйте ещё раз.",
                     "Check your connection or the address and try again."
                 )
+            }
+
+            let nonce = UUID().uuidString
+            errorPageNonce = nonce
+            errorPageFailingURL = failingURL
+            let rotateButtonHTML: String
+            if parent.tor.phase.isConnected {
+                let rotateLabel = L10n.t("Сменить цепочку и повторить", "New Circuit & Retry")
+                rotateButtonHTML = "<button class=\"btn secondary\" type=\"button\" onclick=\"try{window.webkit.messageHandlers.darkOnionStats.postMessage({errorPageNewCircuit:true,token:'\(nonce)'});}catch(e){}\">\(esc(rotateLabel))</button>"
+            } else {
+                rotateButtonHTML = ""
             }
 
             let retryLabel = L10n.t("Повторить", "Try Again")
@@ -1076,10 +1170,15 @@ struct WebViewContainer: UIViewRepresentable {
                 margin: 0 0 18px; font-size: 12px; line-height: 1.35; color: \(muted);
                 padding: 9px 11px; border-radius: 12px; background: \(isLight ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.05)");
               }
-              a.btn {
-                display: inline-block; width: 100%; padding: 13px 16px; border-radius: 14px;
+              a.btn, button.btn {
+                display: block; width: 100%; padding: 13px 16px; border-radius: 14px; border: none;
                 background: \(accent); color: #fff; text-decoration: none;
-                font-size: 15.5px; font-weight: 600;
+                font-size: 15.5px; font-weight: 600; cursor: pointer; font-family: inherit;
+              }
+              button.secondary {
+                margin-top: 10px;
+                background: \(isLight ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.09)");
+                color: \(fg);
               }
             </style>
             </head>
@@ -1091,16 +1190,21 @@ struct WebViewContainer: UIViewRepresentable {
                 <p class="hint">\(esc(hintText))</p>
                 <div class="err">\(esc(nsErr.localizedDescription)) (\(nsErr.code))</div>
                 <a class="btn" href="\(esc(failingURL.absoluteString))">\(esc(retryLabel))</a>
+                \(rotateButtonHTML)
               </div>
             </body>
             </html>
             """
-            webView.loadHTMLString(html, baseURL: failingURL)
+            isLoadingErrorPage = true
+            webView.loadHTMLString(html, baseURL: nil)
         }
 
-        // Anti-Redirect on popup windows: allow genuine link taps, block known ad domains & scripted cross-host popups silently
+        // Anti-Redirect on popup windows: allow genuine link taps, block known ad domains & non-http(s)/script popups silently
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             guard navigationAction.targetFrame == nil, let url = navigationAction.request.url else { return nil }
+            let scheme = url.scheme?.lowercased() ?? ""
+            guard scheme == "http" || scheme == "https" else { return nil }
+            guard !parent.tor.shouldBlockClearnetRequests else { return nil }
             let pref = parent.settings.preference(for: webView.url?.host)
             let destHost = url.host?.lowercased() ?? ""
             let isKnownAdHost = !destHost.isEmpty && ContentBlockerService.premiumAdAndAdultPopupDomains.contains(where: {
@@ -1182,7 +1286,10 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         deinit {
-            progressObs?.invalidate(); titleObs?.invalidate(); backObs?.invalidate(); forwardObs?.invalidate(); loadingObs?.invalidate()
+            progressObs?.invalidate(); titleObs?.invalidate(); urlObs?.invalidate(); backObs?.invalidate(); forwardObs?.invalidate(); loadingObs?.invalidate()
+            if let obs = comicScrollObserver {
+                NotificationCenter.default.removeObserver(obs)
+            }
         }
     }
 }

@@ -643,8 +643,17 @@ struct RootBrowserView: View {
                                 .foregroundStyle(subFg)
                             Spacer()
                             Button {
+                                guard settings.ocrQualityAccurate else { return }
                                 Haptics.selection()
                                 settings.ocrQualityAccurate = false
+                                store.showToast(L10n.t("Быстрый перевод (макс. скорость)", "Fast translation"), symbol: "bolt.fill", style: .info)
+                                if store.isPageTranslated {
+                                    let lang = settings.translationTarget.rawValue
+                                    store.translatePageCommand?(lang)
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                                        store.translatePageCommand?(lang)
+                                    }
+                                }
                             } label: {
                                 Text(L10n.t("Быстрый", "Fast"))
                                     .font(ThemePalette.uiFont(11.5, weight: !settings.ocrQualityAccurate ? .semibold : .regular))
@@ -655,8 +664,17 @@ struct RootBrowserView: View {
                             }
                             .buttonStyle(.plain)
                             Button {
+                                guard !settings.ocrQualityAccurate else { return }
                                 Haptics.selection()
                                 settings.ocrQualityAccurate = true
+                                store.showToast(L10n.t("Точный перевод (OCR+контекст)", "Accurate translation"), symbol: "sparkles", style: .info)
+                                if store.isPageTranslated {
+                                    let lang = settings.translationTarget.rawValue
+                                    store.translatePageCommand?(lang)
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                                        store.translatePageCommand?(lang)
+                                    }
+                                }
                             } label: {
                                 Text(L10n.t("Точный", "Accurate"))
                                     .font(ThemePalette.uiFont(11.5, weight: settings.ocrQualityAccurate ? .semibold : .regular))
@@ -681,12 +699,12 @@ struct RootBrowserView: View {
                                 }
                             }
                         }
-                        // Q15: Temporary Safari-style Hide Element (restores on reload!)
+                        // Q15: Temporary Safari-style Hide Elements (restores on reload!)
                         safariShieldRow(
                             "eye.slash.circle",
                             store.isHideElementMode
                                 ? L10n.t("Завершить скрытие элементов", "Done Hiding Elements")
-                                : L10n.t("Скрыть элемент (до перезагрузки)", "Hide Distracting Element"),
+                                : L10n.t("Скрыть элементы", "Hide Elements"),
                             trailingToggleOn: store.isHideElementMode,
                             fg: fg
                         ) {

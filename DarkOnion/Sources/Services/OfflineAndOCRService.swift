@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import Vision
+import CoreImage
 import Photos
 import Combine
 
@@ -41,7 +42,13 @@ final class OfflineArchiveManager: ObservableObject {
     }
 
     func fileURL(for item: OfflineArchiveItem) -> URL {
-        directory.appendingPathComponent(item.filename)
+        let base = directory.standardizedFileURL
+        let clean = (item.filename as NSString).lastPathComponent
+        let candidate = base.appendingPathComponent(clean).standardizedFileURL
+        guard candidate.path.hasPrefix(base.path + "/") else {
+            return base.appendingPathComponent("invalid")
+        }
+        return candidate
     }
 
     func saveWebArchive(data: Data, title: String, sourceURL: String) {
@@ -65,7 +72,9 @@ final class OfflineArchiveManager: ObservableObject {
     }
 
     func saveImage(data: Data, title: String, sourceURL: String, ext: String = "jpg") {
-        let safe = "img-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(6)).\(ext)"
+        let cleanExt = String(ext.lowercased().replacingOccurrences(of: "[^a-z0-9]", with: "", options: .regularExpression).prefix(8))
+        let safeExt = cleanExt.isEmpty ? "jpg" : cleanExt
+        let safe = "img-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(6)).\(safeExt)"
         let url = directory.appendingPathComponent(safe)
         do {
             try data.write(to: url, options: [.atomic, .completeFileProtection])
@@ -119,15 +128,28 @@ enum ImageSaveService {
         cookieHeader: String? = nil,
         userAgent: String? = nil
     ) async -> (Data, String)? {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        let (proxy, blockClearnet) = await MainActor.run {
+            (TorManager.shared.activeProxyConfiguration, TorManager.shared.shouldBlockClearnetRequests)
+        }
+        if blockClearnet && !usingTor { return nil }
+        if usingTor && proxy == nil { return nil }
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 25
-        if usingTor, let proxy = await TorManager.shared.activeProxyConfiguration {
+        if usingTor, let proxy {
             cfg.proxyConfigurations = [proxy]
         }
         let session = URLSession(configuration: cfg)
         defer { session.invalidateAndCancel() }
         var req = URLRequest(url: url)
-        if let referer, !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
+        // Never leak a .onion page URL as Referer when fetching clearnet images
+        if let referer, !referer.isEmpty {
+            let refIsOnion = URL(string: referer)?.host?.lowercased().hasSuffix(".onion") == true
+            let dstIsOnion = url.host?.lowercased().hasSuffix(".onion") == true
+            if !refIsOnion || dstIsOnion {
+                req.setValue(referer, forHTTPHeaderField: "Referer")
+            }
+        }
         if let cookieHeader, !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
         if let userAgent, !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
         guard let (data, resp) = try? await session.data(for: req),
@@ -234,11 +256,41 @@ enum ImageOCRService {
         }
     }
 
-    static func recognizeBlocks(from image: UIImage, sourceLanguageRaw: String = "auto") async -> [OCRTextBlock] {
-        guard let cgImage = normalizedCGImage(image, maxDimension: 1120),
-              cgImage.width > 12, cgImage.height > 12 else { return [] }
-        let useAccurate = await MainActor.run { AppSettings.shared.ocrQualityAccurate }
+    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    private static func preprocessForAccurateOCR(_ cgImage: CGImage) -> CGImage {
+        let input = CIImage(cgImage: cgImage)
+        var current = input
+        if let controls = CIFilter(name: "CIColorControls") {
+            controls.setValue(current, forKey: kCIInputImageKey)
+            controls.setValue(1.24, forKey: kCIInputContrastKey)
+            controls.setValue(0.12, forKey: kCIInputSaturationKey)
+            controls.setValue(0.02, forKey: kCIInputBrightnessKey)
+            if let out = controls.outputImage { current = out }
+        }
+        if let sharpen = CIFilter(name: "CIUnsharpMask") {
+            sharpen.setValue(current, forKey: kCIInputImageKey)
+            sharpen.setValue(1.2, forKey: kCIInputRadiusKey)
+            sharpen.setValue(0.55, forKey: kCIInputIntensityKey)
+            if let out = sharpen.outputImage { current = out }
+        }
+        return ciContext.createCGImage(current, from: input.extent) ?? cgImage
+    }
+
+    static func recognizeBlocks(from image: UIImage, sourceLanguageRaw: String = "auto", accurate: Bool? = nil) async -> [OCRTextBlock] {
+        let useAccurate: Bool
+        if let accurate {
+            useAccurate = accurate
+        } else {
+            useAccurate = await MainActor.run { AppSettings.shared.ocrQualityAccurate }
+        }
+        let maxDim: CGFloat = useAccurate ? 1920 : 860
+        guard let baseCG = normalizedCGImage(image, maxDimension: maxDim),
+              baseCG.width > 12, baseCG.height > 12 else { return [] }
         let targetLevel: VNRequestTextRecognitionLevel = useAccurate ? .accurate : .fast
+        let minConfidence: Float = useAccurate ? 0.24 : 0.14
+        let minHeight: Float = useAccurate ? 0.008 : 0.018
+
         return await withCheckedContinuation { continuation in
             let lock = NSLock()
             var didResume = false
@@ -250,58 +302,69 @@ enum ImageOCRService {
                 if should { continuation.resume(returning: value) }
             }
 
-            func runPass(languages: [String], level: VNRequestTextRecognitionLevel) -> [OCRTextBlock] {
-                var captured: [OCRTextBlock] = []
-                let request = VNRecognizeTextRequest { req, _ in
-                    let observations = (req.results as? [VNRecognizedTextObservation]) ?? []
-                    guard !observations.isEmpty else { return }
-                    let sampler = PixelColorSampler(cgImage: cgImage)
-                    let rawBlocks = observations.compactMap { obs -> OCRTextBlock? in
-                        guard let best = obs.topCandidates(1).first,
-                              best.confidence >= 0.18 else { return nil }
-                        let text = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard Self.isMeaningfulDialogue(text) else { return nil }
-                        let colors = sampler?.sampleBubbleColors(boundingBox: obs.boundingBox) ?? ("#FFFFFF", "#111111")
-                        return OCRTextBlock(
-                            text: text,
-                            boundingBox: obs.boundingBox,
-                            bgHex: colors.0,
-                            fgHex: colors.1,
-                            avgLineHeight: obs.boundingBox.height,
-                            lineCount: 1
-                        )
-                    }
-                    captured = Self.mergeComicBubbles(rawBlocks)
-                }
-                request.recognitionLevel = level
-                request.usesLanguageCorrection = (level == .accurate)
-                if #available(iOS 16.0, *) {
-                    request.automaticallyDetectsLanguage = false
-                }
-                request.minimumTextHeight = 0.011
-                request.recognitionLanguages = languages
-                let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-                try? handler.perform([request])
-                return captured
-            }
-
             DispatchQueue.global(qos: .userInitiated).async {
                 autoreleasepool {
+                    let ocrCG = useAccurate ? Self.preprocessForAccurateOCR(baseCG) : baseCG
+                    let sampler = PixelColorSampler(cgImage: baseCG)
+
+                    func runPass(languages: [String], level: VNRequestTextRecognitionLevel, autoLang: Bool) -> [OCRTextBlock] {
+                        var captured: [OCRTextBlock] = []
+                        let request = VNRecognizeTextRequest { req, _ in
+                            let observations = (req.results as? [VNRecognizedTextObservation]) ?? []
+                            guard !observations.isEmpty else { return }
+                            let rawBlocks = observations.compactMap { obs -> OCRTextBlock? in
+                                guard let best = obs.topCandidates(1).first,
+                                      best.confidence >= minConfidence else { return nil }
+                                let text = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard Self.isMeaningfulDialogue(text) else { return nil }
+                                let colors = sampler?.sampleBubbleColors(boundingBox: obs.boundingBox) ?? ("#FFFFFF", "#111111")
+                                return OCRTextBlock(
+                                    text: text,
+                                    boundingBox: obs.boundingBox,
+                                    bgHex: colors.0,
+                                    fgHex: colors.1,
+                                    avgLineHeight: obs.boundingBox.height,
+                                    lineCount: 1
+                                )
+                            }
+                            captured = Self.mergeComicBubbles(rawBlocks)
+                        }
+                        request.recognitionLevel = level
+                        request.usesLanguageCorrection = useAccurate
+                        if #available(iOS 16.0, *) {
+                            request.automaticallyDetectsLanguage = autoLang
+                        }
+                        request.minimumTextHeight = minHeight
+                        if !languages.isEmpty {
+                            request.recognitionLanguages = languages
+                        }
+                        let handler = VNImageRequestHandler(cgImage: ocrCG, options: [:])
+                        try? handler.perform([request])
+                        return captured
+                    }
+
                     if sourceLanguageRaw != "auto" && !sourceLanguageRaw.isEmpty {
-                        finish(runPass(languages: [sourceLanguageRaw], level: targetLevel))
+                        finish(runPass(languages: [sourceLanguageRaw], level: targetLevel, autoLang: false))
                         return
                     }
-                    // Fast single-decoder pass (3-5x faster than loading 5 CJK/Cyrillic models at once)
-                    let latinBlocks = runPass(languages: ["en-US"], level: targetLevel)
+
+                    if useAccurate {
+                        // Accurate mode: high-res sharpened image + auto language detection across Latin/CJK/Cyrillic
+                        let mixed = runPass(languages: ["en-US", "ja-JP", "ko-KR", "zh-Hans", "ru-RU"], level: .accurate, autoLang: true)
+                        finish(mixed)
+                        return
+                    }
+
+                    // Fast mode: low-res un-filtered single-pass Latin decoder (~3-5x faster than Accurate)
+                    let latinBlocks = runPass(languages: ["en-US"], level: .fast, autoLang: false)
                     let totalLatinLetters = latinBlocks.reduce(0) { acc, blk in
                         acc + blk.text.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
                     }
-                    if totalLatinLetters >= 6 {
+                    if totalLatinLetters >= 4 {
                         finish(latinBlocks)
                         return
                     }
-                    // Fallback only if page isn't English (Japanese/Korean/Chinese/Russian manga)
-                    let extraBlocks = runPass(languages: ["ja-JP", "ko-KR", "zh-Hans", "ru-RU"], level: targetLevel)
+                    let extraBlocks = runPass(languages: ["ja-JP", "ko-KR", "zh-Hans", "ru-RU"], level: .accurate, autoLang: false)
                     finish(extraBlocks.isEmpty ? latinBlocks : extraBlocks)
                 }
             }
