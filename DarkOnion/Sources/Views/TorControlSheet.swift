@@ -250,6 +250,7 @@ struct TorControlSheet: View {
 
                             Button {
                                 UIPasteboard.general.string = tor.logs.joined(separator: "\n")
+                                Haptics.success()
                                 browser.showToast(L10n.t("Лог скопирован", "Log copied"), symbol: "doc.on.doc", style: .success)
                             } label: {
                                 Label(L10n.t("Копировать лог", "Copy log"), systemImage: "doc.on.doc")

@@ -233,6 +233,24 @@ struct RootBrowserView: View {
         .fullScreenCover(isPresented: $store.showTabsOverview) { TabsOverviewView(store: store, settings: settings, vaultAuth: vaultAuth) }
         .sheet(isPresented: $store.showTabSearch) { TabSearchOverlay(store: store, settings: settings, vaultAuth: vaultAuth) }
         .sheet(isPresented: $store.showSettings) { SettingsView(settings: settings, tor: tor, bridgeStore: bridgeStore, browser: store) }
+        .sheet(isPresented: $store.showPrivacySheet) {
+            NavigationStack {
+                PrivacySettingsView(settings: settings, browser: store)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(L10n.t("Готово", "Done")) { store.showPrivacySheet = false }
+                                .fontWeight(.semibold)
+                        }
+                    }
+            }
+            .preferredColorScheme(ThemePalette.colorScheme)
+        }
+        .onChange(of: store.voiceSearchRequested) { _, requested in
+            if requested {
+                store.voiceSearchRequested = false
+                startVoiceInput()
+            }
+        }
         .sheet(isPresented: $store.showAddFavoriteSheet) { AddFavoriteSheet(store: store, settings: settings) }
         .sheet(isPresented: $store.showBookmarksSheet) { BookmarksManagerView(store: store, settings: settings) }
         .sheet(isPresented: $store.showPerSiteSheet) {

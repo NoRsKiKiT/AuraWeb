@@ -105,6 +105,23 @@ struct DarkOnionApp: App {
     private func handleIncomingURL(_ url: URL) {
         if url.scheme?.lowercased() == "darkonion" {
             switch url.host?.lowercased() {
+            case "search":
+                browser.addressInput = browser.activeTab?.urlString ?? ""
+                browser.isEditingAddress = true
+                Haptics.light()
+                return
+            case "voice":
+                browser.voiceSearchRequested = true
+                Haptics.light()
+                return
+            case "privacy":
+                browser.showPrivacySheet = true
+                Haptics.light()
+                return
+            case "tor-toggle":
+                tor.toggleConnection()
+                browser.showTorSheet = true
+                return
             case "tor-connect":
                 tor.connect()
                 browser.showTorSheet = true

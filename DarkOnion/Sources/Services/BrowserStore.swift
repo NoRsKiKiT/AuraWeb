@@ -43,6 +43,8 @@ final class BrowserStore: ObservableObject {
     @Published var showTabsOverview: Bool = false
     @Published var showTabSearch: Bool = false
     @Published var showSettings: Bool = false
+    @Published var showPrivacySheet: Bool = false
+    @Published var voiceSearchRequested: Bool = false
     @Published var showBookmarksSheet: Bool = false
     @Published var showAddFavoriteSheet: Bool = false
     @Published var editingFavorite: FavoriteItem?

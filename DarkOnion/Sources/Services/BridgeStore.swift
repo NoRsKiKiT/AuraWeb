@@ -189,21 +189,23 @@ final class BridgeStore: ObservableObject {
         guard !addresses.isEmpty else { return 0 }
         let needles = Set(addresses.map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
         guard !needles.isEmpty else { return 0 }
+        let currentOnlineOrWorked = bridges.filter { $0.isSelected && $0.isEnabled && $0.lastStatus != .offline }.count
         var removed = 0
         for idx in bridges.indices {
+            if bridges[idx].isCustom || bridges[idx].workedOnWifi || bridges[idx].workedOnCellular { continue }
             let addr = bridges[idx].displayAddress.lowercased()
-            let hostPort = "\(bridges[idx].testHost.lowercased()):\(bridges[idx].testPort)"
+            let host = bridges[idx].testHost.lowercased()
+            let hostPort = "\(host):\(bridges[idx].testPort)"
             let fp = Self.fingerprint(of: bridges[idx]).lowercased()
             let hit = needles.contains(where: { n in
-                addr == n || hostPort == n || (!fp.isEmpty && n.contains(fp)) || n.contains(bridges[idx].testHost.lowercased())
+                addr == n || hostPort == n || host == n || (!fp.isEmpty && fp.count == 40 && n == fp)
             })
-            if hit && !bridges[idx].isCustom {
-                if bridges[idx].isSelected || bridges[idx].lastStatus != .offline {
-                    bridges[idx].lastStatus = .offline
-                    bridges[idx].isSelected = false
-                    failedBridgeIDs.insert(bridges[idx].id)
-                    removed += 1
-                }
+            if hit && (bridges[idx].isSelected || bridges[idx].lastStatus != .offline) {
+                if currentOnlineOrWorked - removed <= 2 { break }
+                bridges[idx].lastStatus = .offline
+                bridges[idx].isSelected = false
+                failedBridgeIDs.insert(bridges[idx].id)
+                removed += 1
             }
         }
         if removed > 0 {
@@ -215,8 +217,8 @@ final class BridgeStore: ObservableObject {
                     let a = bridges[i], b = bridges[j]
                     let isV4A = !a.testHost.contains(":") && a.testHost.contains(".")
                     let isV4B = !b.testHost.contains(":") && b.testHost.contains(".")
-                    let ra = (a.transport == .obfs4 && isV4A) ? 0 : (a.transport == .obfs4 ? 1 : 2)
-                    let rb = (b.transport == .obfs4 && isV4B) ? 0 : (b.transport == .obfs4 ? 1 : 2)
+                    let ra = (a.transport == .webtunnel) ? 0 : ((a.transport == .obfs4 && isV4A) ? 1 : 2)
+                    let rb = (b.transport == .webtunnel) ? 0 : ((b.transport == .obfs4 && isV4B) ? 1 : 2)
                     return ra != rb ? ra < rb : (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
                 }
                 for idx in candidates.prefix(6 - currentSelected) {
@@ -228,12 +230,24 @@ final class BridgeStore: ObservableObject {
         return removed
     }
 
-    func pickFailoverBridges(afterFailed current: [TorBridge], network: NetworkKind) -> [TorBridge] {
+    func pickFailoverBridges(afterFailed current: [TorBridge], network: NetworkKind, preferWebTunnel: Bool = false) -> [TorBridge] {
         for b in current { failedBridgeIDs.insert(b.id) }
         let pool = bridges.filter { $0.isEnabled && !failedBridgeIDs.contains($0.id) && $0.lastStatus != .offline }
-        let preferred = pool.filter { network == .wifi ? $0.workedOnWifi : ($0.workedOnCellular) }
-        let sorted = (preferred.isEmpty ? pool : preferred).sorted { ($0.latencyMs ?? 500) < ($1.latencyMs ?? 500) }
-        let next = Array(Self.deduplicatedByFingerprint(sorted).prefix(5))
+        let fallbackPool = pool.isEmpty ? bridges.filter { $0.isEnabled && !failedBridgeIDs.contains($0.id) } : pool
+        let preferred = fallbackPool.filter { network == .wifi ? $0.workedOnWifi : $0.workedOnCellular }
+        let base = preferred.isEmpty ? fallbackPool : preferred
+        let sorted = base.sorted { a, b in
+            if preferWebTunnel {
+                let aWT = a.transport == .webtunnel
+                let bWT = b.transport == .webtunnel
+                if aWT != bWT { return aWT && !bWT }
+            }
+            let aFake = (a.latencyMs ?? 999) < 15 && TorManager.shared.isExternalVPNActive
+            let bFake = (b.latencyMs ?? 999) < 15 && TorManager.shared.isExternalVPNActive
+            if aFake != bFake { return !aFake }
+            return (a.latencyMs ?? 500) < (b.latencyMs ?? 500)
+        }
+        let next = Array(Self.deduplicatedByFingerprint(sorted).prefix(6))
         if !next.isEmpty {
             let nextIDs = Set(next.map(\.id))
             for idx in bridges.indices { bridges[idx].isSelected = nextIDs.contains(bridges[idx].id) }
@@ -458,11 +472,26 @@ final class BridgeStore: ObservableObject {
         if lastQuickTestNetworkKey == currentKey {
             // Reuse recent verified results (under 5 min) only on the exact same network/VPN interface
             let freshCutoff = Date().addingTimeInterval(-300)
+            let vpnActive = TorManager.shared.isExternalVPNActive
             let recentlyOnline = bridges.filter {
                 $0.isEnabled && $0.lastStatus == .online && ($0.lastTestedAt ?? .distantPast) > freshCutoff
-            }.sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
+            }.sorted { a, b in
+                let aFake = (a.latencyMs ?? 999) < 15 && vpnActive
+                let bFake = (b.latencyMs ?? 999) < 15 && vpnActive
+                if aFake != bFake { return !aFake }
+                return (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
+            }
             if recentlyOnline.count >= 3 {
-                return Array(recentlyOnline.prefix(pick))
+                var picked: [TorBridge] = []
+                for b in recentlyOnline where b.transport == .obfs4 && picked.count < 4 { picked.append(b) }
+                var wt = 0
+                for b in recentlyOnline where b.transport == .webtunnel && wt < 2 {
+                    if !picked.contains(where: { $0.id == b.id }) { picked.append(b); wt += 1 }
+                }
+                for b in recentlyOnline where !picked.contains(where: { $0.id == b.id }) && picked.count < pick {
+                    picked.append(b)
+                }
+                return Self.deduplicatedByFingerprint(picked)
             }
         }
         lastQuickTestNetworkKey = currentKey
@@ -496,9 +525,10 @@ final class BridgeStore: ObservableObject {
                 if let rtt { liveResults.append((id, tr, rtt)) }
             }
         }
+        let vpnActive = TorManager.shared.isExternalVPNActive
         liveResults.sort { a, b in
-            let aFake = a.2 < 15 && TorManager.shared.isExternalVPNActive
-            let bFake = b.2 < 15 && TorManager.shared.isExternalVPNActive
+            let aFake = a.2 < 15 && vpnActive
+            let bFake = b.2 < 15 && vpnActive
             if aFake != bFake { return !aFake }
             return a.2 < b.2
         }
@@ -519,7 +549,12 @@ final class BridgeStore: ObservableObject {
             }
             save()
             return Self.deduplicatedByFingerprint(
-                bridges.filter { pickedSet.contains($0.id) }.sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
+                bridges.filter { pickedSet.contains($0.id) }.sorted { a, b in
+                    let aFake = (a.latencyMs ?? 999) < 15 && vpnActive
+                    let bFake = (b.latencyMs ?? 999) < 15 && vpnActive
+                    if aFake != bFake { return !aFake }
+                    return (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
+                }
             )
         }
         save()
@@ -559,12 +594,22 @@ final class BridgeStore: ObservableObject {
                 next()
             }
         }
+        let vpnActive = TorManager.shared.isExternalVPNActive
         bridges.sort { a, b in
             let r: (TorBridge) -> Int = { $0.isSelected ? 0 : ($0.lastStatus == .online ? 1 : ($0.lastStatus == .offline ? 3 : 2)) }
             let ra = r(a), rb = r(b)
-            return ra != rb ? ra < rb : (a.latencyMs ?? 99_999) < (b.latencyMs ?? 99_999)
+            if ra != rb { return ra < rb }
+            let aFake = (a.latencyMs ?? 999) < 15 && vpnActive
+            let bFake = (b.latencyMs ?? 999) < 15 && vpnActive
+            if aFake != bFake { return !aFake }
+            return (a.latencyMs ?? 99_999) < (b.latencyMs ?? 99_999)
         }
-        let online = bridges.filter { $0.lastStatus == .online }.sorted { ($0.latencyMs ?? 99_999) < ($1.latencyMs ?? 99_999) }
+        let online = bridges.filter { $0.lastStatus == .online }.sorted { a, b in
+            let aFake = (a.latencyMs ?? 999) < 15 && vpnActive
+            let bFake = (b.latencyMs ?? 999) < 15 && vpnActive
+            if aFake != bFake { return !aFake }
+            return (a.latencyMs ?? 99_999) < (b.latencyMs ?? 99_999)
+        }
         if autoSelectBest, !online.isEmpty {
             let best = Set(online.prefix(5).map(\.id))
             for idx in bridges.indices { bridges[idx].isSelected = best.contains(bridges[idx].id) }
