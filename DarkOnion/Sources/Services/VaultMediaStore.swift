@@ -11,7 +11,7 @@ enum VaultMediaKind: String, Codable, CaseIterable, Identifiable {
     case video
 
     var id: String { rawValue }
-    var title: String {
+    @MainActor var title: String {
         switch self {
         case .photo: return L10n.t("Фото", "Photos")
         case .video: return L10n.t("Видео", "Videos")
