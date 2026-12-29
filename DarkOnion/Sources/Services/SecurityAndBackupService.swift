@@ -146,7 +146,7 @@ enum AuraBackupService {
         return HKDF<SHA256>.deriveKey(
             inputKeyMaterial: inputKey,
             salt: salt,
-            sharedInfo: infoTag,
+            info: infoTag,
             outputByteCount: 32
         )
     }
