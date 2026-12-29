@@ -65,19 +65,51 @@ final class BridgeStore: ObservableObject {
         UserDefaults.standard.set(lastSourceName, forKey: sourceNameKey)
     }
 
+    static func fingerprint(of bridge: TorBridge) -> String {
+        let tokens = bridge.rawLine.split(separator: " ").map(String.init)
+        if let fp = tokens.first(where: { $0.count == 40 && $0.allSatisfy { $0.isHexDigit } }) {
+            return fp.uppercased()
+        }
+        if let fpTok = tokens.first(where: { $0.lowercased().hasPrefix("fingerprint=") }) {
+            return String(fpTok.dropFirst("fingerprint=".count)).uppercased()
+        }
+        return bridge.displayAddress.lowercased()
+    }
+
+    static func deduplicatedByFingerprint(_ list: [TorBridge]) -> [TorBridge] {
+        var seen = Set<String>()
+        var result: [TorBridge] = []
+        for b in list {
+            let key = fingerprint(of: b)
+            if seen.insert(key).inserted {
+                result.append(b)
+            }
+        }
+        return result
+    }
+
     func seedFromBundle() {
         guard let url = Bundle.main.url(forResource: "bridges_ru", withExtension: nil) ?? Bundle.main.url(forResource: "bridges_ru", withExtension: "txt"),
               let content = try? String(contentsOf: url, encoding: .utf8) else { return }
-        let parsed = Self.parseBridgeLines(content, isCustom: false)
+        let parsed = Self.deduplicatedByFingerprint(Self.parseBridgeLines(content, isCustom: false))
         guard !parsed.isEmpty else { return }
         bridges = parsed
-        // Pre-select the top 6 curated live obfs4 bridges for fast, reliable bootstrap
-        var selectedCount = 0
-        for idx in bridges.indices where selectedCount < 6 {
-            bridges[idx].isSelected = true
-            selectedCount += 1
+        // Pre-select up to 6 distinct obfs4 IPv4 bridges first (webtunnel/IPv6 placeholders often stall under VPNs)
+        let preferredIndices = bridges.indices.sorted { i, j in
+            let a = bridges[i], b = bridges[j]
+            let rank: (TorBridge) -> Int = { x in
+                let isIPv4 = !x.testHost.contains(":") && x.testHost.contains(".")
+                if x.transport == .obfs4 && isIPv4 { return 0 }
+                if x.transport == .obfs4 { return 1 }
+                if x.transport == .webtunnel { return 2 }
+                return 3
+            }
+            return rank(a) < rank(b)
         }
-        lastSourceName = "Проверенная база (12 obfs4)"
+        for idx in preferredIndices.prefix(6) {
+            bridges[idx].isSelected = true
+        }
+        lastSourceName = "Проверенная база (\(bridges.count))"
         save()
     }
 
@@ -101,7 +133,7 @@ final class BridgeStore: ObservableObject {
         let pool = bridges.filter { $0.isEnabled && !failedBridgeIDs.contains($0.id) && $0.lastStatus != .offline }
         let preferred = pool.filter { network == .wifi ? $0.workedOnWifi : ($0.workedOnCellular) }
         let sorted = (preferred.isEmpty ? pool : preferred).sorted { ($0.latencyMs ?? 500) < ($1.latencyMs ?? 500) }
-        let next = Array(sorted.prefix(3))
+        let next = Array(Self.deduplicatedByFingerprint(sorted).prefix(4))
         if !next.isEmpty {
             let nextIDs = Set(next.map(\.id))
             for idx in bridges.indices { bridges[idx].isSelected = nextIDs.contains(bridges[idx].id) }
@@ -111,20 +143,20 @@ final class BridgeStore: ObservableObject {
     }
 
     func selectedBridges(for network: NetworkKind = .other) -> [TorBridge] {
-        let picked = bridges.filter { $0.isSelected && $0.isEnabled }
+        let picked = Self.deduplicatedByFingerprint(bridges.filter { $0.isSelected && $0.isEnabled })
         if !picked.isEmpty { return picked }
         if network == .wifi {
-            let wifiBest = bridges.filter { $0.workedOnWifi && $0.isEnabled }
-            if !wifiBest.isEmpty { return Array(wifiBest.prefix(3)) }
+            let wifiBest = Self.deduplicatedByFingerprint(bridges.filter { $0.workedOnWifi && $0.isEnabled })
+            if !wifiBest.isEmpty { return Array(wifiBest.prefix(4)) }
         } else if network == .cellular {
-            let lteBest = bridges.filter { $0.workedOnCellular && $0.isEnabled }
-            if !lteBest.isEmpty { return Array(lteBest.prefix(3)) }
+            let lteBest = Self.deduplicatedByFingerprint(bridges.filter { $0.workedOnCellular && $0.isEnabled })
+            if !lteBest.isEmpty { return Array(lteBest.prefix(4)) }
         }
-        let online = bridges.filter { $0.lastStatus == .online && $0.isEnabled }.sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
-        if !online.isEmpty { return Array(online.prefix(3)) }
+        let online = Self.deduplicatedByFingerprint(bridges.filter { $0.lastStatus == .online && $0.isEnabled }.sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) })
+        if !online.isEmpty { return Array(online.prefix(4)) }
         let preferObfs4 = AppSettings.shared.preferObfs4OverWebTunnel
-        let filtered = bridges.filter { $0.isEnabled && $0.transport == (preferObfs4 ? .obfs4 : .webtunnel) }
-        return Array((filtered.isEmpty ? bridges : filtered).prefix(3))
+        let filtered = Self.deduplicatedByFingerprint(bridges.filter { $0.isEnabled && $0.transport == (preferObfs4 ? .obfs4 : .webtunnel) })
+        return Array((filtered.isEmpty ? Self.deduplicatedByFingerprint(bridges) : filtered).prefix(4))
     }
 
     // MARK: - Parser
@@ -254,6 +286,7 @@ final class BridgeStore: ObservableObject {
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 15
         let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
         var merged: [TorBridge] = []
         var sourcesHit: [String] = []
 
@@ -282,8 +315,8 @@ final class BridgeStore: ObservableObject {
         let prevMap = Dictionary(bridges.map { ($0.rawLine, $0) }, uniquingKeysWith: { a, _ in a })
         var dedup = Set<String>()
         var nextList: [TorBridge] = []
-        for c in customs where dedup.insert(c.rawLine).inserted { nextList.append(c) }
-        for var b in merged where dedup.insert(b.rawLine).inserted {
+        for c in customs where dedup.insert(Self.fingerprint(of: c)).inserted { nextList.append(c) }
+        for var b in merged where dedup.insert(Self.fingerprint(of: b)).inserted {
             if let prev = prevMap[b.rawLine] {
                 b.isSelected = prev.isSelected; b.latencyMs = prev.latencyMs
                 b.lastStatus = prev.lastStatus; b.lastTestedAt = prev.lastTestedAt
@@ -294,7 +327,7 @@ final class BridgeStore: ObservableObject {
         }
         if !nextList.contains(where: \.isSelected) {
             var c = 0
-            for i in nextList.indices where nextList[i].transport == .obfs4 && c < 3 { nextList[i].isSelected = true; c += 1 }
+            for i in nextList.indices where nextList[i].transport == .obfs4 && c < 6 { nextList[i].isSelected = true; c += 1 }
         }
         bridges = nextList
         lastUpdatedAt = Date()
@@ -359,14 +392,21 @@ final class BridgeStore: ObservableObject {
                 if let rtt { liveResults.append((id, rtt)) }
             }
         }
-        liveResults.sort { $0.1 < $1.1 }
+        liveResults.sort { a, b in
+            let aFake = a.1 < 15 && TorManager.shared.isExternalVPNActive
+            let bFake = b.1 < 15 && TorManager.shared.isExternalVPNActive
+            if aFake != bFake { return !aFake }
+            return a.1 < b.1
+        }
         let pickedIDs = Set(liveResults.prefix(pick).map(\.0))
         if !pickedIDs.isEmpty {
             for idx in bridges.indices {
                 bridges[idx].isSelected = pickedIDs.contains(bridges[idx].id)
             }
             save()
-            return bridges.filter { pickedIDs.contains($0.id) }.sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
+            return Self.deduplicatedByFingerprint(
+                bridges.filter { pickedIDs.contains($0.id) }.sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
+            )
         }
         save()
         return []

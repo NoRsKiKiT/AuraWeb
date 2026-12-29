@@ -35,6 +35,14 @@ final class AppSettings: ObservableObject {
     @Published var pullToRefreshEnabled: Bool { didSet { save(pullToRefreshEnabled, "pullToRefreshEnabled") } }
     @Published var swipeBarSwitchesTabs: Bool { didSet { save(swipeBarSwitchesTabs, "swipeBarSwitchesTabs") } }
     @Published var defaultDesktopMode: Bool { didSet { save(defaultDesktopMode, "defaultDesktopMode") } }
+    @Published var mobileAdaptOnion: Bool { didSet { save(mobileAdaptOnion, "mobileAdaptOnion") } }
+    @Published var openLinksInBackground: Bool { didSet { save(openLinksInBackground, "openLinksInBackground") } }
+    @Published var dataDetectorsEnabled: Bool { didSet { save(dataDetectorsEnabled, "dataDetectorsEnabled") } }
+    @Published var restoreScrollPosition: Bool { didSet { save(restoreScrollPosition, "restoreScrollPosition") } }
+    @Published var skipHistoryForOnion: Bool { didSet { save(skipHistoryForOnion, "skipHistoryForOnion") } }
+    @Published var showLoadingBarOnCapsule: Bool { didSet { save(showLoadingBarOnCapsule, "showLoadingBarOnCapsule") } }
+    @Published var confirmCloseAllTabs: Bool { didSet { save(confirmCloseAllTabs, "confirmCloseAllTabs") } }
+    @Published var autoCloseOldTabs: AutoCloseTabsPeriod { didSet { save(autoCloseOldTabs.rawValue, "autoCloseOldTabs") } }
     @Published var blockAutoplay: Bool { didSet { save(blockAutoplay, "blockAutoplay") } }
     @Published var edgeSwipeNavigation: Bool { didSet { save(edgeSwipeNavigation, "edgeSwipeNavigation") } }
     @Published var linkPreviewsEnabled: Bool { didSet { save(linkPreviewsEnabled, "linkPreviewsEnabled") } }
@@ -135,6 +143,14 @@ final class AppSettings: ObservableObject {
             "pullToRefreshEnabled": true,
             "swipeBarSwitchesTabs": true,
             "defaultDesktopMode": false,
+            "mobileAdaptOnion": true,
+            "openLinksInBackground": false,
+            "dataDetectorsEnabled": true,
+            "restoreScrollPosition": true,
+            "skipHistoryForOnion": true,
+            "showLoadingBarOnCapsule": true,
+            "confirmCloseAllTabs": true,
+            "autoCloseOldTabs": AutoCloseTabsPeriod.never.rawValue,
             "blockAutoplay": false,
             "edgeSwipeNavigation": true,
             "linkPreviewsEnabled": true,
@@ -217,6 +233,14 @@ final class AppSettings: ObservableObject {
         pullToRefreshEnabled = defaults.bool(forKey: "pullToRefreshEnabled")
         swipeBarSwitchesTabs = defaults.bool(forKey: "swipeBarSwitchesTabs")
         defaultDesktopMode = defaults.bool(forKey: "defaultDesktopMode")
+        mobileAdaptOnion = defaults.bool(forKey: "mobileAdaptOnion")
+        openLinksInBackground = defaults.bool(forKey: "openLinksInBackground")
+        dataDetectorsEnabled = defaults.bool(forKey: "dataDetectorsEnabled")
+        restoreScrollPosition = defaults.bool(forKey: "restoreScrollPosition")
+        skipHistoryForOnion = defaults.bool(forKey: "skipHistoryForOnion")
+        showLoadingBarOnCapsule = defaults.bool(forKey: "showLoadingBarOnCapsule")
+        confirmCloseAllTabs = defaults.bool(forKey: "confirmCloseAllTabs")
+        autoCloseOldTabs = AutoCloseTabsPeriod(rawValue: defaults.integer(forKey: "autoCloseOldTabs")) ?? .never
         blockAutoplay = defaults.bool(forKey: "blockAutoplay")
         edgeSwipeNavigation = defaults.bool(forKey: "edgeSwipeNavigation")
         linkPreviewsEnabled = defaults.bool(forKey: "linkPreviewsEnabled")

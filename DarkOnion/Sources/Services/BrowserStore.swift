@@ -91,6 +91,7 @@ final class BrowserStore: ObservableObject {
     var mediaSeekToCommand: ((Double) -> Void)?
     var autoEnterPiPIfPlayingCommand: (() -> Void)?
     var translatePageCommand: ((String) -> Void)?
+    var setMobileAdaptCommand: ((Bool) -> Void)?
     var clearSiteDataCommand: ((String) -> Void)?
     var applyPageZoomCommand: ((Double) -> Void)?
     var clearFindCommand: (() -> Void)?
@@ -99,6 +100,8 @@ final class BrowserStore: ObservableObject {
     var listAllVideosCommand: (() -> Void)?
     var clearCacheCommand: (() -> Void)?
     @Published var isPageTranslated: Bool = false
+    @Published var activeLiveTranslateHosts: Set<String> = []
+    private var pendingScrollProgress: [UUID: Double] = [:]
     var fillLoginCommand: ((String, String) -> Void)?
 
     // Isolated persistent datastore ID for Vault (`porno`) so comics keep login/chapter while isolated from regular tabs
@@ -114,6 +117,13 @@ final class BrowserStore: ObservableObject {
 
     private init() {
         loadAll()
+        let autoCloseDays = AppSettings.shared.autoCloseOldTabs.rawValue
+        if autoCloseDays > 0 {
+            let cutoff = Date().addingTimeInterval(-Double(autoCloseDays) * 86400)
+            let before = tabs.count
+            tabs.removeAll { !$0.isPinned && $0.scope == .regular && $0.url != nil && $0.lastAccessedAt < cutoff }
+            if tabs.count != before { saveTabs() }
+        }
         if favorites.isEmpty {
             seedDefaultFavorites()
             if let old = SecureCryptoBox.loadEncrypted([FavoriteItem].self, forKey: legacyFavoritesKeyV1) {
@@ -133,6 +143,26 @@ final class BrowserStore: ObservableObject {
             activeTabID = tabs(for: .regular).first?.id ?? tabs.first?.id
         }
         syncActiveAddress()
+    }
+
+    func normalizedTranslateHost(for url: URL?) -> String? {
+        guard var host = url?.host?.lowercased(), !host.isEmpty else { return nil }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        return host
+    }
+
+    func isLiveTranslateEnabled(for url: URL?) -> Bool {
+        guard let host = normalizedTranslateHost(for: url) else { return false }
+        return activeLiveTranslateHosts.contains(host)
+    }
+
+    func setLiveTranslate(_ enabled: Bool, for url: URL?) {
+        guard let host = normalizedTranslateHost(for: url) else { return }
+        if enabled {
+            activeLiveTranslateHosts.insert(host)
+        } else {
+            activeLiveTranslateHosts.remove(host)
+        }
     }
 
     // MARK: - Computed Properties
@@ -627,6 +657,7 @@ final class BrowserStore: ObservableObject {
     // MARK: - History & Privacy Wipe
 
     private func recordHistory(title: String, url: URL) {
+        if AppSettings.shared.skipHistoryForOnion && (url.host?.lowercased().hasSuffix(".onion") == true) { return }
         let str = url.absoluteString
         if history.first?.urlString == str { return }
         history.insert(HistoryEntry(title: title, urlString: str), at: 0)
@@ -828,19 +859,29 @@ final class BrowserStore: ObservableObject {
     }
 
     func updateActiveTabScrollProgress(_ progress: Double) {
-        guard let id = activeTabID,
-              let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        guard let id = activeTabID else { return }
         let clamped = max(0, min(1, progress))
-        if abs(tabs[idx].scrollProgress - clamped) >= 0.015 {
-            tabs[idx].scrollProgress = clamped
-            scheduleTabsSave()
+        pendingScrollProgress[id] = clamped
+    }
+
+    func commitPendingScrollProgress() {
+        guard !pendingScrollProgress.isEmpty else { return }
+        var changed = false
+        for (id, clamped) in pendingScrollProgress {
+            if let idx = tabs.firstIndex(where: { $0.id == id }),
+               abs(tabs[idx].scrollProgress - clamped) >= 0.015 {
+                tabs[idx].scrollProgress = clamped
+                changed = true
+            }
         }
+        pendingScrollProgress.removeAll(keepingCapacity: true)
+        if changed { scheduleTabsSave() }
     }
 
     private func scheduleTabsSave() {
         debouncedTabsSaveTask?.cancel()
         debouncedTabsSaveTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 280_000_000)
+            try? await Task.sleep(nanoseconds: 450_000_000)
             guard !Task.isCancelled else { return }
             self?.saveTabs()
             self?.debouncedTabsSaveTask = nil
@@ -850,7 +891,7 @@ final class BrowserStore: ObservableObject {
     private func scheduleHistorySave() {
         debouncedHistorySaveTask?.cancel()
         debouncedHistorySaveTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            try? await Task.sleep(nanoseconds: 450_000_000)
             guard !Task.isCancelled else { return }
             self?.saveHistory()
             self?.debouncedHistorySaveTask = nil
@@ -858,6 +899,7 @@ final class BrowserStore: ObservableObject {
     }
 
     func flushPendingSaves() {
+        commitPendingScrollProgress()
         if debouncedTabsSaveTask != nil {
             debouncedTabsSaveTask?.cancel()
             debouncedTabsSaveTask = nil

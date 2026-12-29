@@ -14,8 +14,10 @@ struct WebViewContainer: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let webView = buildWebView(coordinator: context.coordinator)
+        let initPref = settings.preference(for: url.host)
         context.coordinator.currentTabID = tab.id
-        context.coordinator.lastDesktopState = tab.desktopMode
+        context.coordinator.lastDesktopState = initPref.desktopMode ?? tab.desktopMode
+        context.coordinator.lastMobileAdaptState = initPref.mobileAdaptOverride ?? settings.mobileAdaptOnion
         context.coordinator.attachHandlers(to: webView)
         if url.isFileURL {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
@@ -37,12 +39,18 @@ struct WebViewContainer: UIViewRepresentable {
                 }
             }
         }
-        let pref = settings.preference(for: url.host)
+        let pref = settings.preference(for: webView.url?.host ?? url.host)
         let desktop = pref.desktopMode ?? tab.desktopMode
+        let mobileAdapt = !desktop && (pref.mobileAdaptOverride ?? settings.mobileAdaptOnion)
         if context.coordinator.lastDesktopState != desktop {
             context.coordinator.lastDesktopState = desktop
+            context.coordinator.lastMobileAdaptState = mobileAdapt
             webView.customUserAgent = Self.userAgent(desktop: desktop, randomize: settings.randomizeUserAgent)
+            webView.configuration.defaultWebpagePreferences.preferredContentMode = desktop ? .desktop : .mobile
             webView.reload()
+        } else if context.coordinator.lastMobileAdaptState != mobileAdapt {
+            context.coordinator.lastMobileAdaptState = mobileAdapt
+            webView.evaluateJavaScript(ContentBlockerService.mobileViewportAdaptScriptSource(enabled: mobileAdapt), completionHandler: nil)
         }
         webView.scrollView.refreshControl?.isEnabled = settings.pullToRefreshEnabled
         if store.boundWebViewID != ObjectIdentifier(webView) {
@@ -68,6 +76,7 @@ struct WebViewContainer: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = settings.blockAutoplay ? .all : []
         config.allowsPictureInPictureMediaPlayback = true
+        config.dataDetectorTypes = settings.dataDetectorsEnabled ? [.phoneNumber, .link, .calendarEvent] : []
 
         let dataStore: WKWebsiteDataStore
         if let proxyCfg = tor.activeProxyConfiguration {
@@ -89,6 +98,7 @@ struct WebViewContainer: UIViewRepresentable {
 
         let pref = settings.preference(for: url.host)
         let desktop = pref.desktopMode ?? tab.desktopMode
+        let mobileAdapt = !desktop && (pref.mobileAdaptOverride ?? settings.mobileAdaptOnion)
         let allowJS = (settings.securityLevel != .paranoid) && pref.allowJavaScript
         let effectiveAdBlock = pref.adBlockOverride ?? settings.adBlockMode
         let effectiveCookie = pref.cookieModeOverride ?? settings.cookieBannerMode
@@ -106,6 +116,7 @@ struct WebViewContainer: UIViewRepresentable {
         ucc.add(WeakScriptMessageHandler(coordinator), name: "darkOnionStats")
         ucc.addUserScript(WKUserScript(source: ContentBlockerService.trackerCounterScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         ucc.addUserScript(WKUserScript(source: ContentBlockerService.imageContextScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        ucc.addUserScript(WKUserScript(source: ContentBlockerService.mobileViewportAdaptScriptSource(enabled: mobileAdapt), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         if settings.blockWebRTC {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.blockWebRTCScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
@@ -172,15 +183,16 @@ struct WebViewContainer: UIViewRepresentable {
     }
 
     static func userAgent(desktop: Bool, randomize: Bool) -> String {
-        if desktop { return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15" }
-        if randomize { return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1" }
-        return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1"
+        if desktop { return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15" }
+        if randomize { return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1" }
+        return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var parent: WebViewContainer
         var currentTabID: UUID?
         var lastDesktopState = false
+        var lastMobileAdaptState = true
         private var progressObs: NSKeyValueObservation?
         private var titleObs: NSKeyValueObservation?
         private var backObs: NSKeyValueObservation?
@@ -222,7 +234,8 @@ struct WebViewContainer: UIViewRepresentable {
             loadingObs = webView.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in
                 let loading = wv.isLoading
                 DispatchQueue.main.async { [weak self] in
-                    self?.parent.store.isLoading = loading
+                    guard let self, self.parent.store.isLoading != loading else { return }
+                    self.parent.store.isLoading = loading
                 }
             }
             backObs = webView.observe(\.canGoBack, options: [.new]) { [weak self] wv, _ in
@@ -269,6 +282,9 @@ struct WebViewContainer: UIViewRepresentable {
             store.navigateCommand = { [weak webView] url in webView?.load(URLRequest(url: url)) }
             store.applyPageZoomCommand = { [weak webView] zoom in
                 webView?.pageZoom = CGFloat(max(0.85, min(1.50, zoom)))
+            }
+            store.setMobileAdaptCommand = { [weak webView] enabled in
+                webView?.evaluateJavaScript(ContentBlockerService.mobileViewportAdaptScriptSource(enabled: enabled), completionHandler: nil)
             }
             store.listAllVideosCommand = { [weak webView] in
                 webView?.evaluateJavaScript("window.__darkOnionListAllVideos && window.__darkOnionListAllVideos();", completionHandler: nil)
@@ -533,6 +549,16 @@ struct WebViewContainer: UIViewRepresentable {
             }
         }
 
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate {
+                parent.store.commitPendingScrollProgress()
+            }
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+            parent.store.commitPendingScrollProgress()
+        }
+
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.name == "darkOnionStats", let dict = message.body as? [String: Any] else { return }
             let isMainFrame = message.frameInfo.isMainFrame
@@ -614,6 +640,9 @@ struct WebViewContainer: UIViewRepresentable {
                 }
                 if let state = dict["pageTranslateState"] as? Bool {
                     self.parent.store.isPageTranslated = state
+                    if (dict["userToggled"] as? Bool) == true {
+                        self.parent.store.setLiveTranslate(state, for: message.webView?.url)
+                    }
                 }
                 if let batch = dict["translatePageBatch"] as? [String: Any],
                    let batchId = batch["id"] as? Int,
@@ -732,6 +761,17 @@ struct WebViewContainer: UIViewRepresentable {
             }
         }
 
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences, decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+            let targetHost = navigationAction.request.url?.host ?? webView.url?.host
+            let pref = parent.settings.preference(for: targetHost)
+            let desktop = pref.desktopMode ?? parent.tab.desktopMode
+            preferences.preferredContentMode = desktop ? .desktop : .mobile
+            preferences.allowsContentJavaScript = (parent.settings.securityLevel != .paranoid) && pref.allowJavaScript
+            self.webView(webView, decidePolicyFor: navigationAction) { policy in
+                decisionHandler(policy, preferences)
+            }
+        }
+
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let url = navigationAction.request.url else { decisionHandler(.allow); return }
             let scheme = url.scheme?.lowercased() ?? ""
@@ -821,12 +861,17 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             Task { @MainActor in
-                self.parent.store.isPageTranslated = false
+                let shouldLiveTranslate = self.parent.store.isLiveTranslateEnabled(for: webView.url)
+                self.parent.store.isPageTranslated = shouldLiveTranslate
                 if let tabID = self.currentTabID {
                     self.parent.store.updateTabMeta(tabID: tabID, url: webView.url, title: webView.title)
                 }
                 let pref = self.parent.settings.preference(for: webView.url?.host)
-                if pref.autoTranslateRU {
+                let desktop = pref.desktopMode ?? self.parent.tab.desktopMode
+                let mobileAdapt = !desktop && (pref.mobileAdaptOverride ?? self.parent.settings.mobileAdaptOnion)
+                webView.evaluateJavaScript(ContentBlockerService.mobileViewportAdaptScriptSource(enabled: mobileAdapt), completionHandler: nil)
+
+                if pref.autoTranslateRU || shouldLiveTranslate {
                     let lang = self.parent.settings.translationTarget.rawValue
                     webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang), completionHandler: nil)
                 } else if pref.autoReaderMode {
@@ -840,7 +885,8 @@ struct WebViewContainer: UIViewRepresentable {
                     }
                 }
                 // Restore comic / Read Later scroll position softly for this tab
-                if let tabID = self.currentTabID,
+                if self.parent.settings.restoreScrollPosition,
+                   let tabID = self.currentTabID,
                    let tab = self.parent.store.tabs.first(where: { $0.id == tabID }),
                    tab.scrollProgress.isFinite,
                    tab.scrollProgress > 0.02 {
@@ -994,7 +1040,8 @@ struct WebViewContainer: UIViewRepresentable {
                 }
                 return nil
             }
-            Task { @MainActor in self.parent.store.newTab(scope: self.parent.tab.scope, url: url, makeActive: true) }
+            let makeActive = !parent.settings.openLinksInBackground
+            Task { @MainActor in self.parent.store.newTab(scope: self.parent.tab.scope, url: url, makeActive: makeActive) }
             return nil
         }
 

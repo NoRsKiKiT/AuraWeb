@@ -109,6 +109,15 @@ jobs:
           EXT_ID=$(/usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$WIDGET_PLIST")
           echo "Bundled Widget NSExtensionPointIdentifier: $EXT_ID"
           test "$EXT_ID" = "com.apple.widgetkit-extension"
+          # XcodeGen skips extensionless files in folder globs, so embed Tor GeoIP DBs directly for country flags
+          for geo in geoip geoip6; do
+            if [ -s "DarkOnion/Resources/$geo" ]; then
+              cp -f "DarkOnion/Resources/$geo" "$APP_PATH/$geo"
+              echo "Embedded $geo ($(ls -lh "$APP_PATH/$geo" | awk '{print $5}'))"
+            fi
+          done
+          test -s "$APP_PATH/geoip" || echo "WARN: geoip missing"
+          test -s "$APP_PATH/geoip6" || echo "WARN: geoip6 missing"
           rm -rf build/Payload build/DarkOnion.ipa
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
@@ -132,7 +141,7 @@ jobs:
         run: |
           TAG="latest"
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          NOTES="DarkOnion V 1.0: Настройки в стиле iOS Safari (поиск и перевод, Tor и сеть, быстрые переключатели приватности), полностью переработаны экраны «Tor и маршрут» (кольцо подключения, телеметрия, интерактивная цепочка из 3 узлов, Snowflake, журнал ядра) и «Мосты Tor» (сводка, фильтры со счётчиками, индикатор пинга по полоскам, нижняя панель). Сохранены исправление ATS (-1022) для http://*.onion, архитектура Tor по Onion Browser и перевод страниц/комиксов в меню щита. <!-- build-commit:${SHORT_SHA} -->"
+          NOTES="DarkOnion V 1.0: Исправлена ошибка SETCONF (status/circuit-established=0), мгновенный переход на мосты при TLS_ERROR (DPI/VPN), память нерабочего VPN (24ч), дедупликация obfs4 мостов и защита от фейкового 3 мс пинга VPN, встроены GeoIP/GeoIP6 (флаги стран в цепочке Tor). Добавлена адаптация .onion под экран iPhone, живой перевод (сохраняется при кликах по тегам, фото и SPA), плавный 120 Гц скролл, полностью переделаны Настройки, Tor и Мосты в компактном стиле iOS, добавлены новые удобные опции в подгруппах. <!-- build-commit:${SHORT_SHA} -->"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" build/DarkOnion.ipa --clobber
             gh release edit "$TAG" \

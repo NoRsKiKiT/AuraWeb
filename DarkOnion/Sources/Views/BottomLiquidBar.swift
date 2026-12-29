@@ -68,7 +68,7 @@ struct BottomLiquidBar: View {
             ZStack(alignment: .bottom) {
                 LiquidGlassBackground(shape: Capsule(), tintOpacity: settings.glassOpacity, interactive: true)
 
-                if store.isLoading && store.loadProgress > 0 && store.loadProgress < 1 {
+                if settings.showLoadingBarOnCapsule && store.isLoading && store.loadProgress > 0 && store.loadProgress < 1 {
                     GeometryReader { geo in
                         Capsule()
                             .fill(settings.accentPalette.color.opacity(0.9))

@@ -617,7 +617,7 @@ final class ContentBlockerService {
           var targetLang = "\#(safeTarget)";
           var codeLabel = "\#(codeUpper)";
           if (window.__doTranslateActive) {
-            window.__doRestoreOriginal && window.__doRestoreOriginal();
+            window.__doRestoreOriginal && window.__doRestoreOriginal(true);
             return 'restored';
           }
           window.__doTranslateActive = true;
@@ -648,7 +648,7 @@ final class ContentBlockerService {
             pill.type = 'button';
             pill.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483640;padding:7px 13px;border-radius:18px;border:0.75px solid rgba(255,255,255,0.28);background:rgba(18,18,22,0.82);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#fff;font:600 12px -apple-system,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,0.32);cursor:pointer;transition:opacity 0.2s ease;';
             pill.addEventListener('click', function() {
-              window.__doRestoreOriginal && window.__doRestoreOriginal();
+              window.__doRestoreOriginal && window.__doRestoreOriginal(true);
             });
             (document.body || document.documentElement).appendChild(pill);
             updatePill();
@@ -713,7 +713,7 @@ final class ContentBlockerService {
             }
           };
 
-          window.__doRestoreOriginal = function() {
+          window.__doRestoreOriginal = function(userToggled) {
             window.__doTranslateActive = false;
             var saved = window.__doOrigTextNodes || [];
             for (var i = 0; i < saved.length; i++) {
@@ -729,7 +729,8 @@ final class ContentBlockerService {
             if (window.__doImgObserver) { window.__doImgObserver.disconnect(); window.__doImgObserver = null; }
             if (window.__doMutObserver) { window.__doMutObserver.disconnect(); window.__doMutObserver = null; }
             if (window.__doScrollHandler) { window.removeEventListener('scroll', window.__doScrollHandler); window.__doScrollHandler = null; }
-            notify({ pageTranslateState: false });
+            if (window.__doPopstateHandler) { window.removeEventListener('popstate', window.__doPopstateHandler); window.__doPopstateHandler = null; }
+            notify({ pageTranslateState: false, userToggled: !!userToggled });
           };
 
           var skipTags = { SCRIPT:1, STYLE:1, NOSCRIPT:1, CODE:1, PRE:1, TEXTAREA:1, INPUT:1, SELECT:1, SVG:1 };
@@ -797,11 +798,10 @@ final class ContentBlockerService {
                 } else {
                   visibleItems.push(entry);
                 }
-                if (window.__doOrigTextNodes.length >= 2200) break;
+                if (window.__doOrigTextNodes.length >= 2600) break;
               }
             }
             var ordered = visibleItems.concat(offscreenItems);
-            // Send first viewport batch compactly for instant Safari-like feel, then larger parallel chunks
             dispatchBatches(ordered, useViewportPriority ? 22 : 44, 48);
           }
 
@@ -878,6 +878,31 @@ final class ContentBlockerService {
           };
           window.addEventListener('scroll', window.__doScrollHandler, { passive: true });
 
+          // Keep live translation active across SPA tag/image route switches
+          function rescanForSPARoute() {
+            if (!window.__doTranslateActive) return;
+            setTimeout(function() {
+              if (!window.__doTranslateActive) return;
+              scanRoots([document.body || document.documentElement], true);
+              scanVisibleImages();
+            }, 280);
+          }
+          window.__doPopstateHandler = rescanForSPARoute;
+          window.addEventListener('popstate', rescanForSPARoute);
+          if (!window.__doHistoryHooked && window.history) {
+            window.__doHistoryHooked = true;
+            ['pushState', 'replaceState'].forEach(function(fn) {
+              var orig = history[fn];
+              if (typeof orig === 'function') {
+                history[fn] = function() {
+                  var ret = orig.apply(this, arguments);
+                  rescanForSPARoute();
+                  return ret;
+                };
+              }
+            });
+          }
+
           // Incremental MutationObserver: only scans added nodes (never re-walks full DOM!)
           if (window.MutationObserver) {
             var pendingRoots = [];
@@ -901,14 +926,14 @@ final class ContentBlockerService {
                 var batch = pendingRoots.splice(0, 60);
                 scanRoots(batch, false);
                 scanVisibleImages();
-              }, 260);
+              }, 240);
             });
             window.__doMutObserver.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset'] });
           }
 
           scanRoots([document.body || document.documentElement], true);
           scanVisibleImages();
-          notify({ pageTranslateState: true });
+          notify({ pageTranslateState: true, userToggled: true });
           return 'started';
         })();
         """#
@@ -1139,4 +1164,98 @@ final class ContentBlockerService {
       return JSON.stringify({ title: title, blocks: paras });
     })();
     """
+
+    // Mobile viewport & CSS adaptation for classic PC-style .onion and legacy HTML sites
+    static func mobileViewportAdaptScriptSource(enabled: Bool) -> String {
+        let flag = enabled ? "true" : "false"
+        return #"""
+        (function() {
+          var STYLE_ID = '__darkonion-mobile-adapt-css';
+          function isAlreadyMobileResponsive() {
+            var metas = document.querySelectorAll('meta[name="viewport"]');
+            for (var i = 0; i < metas.length; i++) {
+              var c = (metas[i].getAttribute('content') || '').toLowerCase();
+              if (c.indexOf('device-width') !== -1) {
+                return true;
+              }
+            }
+            return false;
+          }
+          function ensureMobileViewport() {
+            var head = document.head || document.documentElement;
+            if (!head) return false;
+            var meta = document.querySelector('meta[name="viewport"]');
+            var hadDeviceWidth = false;
+            if (meta) {
+              var c = (meta.getAttribute('content') || '').toLowerCase();
+              hadDeviceWidth = c.indexOf('device-width') !== -1;
+              if (!hadDeviceWidth) {
+                meta.setAttribute('data-do-orig-vp', meta.getAttribute('content') || '');
+                meta.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover');
+                return true;
+              }
+              return false;
+            }
+            var m = document.createElement('meta');
+            m.name = 'viewport';
+            m.setAttribute('data-do-injected', '1');
+            m.content = 'width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover';
+            head.appendChild(m);
+            return true;
+          }
+          function applyAdaptCSS(forceAllOnion) {
+            if (document.getElementById(STYLE_ID)) return;
+            var host = (location.hostname || '').toLowerCase();
+            var isOnion = host.endsWith('.onion');
+            var style = document.createElement('style');
+            style.id = STYLE_ID;
+            var rules = [
+              'html, body { -webkit-text-size-adjust: 100% !important; max-width: 100vw !important; overflow-x: hidden !important; }',
+              'body { padding-left: 6px; padding-right: 6px; box-sizing: border-box !important; }',
+              'img, video, iframe, embed, object, svg { max-width: 100% !important; height: auto !important; }',
+              'pre, code { max-width: 100% !important; overflow-x: auto !important; white-space: pre-wrap; word-break: break-word; }',
+              'input[type="text"], input[type="search"], input[type="url"], input[type="password"], textarea, select { max-width: 100% !important; box-sizing: border-box !important; font-size: max(15px, 1em) !important; }',
+              'table { max-width: 100% !important; }',
+              'div, section, main, article, header, footer, form, center { max-width: 100% !important; box-sizing: border-box !important; }'
+            ];
+            if (isOnion || forceAllOnion) {
+              rules.push('table[width], td[width], th[width] { width: auto !important; max-width: 100% !important; }');
+              rules.push('div[style*="width:"], form[style*="width:"] { max-width: 100% !important; }');
+              rules.push('body { font-size: max(14.5px, 1em); line-height: 1.45; }');
+              rules.push('a { word-break: break-word; }');
+            }
+            style.textContent = rules.join('\n');
+            (document.head || document.documentElement).appendChild(style);
+          }
+          function run(active) {
+            if (!active) {
+              var s = document.getElementById(STYLE_ID);
+              if (s && s.parentNode) s.parentNode.removeChild(s);
+              return;
+            }
+            var host = (location.hostname || '').toLowerCase();
+            var isOnion = host.endsWith('.onion');
+            var alreadyMobile = isAlreadyMobileResponsive();
+            var patchedVP = ensureMobileViewport();
+            // Apply CSS to any page lacking a responsive viewport OR .onion sites that still overflow horizontally
+            if (!alreadyMobile || patchedVP) {
+              applyAdaptCSS(isOnion);
+            } else if (isOnion) {
+              // Gentle overflow check for .onion pages that declare device-width but use fixed PC tables/boxes
+              setTimeout(function() {
+                if (document.documentElement && document.documentElement.scrollWidth > window.innerWidth + 16) {
+                  applyAdaptCSS(true);
+                }
+              }, 120);
+            }
+          }
+          window.__darkOnionSetMobileAdapt = run;
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', function() { run(\#(flag)); }, { once: true });
+          } else {
+            run(\#(flag));
+          }
+        })();
+        """#
+    }
 }

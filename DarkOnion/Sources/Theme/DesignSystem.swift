@@ -339,46 +339,36 @@ struct LiquidGlassBackground<S: InsettableShape>: View {
 struct TelegramSquircleIcon: View {
     let symbol: String
     let colors: [Color]
-    var size: CGFloat = 31
+    var size: CGFloat = 29
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let corner = size * 0.245
-        let base = colors.first ?? Color(hex: "0A84FF")
-        let end = colors.count > 1 ? colors[1] : base.opacity(0.80)
-        let isLight = colorScheme == .light
+        let corner = size * 0.23
+        let base = colors.first ?? Color(hex: "007AFF")
+        let end = colors.count > 1 ? colors[1] : base
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
 
         ZStack {
-            shape.fill(
-                LinearGradient(
-                    colors: isLight ? [base, end] : [base.opacity(0.92), base.opacity(0.62)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
+            if colors.count > 1 {
+                shape.fill(
+                    LinearGradient(
+                        colors: [base, end],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 )
-            )
-            // Subtle macOS Sequoia top bevel sheen
-            shape.fill(
-                LinearGradient(
-                    colors: [Color.white.opacity(isLight ? 0.28 : 0.20), .clear],
-                    startPoint: .top,
-                    endPoint: .center
-                )
-            )
+            } else {
+                shape.fill(base)
+            }
             Image(systemName: symbol)
-                .font(.system(size: size * 0.49, weight: .semibold))
+                .font(.system(size: size * 0.50, weight: .semibold))
                 .foregroundStyle(.white)
-            shape.strokeBorder(
-                LinearGradient(
-                    colors: [Color.white.opacity(isLight ? 0.35 : 0.24), Color.black.opacity(0.14)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                lineWidth: 0.65
-            )
         }
         .frame(width: size, height: size)
         .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.10 : 0.0), lineWidth: 0.5)
+        )
     }
 }
 

@@ -153,7 +153,11 @@ struct TabsOverviewView: View {
 
                 Menu {
                     Button(L10n.t("Закрыть все вкладки здесь", "Close All Tabs Here"), systemImage: "trash", role: .destructive) {
-                        confirmCloseAll = true
+                        if settings.confirmCloseAllTabs {
+                            confirmCloseAll = true
+                        } else {
+                            store.closeAllTabs(in: selectedScope)
+                        }
                     }
                     if selectedScope == .vault && vaultAuth.isUnlocked {
                         Button(L10n.t("Удалить дубликаты", "Remove Duplicates"), systemImage: "sparkles") {

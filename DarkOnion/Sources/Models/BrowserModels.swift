@@ -399,6 +399,7 @@ struct SitePreference: Codable, Hashable {
     var adBlockOverride: AdBlockMode? = nil
     var cookieModeOverride: CookieBannerMode? = nil
     var desktopMode: Bool? = nil
+    var mobileAdaptOverride: Bool? = nil
     var antiRedirectEnabled: Bool = true
     var pageZoom: Double? = nil
     var autoReaderMode: Bool = false
@@ -416,6 +417,7 @@ struct SitePreference: Codable, Hashable {
         adBlockOverride: AdBlockMode? = nil,
         cookieModeOverride: CookieBannerMode? = nil,
         desktopMode: Bool? = nil,
+        mobileAdaptOverride: Bool? = nil,
         antiRedirectEnabled: Bool = true,
         pageZoom: Double? = nil,
         autoReaderMode: Bool = false,
@@ -432,6 +434,7 @@ struct SitePreference: Codable, Hashable {
         self.adBlockOverride = adBlockOverride
         self.cookieModeOverride = cookieModeOverride
         self.desktopMode = desktopMode
+        self.mobileAdaptOverride = mobileAdaptOverride
         self.antiRedirectEnabled = antiRedirectEnabled
         self.pageZoom = pageZoom
         self.autoReaderMode = autoReaderMode
@@ -451,6 +454,7 @@ struct SitePreference: Codable, Hashable {
         adBlockOverride = try c.decodeIfPresent(AdBlockMode.self, forKey: .adBlockOverride)
         cookieModeOverride = try c.decodeIfPresent(CookieBannerMode.self, forKey: .cookieModeOverride)
         desktopMode = try c.decodeIfPresent(Bool.self, forKey: .desktopMode)
+        mobileAdaptOverride = try c.decodeIfPresent(Bool.self, forKey: .mobileAdaptOverride)
         antiRedirectEnabled = try c.decodeIfPresent(Bool.self, forKey: .antiRedirectEnabled) ?? true
         pageZoom = try c.decodeIfPresent(Double.self, forKey: .pageZoom)
         autoReaderMode = try c.decodeIfPresent(Bool.self, forKey: .autoReaderMode) ?? false
@@ -841,6 +845,22 @@ enum VaultViewStyle: String, CaseIterable, Codable, Identifiable {
     case list = "list"
     var id: String { rawValue }
     var title: String { self == .grid ? "Плитка" : "Список" }
+}
+
+enum AutoCloseTabsPeriod: Int, CaseIterable, Codable, Identifiable {
+    case never = 0
+    case oneDay = 1
+    case oneWeek = 7
+    case oneMonth = 30
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .never: return L10n.t("Вручную", "Manually")
+        case .oneDay: return L10n.t("Через 1 день", "After 1 Day")
+        case .oneWeek: return L10n.t("Через неделю", "After 1 Week")
+        case .oneMonth: return L10n.t("Через месяц", "After 1 Month")
+        }
+    }
 }
 
 enum TranslationLanguage: String, CaseIterable, Codable, Identifiable {
