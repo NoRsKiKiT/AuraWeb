@@ -796,7 +796,7 @@ struct TabsOverviewView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(LiquidGlassBackground(shape: Capsule(), tintOpacity: 0.82))
+                .background(LiquidGlassBackground(shape: Capsule(), tintOpacity: 0.82, interactive: false))
             }
             .padding(.horizontal, 24)
         }
@@ -874,12 +874,6 @@ private struct SafariTabCard: View {
                         Image(uiImage: snapshot)
                             .resizable()
                             .scaledToFill()
-                    } else if tab.url == nil {
-                        StartPageMiniPreview(
-                            favorites: store.favorites,
-                            settings: settings,
-                            isLight: isLight
-                        )
                     } else {
                         ZStack {
                             LinearGradient(
