@@ -713,27 +713,6 @@ final class ContentBlockerService {
             }
           }
 
-          var pill = document.getElementById('darkonion-translate-pill');
-          function updatePill() {
-            if (!pill) return;
-            if (window.__doPendingBatches > 0) {
-              pill.textContent = codeLabel + ' • ' + (targetLang === 'en' ? 'Translating…' : 'Перевод…');
-            } else {
-              pill.textContent = codeLabel + ' • ' + (targetLang === 'en' ? 'Original' : 'Оригинал');
-            }
-          }
-          if (!pill) {
-            pill = document.createElement('button');
-            pill.id = 'darkonion-translate-pill';
-            pill.type = 'button';
-            pill.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483640;padding:6px 13px;border-radius:18px;border:0.75px solid rgba(255,255,255,0.28);background:rgba(18,18,22,0.82);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#fff;font:600 11.5px -apple-system,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,0.32);cursor:pointer;white-space:nowrap;';
-            pill.addEventListener('click', function() {
-              window.__doRestoreOriginal && window.__doRestoreOriginal(true);
-            });
-            (document.body || document.documentElement).appendChild(pill);
-            updatePill();
-          }
-
           window.__doApplyTextBatch = function(batchId, translatedArray) {
             if (!window.__doTranslateActive) return;
             var nodes = window.__doBatchMap[batchId];
@@ -744,7 +723,6 @@ final class ContentBlockerService {
             }
             delete window.__doBatchMap[batchId];
             window.__doPendingBatches = Math.max(0, (window.__doPendingBatches || 1) - 1);
-            updatePill();
           };
 
           window.__doApplyImageOverlay = function(imgUrl, blocks) {
@@ -874,8 +852,6 @@ final class ContentBlockerService {
             window.__doBatchMap = {};
             window.__doPendingBatches = 0;
             removeAllOverlays();
-            var p = document.getElementById('darkonion-translate-pill');
-            if (p) p.remove();
             if (window.__doImgObserver) { window.__doImgObserver.disconnect(); window.__doImgObserver = null; }
             if (window.__doMutObserver) { window.__doMutObserver.disconnect(); window.__doMutObserver = null; }
             if (window.__doScrollHandler) { window.removeEventListener('scroll', window.__doScrollHandler); window.__doScrollHandler = null; }
@@ -904,7 +880,6 @@ final class ContentBlockerService {
               window.__doPendingBatches++;
               notify({ translatePageBatch: { id: bid, texts: bTexts, target: targetLang } });
             }
-            updatePill();
           }
 
           function scanRoots(roots, useViewportPriority) {
@@ -929,7 +904,7 @@ final class ContentBlockerService {
               while ((n = walker.nextNode())) {
                 if (window.__doSeenNodes.has(n)) continue;
                 var parent = n.parentElement;
-                if (!parent || skipTags[parent.tagName] || parent.id === 'darkonion-translate-pill' || (parent.closest && parent.closest('.__do-ocr-layer'))) continue;
+                if (!parent || skipTags[parent.tagName] || (parent.closest && parent.closest('.__do-ocr-layer'))) continue;
                 var raw = n.nodeValue || '';
                 var val = raw.trim();
                 if (val.length < 2 || val.length > 1600) continue;
@@ -1091,7 +1066,7 @@ final class ContentBlockerService {
                   if (m.addedNodes) {
                     for (var j = 0; j < m.addedNodes.length; j++) {
                       var node = m.addedNodes[j];
-                      if (node.id === 'darkonion-translate-pill' || (node.classList && node.classList.contains('__do-ocr-layer'))) continue;
+                      if (node.classList && node.classList.contains('__do-ocr-layer')) continue;
                       pendingRoots.push(node);
                     }
                   }

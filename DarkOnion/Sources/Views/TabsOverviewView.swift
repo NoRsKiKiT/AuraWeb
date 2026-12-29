@@ -15,9 +15,9 @@ struct TabsOverviewView: View {
     @State private var tagPickerTab: TabItem?
     @State private var customTagName = ""
     @State private var isCardSwiping = false
-    @State private var vaultSubTab: Int = 0
-    @ObservedObject private var vaultMedia = VaultMediaStore.shared
-    @Namespace private var scopeNamespace
+    @State private var capsuleDragOffset: CGFloat = 0
+
+    private let scopeOrder: [TabScope] = [.incognito, .regular, .vault]
 
     private var isLight: Bool { settings.themeMode == .light }
     private var primary: Color { ThemePalette.primaryText(highContrast: true) }
@@ -43,27 +43,35 @@ struct TabsOverviewView: View {
 
     private func scopeTitle(_ scope: TabScope) -> String {
         switch scope {
-        case .regular: return L10n.t("Обычные", "Tabs")
-        case .incognito: return L10n.t("Инкогнито", "Private")
-        case .vault: return settings.effectiveVaultName
+        case .regular: return L10n.t("Вкладки", "Tabs")
+        case .incognito: return L10n.t("Частный доступ", "Private")
+        case .vault: return "18+"
         }
+    }
+
+    private func russianTabsCountLabel(_ count: Int) -> String {
+        if settings.language == .en {
+            return count == 1 ? "1 tab" : "\(count) tabs"
+        }
+        let mod100 = count % 100
+        let mod10 = count % 10
+        let word: String
+        if (11...14).contains(mod100) { word = "вкладок" }
+        else if mod10 == 1 { word = "вкладка" }
+        else if (2...4).contains(mod10) { word = "вкладки" }
+        else { word = "вкладок" }
+        return "\(count) \(word)"
     }
 
     var body: some View {
         ZStack(alignment: .bottom) {
             bg.ignoresSafeArea()
-                .contentShape(Rectangle())
-                .simultaneousGesture(emptySpaceScopeSwipeGesture)
 
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 // Clean Safari Top Header
                 headerBar
                     .padding(.horizontal, 18)
                     .padding(.top, 14)
-
-                // Larger Safari Tab Groups Switcher (Обычные | Инкогнито | porno)
-                groupSwitcherBar
-                    .padding(.horizontal, 14)
 
                 if showSearchField && !(selectedScope == .vault && !vaultAuth.isUnlocked) {
                     searchFieldBar
@@ -71,37 +79,19 @@ struct TabsOverviewView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                // Content Area
+                // Content Area (18+ folder is now a clean Face ID website folder — media storage lives in Settings!)
                 if selectedScope == .vault && !vaultAuth.isUnlocked {
                     vaultLockGateView
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                        .simultaneousGesture(emptySpaceScopeSwipeGesture)
-                } else if selectedScope == .vault {
-                    Picker("", selection: $vaultSubTab) {
-                        Text(L10n.t("Вкладки (\(visibleTabs.count))", "Tabs (\(visibleTabs.count))")).tag(0)
-                        Text(L10n.t("Медиа (\(vaultMedia.items.count))", "Media (\(vaultMedia.items.count))")).tag(1)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
-
-                    if vaultSubTab == 0 {
-                        tabsScrollArea
-                    } else {
-                        ScrollView(showsIndicators: false) {
-                            VaultMediaGalleryView(mediaStore: vaultMedia, settings: settings)
-                                .padding(.top, 4)
-                        }
-                    }
                 } else {
                     tabsScrollArea
                 }
             }
 
-            // Floating Safari-style Bottom Dock ([+] | [🔍] | [✓])
+            // Safari iOS 27 Floating Bottom Dock matching photo-3.jpg: [+] | [Частный | N вкладок | 18+] | [✓]
             floatingBottomDock
-                .padding(.horizontal, 18)
-                .padding(.bottom, 12)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
         }
         .preferredColorScheme(ThemePalette.colorScheme)
         .confirmationDialog(
@@ -125,7 +115,7 @@ struct TabsOverviewView: View {
             }
         }
         .onDisappear {
-            // Auto-lock porno immediately whenever user leaves it or dismisses back to regular/incognito
+            // Auto-lock 18+ immediately whenever user leaves it or dismisses back to regular/incognito
             if store.activeScope != .vault {
                 vaultAuth.lock()
             }
@@ -198,55 +188,10 @@ struct TabsOverviewView: View {
         }
     }
 
-    // MARK: - Safari Tab Groups Switcher (Compact, Slightly Larger, Smooth Sliding Capsule)
-
-    private var groupSwitcherBar: some View {
-        HStack(spacing: 4) {
-            scopePill(.regular, label: L10n.t("Обычные", "Tabs"), symbol: "square.on.square")
-            scopePill(.incognito, label: L10n.t("Инкогнито", "Private"), symbol: "eyeglasses")
-            scopePill(.vault, label: settings.effectiveVaultName, symbol: vaultAuth.isUnlocked ? "lock.open.fill" : "lock.fill")
-        }
-        .padding(3.5)
-        .frame(height: 45)
-        .background(
-            Capsule()
-                .fill(surface)
-                .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
-        )
-    }
-
-    private func scopePill(_ scope: TabScope, label: String, symbol: String) -> some View {
-        let active = selectedScope == scope
-        return Button {
-            switchScope(to: scope)
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12.5, weight: .semibold))
-                Text(label)
-                    .font(ThemePalette.uiFont(12.8, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.80)
-            }
-            .foregroundStyle(active ? (isLight ? .white : .black) : primary.opacity(0.82))
-            .frame(maxWidth: .infinity)
-            .frame(height: 38)
-            .background {
-                if active {
-                    Capsule()
-                        .fill(isLight ? Color.black : Color.white)
-                        .matchedGeometryEffect(id: "scopeActivePill", in: scopeNamespace)
-                }
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
     private func switchScope(to target: TabScope) {
         guard target != selectedScope else { return }
         Haptics.selection()
-        // Auto-lock immediately when leaving porno!
+        // Auto-lock immediately when leaving 18+!
         if selectedScope == .vault && target != .vault {
             vaultAuth.lock()
         }
@@ -258,23 +203,6 @@ struct TabsOverviewView: View {
         if target == .vault && !vaultAuth.isUnlocked {
             Task { await vaultAuth.authenticate() }
         }
-    }
-
-    private var emptySpaceScopeSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 30, coordinateSpace: .global)
-            .onEnded { v in
-                guard !isCardSwiping, draggingTabID == nil else { return }
-                let dx = v.translation.width
-                let dy = v.translation.height
-                guard abs(dx) > 55, abs(dx) > abs(dy) * 1.25 else { return }
-                let order: [TabScope] = [.regular, .incognito, .vault]
-                guard let idx = order.firstIndex(of: selectedScope) else { return }
-                if dx < 0 && idx < order.count - 1 {
-                    switchScope(to: order[idx + 1])
-                } else if dx > 0 && idx > 0 {
-                    switchScope(to: order[idx - 1])
-                }
-            }
     }
 
     private var searchFieldBar: some View {
@@ -363,7 +291,6 @@ struct TabsOverviewView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
-        .simultaneousGesture(emptySpaceScopeSwipeGesture)
     }
 
     // MARK: - Face ID Gate
@@ -380,7 +307,7 @@ struct TabsOverviewView: View {
                     .foregroundStyle(primary)
             }
             VStack(spacing: 6) {
-                Text(settings.neutralVaultLabel)
+                Text("18+")
                     .font(ThemePalette.uiFont(22, weight: .bold))
                     .foregroundStyle(primary)
                 Text(L10n.t("Закрытая группа вкладок защищена \(vaultAuth.biometryLabel).", "This tab group is protected by \(vaultAuth.biometryLabel)."))
@@ -411,11 +338,11 @@ struct TabsOverviewView: View {
         .padding(.bottom, 70)
     }
 
-    // MARK: - Floating Safari Bottom Dock
+    // MARK: - Safari iOS 27 Floating Bottom Dock ([+] | [Частный | N вкладок | 18+] | [✓])
 
     private var floatingBottomDock: some View {
-        HStack {
-            // Left: New Tab (+) — inside porno immediately opens clean page with focused search/address bar!
+        HStack(spacing: 10) {
+            // Left: New Tab (+)
             Button {
                 guard !(selectedScope == .vault && !vaultAuth.isUnlocked) else {
                     Task { await vaultAuth.authenticate() }
@@ -426,7 +353,7 @@ struct TabsOverviewView: View {
                 store.addressInput = ""
                 dismiss()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
-                    withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
+                    withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)) {
                         store.isEditingAddress = true
                     }
                 }
@@ -435,39 +362,16 @@ struct TabsOverviewView: View {
                     .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(primary)
                     .frame(width: 50, height: 50)
-                    .background(LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: true))
+                    .background(LiquidGlassBackground(shape: Circle(), tintOpacity: max(0.62, settings.glassOpacity), interactive: true))
             }
             .buttonStyle(LiquidPressStyle())
 
-            Spacer()
+            // Center: Wide Liquid Glass Segmented Capsule (Tap OR Drag strictly INSIDE this capsule!)
+            capsuleScopeSwitcher
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
 
-            // Center compact scope indicator pill (swipe-friendly)
-            Button {
-                if selectedScope == .vault && vaultAuth.isUnlocked {
-                    Haptics.light()
-                    withAnimation(Motion.snappy()) { showSearchField.toggle() }
-                } else {
-                    Haptics.light()
-                    dismiss()
-                    store.showTabSearch = true
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text(L10n.t("Поиск вкладок", "Search"))
-                        .font(ThemePalette.uiFont(13.5, weight: .medium))
-                }
-                .foregroundStyle(primary.opacity(0.9))
-                .padding(.horizontal, 18)
-                .frame(height: 46)
-                .background(LiquidGlassBackground(shape: Capsule(), tintOpacity: settings.glassOpacity, interactive: true))
-            }
-            .buttonStyle(LiquidPressStyle())
-
-            Spacer()
-
-            // Right: Done (✓)
+            // Right: Blue Accent Done (✓) matching photo-3.jpg
             Button {
                 Haptics.medium()
                 if store.activeScope != .vault {
@@ -476,13 +380,136 @@ struct TabsOverviewView: View {
                 dismiss()
             } label: {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(isLight ? .white : .black)
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundStyle(.white)
                     .frame(width: 50, height: 50)
-                    .background(Circle().fill(isLight ? Color.black : Color.white))
+                    .background(
+                        Circle()
+                            .fill(Color(hex: "3B82F6"))
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8))
+                    )
+                    .shadow(color: Color(hex: "3B82F6").opacity(0.35), radius: 8, y: 3)
             }
             .buttonStyle(LiquidPressStyle())
         }
+    }
+
+    private var capsuleScopeSwitcher: some View {
+        let regularCount = store.tabs(for: .regular).count
+        let activeIdx = scopeOrder.firstIndex(of: selectedScope) ?? 1
+
+        return GeometryReader { geo in
+            let inset: CGFloat = 4
+            let innerW = max(1, geo.size.width - inset * 2)
+            let segW = innerW / 3.0
+            let rawOffset = CGFloat(activeIdx) * segW + capsuleDragOffset
+            let clampedOffset = min(max(0, rawOffset), segW * 2.0)
+
+            ZStack(alignment: .leading) {
+                LiquidGlassBackground(
+                    shape: Capsule(),
+                    tintOpacity: max(0.60, settings.glassOpacity),
+                    interactive: false,
+                    specularStrength: 1.0
+                )
+
+                // Sliding translucent active pill bubble matching photo-3.jpg
+                Capsule()
+                    .fill(
+                        isLight
+                            ? Color.black.opacity(0.10)
+                            : Color.white.opacity(0.22)
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.30),
+                                lineWidth: 0.7
+                            )
+                    )
+                    .frame(width: segW, height: geo.size.height - inset * 2)
+                    .offset(x: inset + clampedOffset)
+
+                HStack(spacing: 0) {
+                    // LEFT: Частный доступ (Private / Incognito)
+                    capsuleSegmentLabel(
+                        title: L10n.t("Частный", "Private"),
+                        symbol: nil,
+                        isActive: selectedScope == .incognito,
+                        width: segW
+                    )
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            capsuleDragOffset = 0
+                            switchScope(to: .incognito)
+                        }
+                    }
+
+                    // CENTER: Regular Tabs ("N вкладок")
+                    capsuleSegmentLabel(
+                        title: russianTabsCountLabel(regularCount),
+                        symbol: nil,
+                        isActive: selectedScope == .regular,
+                        width: segW
+                    )
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            capsuleDragOffset = 0
+                            switchScope(to: .regular)
+                        }
+                    }
+
+                    // RIGHT: 18+ Protected Folder
+                    capsuleSegmentLabel(
+                        title: "18+",
+                        symbol: vaultAuth.isUnlocked ? "lock.open.fill" : "lock.fill",
+                        isActive: selectedScope == .vault,
+                        width: segW
+                    )
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            capsuleDragOffset = 0
+                            switchScope(to: .vault)
+                        }
+                    }
+                }
+                .padding(.horizontal, inset)
+            }
+            .contentShape(Capsule())
+            .gesture(
+                DragGesture(minimumDistance: 6)
+                    .onChanged { value in
+                        capsuleDragOffset = value.translation.width
+                    }
+                    .onEnded { value in
+                        let predictedX = CGFloat(activeIdx) * segW + value.translation.width + (value.predictedEndTranslation.width - value.translation.width) * 0.28
+                        let targetIdx = min(2, max(0, Int((predictedX / segW).rounded())))
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            capsuleDragOffset = 0
+                            switchScope(to: scopeOrder[targetIdx])
+                        }
+                    }
+            )
+        }
+    }
+
+    private func capsuleSegmentLabel(title: String, symbol: String?, isActive: Bool, width: CGFloat) -> some View {
+        HStack(spacing: 3.5) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 10.5, weight: .semibold))
+            }
+            Text(title)
+                .font(ThemePalette.uiFont(isActive ? 12.2 : 11.6, weight: isActive ? .bold : .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.70)
+        }
+        .foregroundStyle(isActive ? primary : primary.opacity(0.60))
+        .frame(width: width)
+        .frame(maxHeight: .infinity)
     }
 }
 

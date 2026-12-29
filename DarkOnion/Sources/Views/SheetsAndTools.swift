@@ -9,6 +9,13 @@ struct AddressEditorOverlay: View {
     @ObservedObject var settings: AppSettings
     let onVoiceTap: () -> Void
 
+    private func dismissOverlay() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: settings.reducedMotionOverride ? 0.12 : 0.25)) {
+            store.isEditingAddress = false
+        }
+    }
+
     var body: some View {
         let isLight = settings.themeMode == .light
         let primary = ThemePalette.primaryText(highContrast: true)
@@ -19,9 +26,7 @@ struct AddressEditorOverlay: View {
                 .overlay(Color.black.opacity(isLight ? 0.16 : 0.72))
                 .ignoresSafeArea()
                 .onTapGesture {
-                    withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
-                        store.isEditingAddress = false
-                    }
+                    dismissOverlay()
                 }
 
             VStack(spacing: 0) {
@@ -38,7 +43,11 @@ struct AddressEditorOverlay: View {
                             textColor: isLight ? .black : .white,
                             placeholderColor: isLight ? UIColor.darkGray : UIColor.lightGray,
                             font: UIFont.systemFont(ofSize: settings.scaledUIFontSize(16)),
-                            onSubmit: { store.openInput(store.addressInput) }
+                            onSubmit: {
+                                let input = store.addressInput
+                                dismissOverlay()
+                                store.openInput(input)
+                            }
                         )
                         .frame(height: 26)
                         if !store.addressInput.isEmpty {
@@ -69,9 +78,7 @@ struct AddressEditorOverlay: View {
 
                     Button {
                         Haptics.light()
-                        withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
-                            store.isEditingAddress = false
-                        }
+                        dismissOverlay()
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 15, weight: .semibold))
@@ -700,7 +707,7 @@ struct SiteSecuritySheet: View {
                     row(L10n.t("Адрес", "Host"), url?.host ?? "—")
                     row(L10n.t("Протокол", "Protocol"), isOnion ? "Tor v3 Onion (E2EE)" : (isHTTPS ? "HTTPS TLS" : "HTTP"))
                     row(L10n.t("Маршрут", "Route"), tor.phase.isConnected ? tor.activeTransportLabel : L10n.t("Без Tor", "Direct"))
-                    row(L10n.t("Пинг", "Ping"), tor.currentLatencyMs > 0 ? "\(tor.currentLatencyMs) \(L10n.t("мс", "ms"))" : "—")
+                    row(L10n.t("Пинг", "Ping"), tor.currentLatencyMs > 0 ? TorManager.formatLatency(tor.currentLatencyMs) : "—")
                 }
             }
             .listStyle(.insetGrouped)
@@ -809,14 +816,18 @@ struct SelectableAddressTextField: UIViewRepresentable {
         )
         if !context.coordinator.didAutoFocus {
             context.coordinator.didAutoFocus = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak tf] in
-                guard let tf else { return }
+            DispatchQueue.main.async { [weak tf] in
+                guard let tf, tf.window != nil else { return }
                 tf.becomeFirstResponder()
                 if let t = tf.text, !t.isEmpty {
                     tf.selectAll(nil)
                 }
             }
         }
+    }
+
+    static func dismantleUIView(_ tf: UITextField, coordinator: Coordinator) {
+        tf.resignFirstResponder()
     }
 
     final class Coordinator: NSObject, UITextFieldDelegate {

@@ -26,7 +26,7 @@ struct StartPageView: View {
     private var reportPrimaryText: String {
         switch tor.phase {
         case .connected:
-            return tor.currentLatencyMs > 0 ? L10n.t("\(tor.currentLatencyMs) мс", "\(tor.currentLatencyMs) ms") : L10n.t("Активен", "Active")
+            return tor.currentLatencyMs > 0 ? TorManager.formatLatency(tor.currentLatencyMs) : L10n.t("Активен", "Active")
         case .connecting(let progress, _): return "\(progress)%"
         case .error: return L10n.t("Ошибка", "Error")
         case .disconnected:

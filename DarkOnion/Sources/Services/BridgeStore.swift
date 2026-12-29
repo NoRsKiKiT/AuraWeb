@@ -30,26 +30,40 @@ final class BridgeStore: ObservableObject {
     ]
     private let moatBuiltinURL = URL(string: "https://bridges.torproject.org/moat/circumvention/builtin")!
 
-    static let maxBestBridges = 25
+    static let maxBestBridges = 30
+    private let balancedMigrationKey = "DarkOnion.Bridges.BalancedV5"
+    private var lastQuickTestNetworkKey: String = ""
 
     private init() {
         load()
-        if bridges.isEmpty {
-            seedFromBundle()
-            // Preserve user-added custom bridges from previous versions
-            var customs: [TorBridge] = []
-            var existing = Set(bridges.map(\.rawLine))
-            for legacyKey in [legacyStorageKeyV3, legacyStorageKeyV2, legacyStorageKeyV1] {
-                if let old = SecureCryptoBox.loadEncrypted([TorBridge].self, forKey: legacyKey) {
-                    for b in old where b.isCustom && existing.insert(b.rawLine).inserted {
-                        customs.append(b)
+        let needsBalancedSeed: Bool = {
+            if bridges.isEmpty { return true }
+            if !UserDefaults.standard.bool(forKey: balancedMigrationKey) {
+                let hasWebTunnel = bridges.contains { $0.transport == .webtunnel }
+                return !hasWebTunnel
+            }
+            return false
+        }()
+        if needsBalancedSeed {
+            var customs: [TorBridge] = bridges.filter(\.isCustom)
+            var existing = Set(customs.map(\.rawLine))
+            if bridges.isEmpty {
+                for legacyKey in [legacyStorageKeyV3, legacyStorageKeyV2, legacyStorageKeyV1] {
+                    if let old = SecureCryptoBox.loadEncrypted([TorBridge].self, forKey: legacyKey) {
+                        for b in old where b.isCustom && existing.insert(b.rawLine).inserted {
+                            customs.append(b)
+                        }
                     }
                 }
             }
+            seedFromBundle()
             if !customs.isEmpty {
-                bridges = Self.curateBest(customs + bridges)
+                var customKeys = Set(customs.map { Self.fingerprint(of: $0) })
+                let nonDupAutos = bridges.filter { !customKeys.contains(Self.fingerprint(of: $0)) }
+                bridges = Self.curateBest(customs + nonDupAutos)
                 save()
             }
+            UserDefaults.standard.set(true, forKey: balancedMigrationKey)
         } else if bridges.count > Self.maxBestBridges + bridges.filter(\.isCustom).count {
             bridges = Self.curateBest(bridges)
             save()
@@ -93,11 +107,12 @@ final class BridgeStore: ObservableObject {
         return result
     }
 
-    /// Always keeps all custom bridges and trims auto/network bridges down to the 25 strongest candidates.
+    /// Always keeps all custom bridges and trims auto/network bridges to a transport-balanced top 30
+    /// (up to 20 obfs4 + 8 WebTunnel + 2 Vanilla/Snowflake fallback) so VPN/ISP blocks have fallbacks.
     static func curateBest(_ list: [TorBridge], cap: Int = maxBestBridges) -> [TorBridge] {
         let deduped = deduplicatedByFingerprint(list)
         let customs = deduped.filter(\.isCustom)
-        let autos = deduped.filter { !$0.isCustom }.sorted { a, b in
+        let rankScore: (TorBridge, TorBridge) -> Bool = { a, b in
             if a.lastStatus != b.lastStatus {
                 let sRank: (TorBridge.BridgeStatus) -> Int = {
                     switch $0 { case .online: return 0; case .testing: return 1; case .untested: return 2; case .offline: return 3 }
@@ -110,18 +125,27 @@ final class BridgeStore: ObservableObject {
             if a.isSelected != b.isSelected { return a.isSelected && !b.isSelected }
             let isV4A = !a.testHost.contains(":") && a.testHost.contains(".")
             let isV4B = !b.testHost.contains(":") && b.testHost.contains(".")
-            let tRank: (TorBridge, Bool) -> Int = { x, v4 in
-                if x.transport == .obfs4 && v4 { return 0 }
-                if x.transport == .obfs4 { return 1 }
-                if x.transport == .webtunnel { return 2 }
-                return 3
-            }
-            let rA = tRank(a, isV4A), rB = tRank(b, isV4B)
-            if rA != rB { return rA < rB }
+            if isV4A != isV4B { return isV4A && !isV4B }
             return (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
         }
-        let allowedAuto = max(0, cap)
-        return customs + Array(autos.prefix(allowedAuto))
+
+        let autos = deduped.filter { !$0.isCustom }
+        let obfs4Pool = autos.filter { $0.transport == .obfs4 }.sorted(by: rankScore)
+        let wtPool = autos.filter { $0.transport == .webtunnel }.sorted(by: rankScore)
+        let otherPool = autos.filter { $0.transport != .obfs4 && $0.transport != .webtunnel }.sorted(by: rankScore)
+
+        let maxAuto = max(0, cap)
+        let keepWT = Array(wtPool.prefix(min(8, maxAuto)))
+        let keepOther = Array(otherPool.prefix(min(2, max(0, maxAuto - keepWT.count))))
+        let keepObfs4 = Array(obfs4Pool.prefix(max(0, maxAuto - keepWT.count - keepOther.count)))
+
+        var curated = keepObfs4 + keepWT + keepOther
+        if curated.count < maxAuto {
+            let used = Set(curated.map { fingerprint(of: $0) })
+            let extras = autos.filter { !used.contains(fingerprint(of: $0)) }.sorted(by: rankScore)
+            curated.append(contentsOf: extras.prefix(maxAuto - curated.count))
+        }
+        return customs + curated
     }
 
     func seedFromBundle() {
@@ -130,11 +154,19 @@ final class BridgeStore: ObservableObject {
         let parsed = Self.curateBest(Self.parseBridgeLines(content, isCustom: false))
         guard !parsed.isEmpty else { return }
         bridges = parsed
-        // Pre-select top 6 distinct obfs4 IPv4 bridges
-        for idx in bridges.indices.prefix(6) {
-            bridges[idx].isSelected = true
+        // Pre-select balanced mix: 4 obfs4 IPv4 + 2 WebTunnel so Tor survives either DPI or VPN resets
+        var pickedO4 = 0, pickedWT = 0
+        for idx in bridges.indices {
+            if bridges[idx].transport == .obfs4 && pickedO4 < 4 {
+                bridges[idx].isSelected = true
+                pickedO4 += 1
+            } else if bridges[idx].transport == .webtunnel && pickedWT < 2 {
+                bridges[idx].isSelected = true
+                pickedWT += 1
+            }
         }
         lastSourceName = "Лучшие мосты (\(bridges.count))"
+        UserDefaults.standard.set(true, forKey: balancedMigrationKey)
         save()
     }
 
@@ -421,59 +453,73 @@ final class BridgeStore: ObservableObject {
 
     // MARK: - Fast Auto Pre-Flight Selector
 
-    func quickSelectReachableBridges(limit: Int = 16, pick: Int = 5) async -> [TorBridge] {
-        // Reuse recent verified results (under 5 min) without delaying reconnect
-        let freshCutoff = Date().addingTimeInterval(-300)
-        let recentlyOnline = bridges.filter {
-            $0.isEnabled && $0.lastStatus == .online && ($0.lastTestedAt ?? .distantPast) > freshCutoff
-        }.sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
-        if recentlyOnline.count >= 3 {
-            return Array(recentlyOnline.prefix(pick))
-        }
-
-        let orderedCandidates = bridges.filter { $0.isEnabled && $0.transport != .snowflake }.sorted { a, b in
-            let rank: (TorBridge) -> Int = { x in
-                if x.isCustom { return 0 }
-                if x.transport == .obfs4 { return 1 }
-                if x.transport == .webtunnel { return 2 }
-                return 3
+    func quickSelectReachableBridges(limit: Int = 18, pick: Int = 6) async -> [TorBridge] {
+        let currentKey = "\(TorManager.shared.currentNetworkKind.rawValue)|\(TorManager.shared.detectedVPNInterface)|\(TorManager.shared.isExternalVPNActive)"
+        if lastQuickTestNetworkKey == currentKey {
+            // Reuse recent verified results (under 5 min) only on the exact same network/VPN interface
+            let freshCutoff = Date().addingTimeInterval(-300)
+            let recentlyOnline = bridges.filter {
+                $0.isEnabled && $0.lastStatus == .online && ($0.lastTestedAt ?? .distantPast) > freshCutoff
+            }.sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
+            if recentlyOnline.count >= 3 {
+                return Array(recentlyOnline.prefix(pick))
             }
-            let ra = rank(a), rb = rank(b)
-            return ra != rb ? ra < rb : (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
         }
-        let sample = Array(orderedCandidates.prefix(limit))
+        lastQuickTestNetworkKey = currentKey
+
+        let customPool = bridges.filter { $0.isEnabled && $0.isCustom }
+        let obfs4Pool = bridges.filter { $0.isEnabled && !$0.isCustom && $0.transport == .obfs4 }
+            .sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
+        let wtPool = bridges.filter { $0.isEnabled && !$0.isCustom && $0.transport == .webtunnel }
+            .sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
+        let wtTake = min(6, wtPool.count)
+        let obfs4Take = max(0, limit - customPool.count - wtTake)
+        let sample = Self.deduplicatedByFingerprint(
+            customPool + Array(obfs4Pool.prefix(obfs4Take)) + Array(wtPool.prefix(wtTake))
+        )
         guard !sample.isEmpty else { return [] }
 
-        var liveResults: [(UUID, Int)] = []
-        await withTaskGroup(of: (UUID, Int?).self) { group in
+        var liveResults: [(UUID, BridgeTransport, Int)] = []
+        await withTaskGroup(of: (UUID, BridgeTransport, Int?).self) { group in
             for b in sample {
                 let id = b.id
+                let tr = b.transport
                 let bridgeCopy = b
-                group.addTask { (id, await Self.measureBridgeLatency(bridgeCopy, timeout: 2.0)) }
+                group.addTask { (id, tr, await Self.measureBridgeLatency(bridgeCopy, timeout: 2.2)) }
             }
-            for await (id, rtt) in group {
+            for await (id, tr, rtt) in group {
                 if let idx = bridges.firstIndex(where: { $0.id == id }) {
                     bridges[idx].latencyMs = rtt
                     bridges[idx].lastTestedAt = Date()
                     bridges[idx].lastStatus = rtt != nil ? .online : .offline
                 }
-                if let rtt { liveResults.append((id, rtt)) }
+                if let rtt { liveResults.append((id, tr, rtt)) }
             }
         }
         liveResults.sort { a, b in
-            let aFake = a.1 < 15 && TorManager.shared.isExternalVPNActive
-            let bFake = b.1 < 15 && TorManager.shared.isExternalVPNActive
+            let aFake = a.2 < 15 && TorManager.shared.isExternalVPNActive
+            let bFake = b.2 < 15 && TorManager.shared.isExternalVPNActive
             if aFake != bFake { return !aFake }
-            return a.1 < b.1
+            return a.2 < b.2
         }
-        let pickedIDs = Set(liveResults.prefix(pick).map(\.0))
-        if !pickedIDs.isEmpty {
+        // Pick balanced live mix: up to 4 obfs4 + up to 2 WebTunnel (fill remainder with fastest)
+        var pickedIDs: [UUID] = []
+        for item in liveResults where item.1 == .obfs4 && pickedIDs.count < 4 { pickedIDs.append(item.0) }
+        var wtCount = 0
+        for item in liveResults where item.1 == .webtunnel && wtCount < 2 {
+            pickedIDs.append(item.0); wtCount += 1
+        }
+        for item in liveResults where !pickedIDs.contains(item.0) && pickedIDs.count < pick {
+            pickedIDs.append(item.0)
+        }
+        let pickedSet = Set(pickedIDs)
+        if !pickedSet.isEmpty {
             for idx in bridges.indices {
-                bridges[idx].isSelected = pickedIDs.contains(bridges[idx].id)
+                bridges[idx].isSelected = pickedSet.contains(bridges[idx].id)
             }
             save()
             return Self.deduplicatedByFingerprint(
-                bridges.filter { pickedIDs.contains($0.id) }.sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
+                bridges.filter { pickedSet.contains($0.id) }.sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
             )
         }
         save()
@@ -482,7 +528,7 @@ final class BridgeStore: ObservableObject {
 
     // MARK: - Concurrent TCP / HTTPS Ping Test
 
-    func testBridges(filter: BridgeTransport = .all, limit: Int = 25, autoSelectBest: Bool = false) async {
+    func testBridges(filter: BridgeTransport = .all, limit: Int = 35, autoSelectBest: Bool = false) async {
         guard !isTesting else { return }
         let candidates = Array(bridges.filter { b in
             switch filter { case .all: return true; case .custom: return b.isCustom; default: return b.transport == filter }

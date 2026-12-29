@@ -412,7 +412,7 @@ final class TorManager: ObservableObject {
         if !forceSnowflakeMode && settings.torMode == .auto && useBridges {
             phase = .connecting(progress: 4, summary: "Подбор быстрых мостов…")
             syncLiveActivity()
-            let best = await BridgeStore.shared.quickSelectReachableBridges(limit: 12, pick: 6)
+            let best = await BridgeStore.shared.quickSelectReachableBridges(limit: 18, pick: 6)
             guard connectAttemptID == attemptID, !Task.isCancelled else { return }
             if !best.isEmpty {
                 appendLog("Авто-подбор: найдено \(best.count) мостов (лучший \(best.first?.latencyMs ?? 0) мс)")
@@ -657,7 +657,18 @@ final class TorManager: ObservableObject {
                 let ra = rank(a), rb = rank(b)
                 return ra != rb ? ra < rb : (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
             }
-            let capped = Array(prioritized.prefix(6))
+            let primaryTrans: BridgeTransport = preferObfs4 ? .obfs4 : .webtunnel
+            let secondaryTrans: BridgeTransport = preferObfs4 ? .webtunnel : .obfs4
+            let primaries = prioritized.filter { $0.isCustom || $0.transport == primaryTrans }
+            let secondaries = prioritized.filter { !$0.isCustom && $0.transport == secondaryTrans }
+            var mixed: [TorBridge] = []
+            mixed.append(contentsOf: primaries.prefix(secondaries.isEmpty ? 6 : 4))
+            mixed.append(contentsOf: secondaries.prefix(max(0, 6 - mixed.count)))
+            if mixed.count < 6 {
+                let used = Set(mixed.map(\.id))
+                mixed.append(contentsOf: prioritized.filter { !used.contains($0.id) }.prefix(6 - mixed.count))
+            }
+            let capped = mixed
             attemptedBridges = capped
             if !capped.isEmpty {
                 let needed = Set(capped.map(\.transport))
@@ -1169,9 +1180,9 @@ final class TorManager: ObservableObject {
                    let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     let isTor = (json["IsTor"] as? Bool) ?? false
                     let ip = (json["IP"] as? String) ?? "?"
-                    recordLatency(min(999, ms))
+                    recordLatency(ms)
                     if isTor {
-                        torExitCheckStatus = "OK • Tor IP \(ip) (\(ms) \(L10n.t("мс", "ms")))"
+                        torExitCheckStatus = "OK • Tor IP \(ip) (\(Self.formatLatency(ms)))"
                         appendLog("Проверка Tor OK: IP \(ip) за \(ms) мс")
                     } else {
                         torExitCheckStatus = L10n.t("Выход IP \(ip) (не Tor)", "Exit IP \(ip) (not Tor)")
@@ -1203,8 +1214,8 @@ final class TorManager: ObservableObject {
                     ip = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "?"
                 }
                 guard !ip.isEmpty, ip.count <= 45 else { continue }
-                recordLatency(min(999, ms))
-                torExitCheckStatus = "OK • IP \(ip) (\(ms) \(L10n.t("мс", "ms")))"
+                recordLatency(ms)
+                torExitCheckStatus = "OK • IP \(ip) (\(Self.formatLatency(ms)))"
                 appendLog("Проверка Tor OK (fallback): IP \(ip) за \(ms) мс")
                 Haptics.success()
                 return
@@ -1240,6 +1251,7 @@ final class TorManager: ObservableObject {
         torExitCheckStatus = ""
         isVerifyingExit = false
         isUsingSnowflake = false
+        currentLatencyMs = 0
         phase = .disconnected
         proxyGeneration = UUID()
         endLiveActivity()
@@ -1293,7 +1305,7 @@ final class TorManager: ObservableObject {
             .joined(separator: ",")
     }
 
-    // MARK: - Live Tor Speed Test (Real Download over SOCKS5!)
+    // MARK: - Live Tor Speed Test (Streaming Download over SOCKS5!)
 
     func runSpeedTest() async {
         guard !isSpeedTesting, socksPort > 0, let proxy = activeProxyConfiguration else {
@@ -1305,45 +1317,62 @@ final class TorManager: ObservableObject {
 
         let cfg = URLSessionConfiguration.ephemeral
         cfg.proxyConfigurations = [proxy]
-        cfg.timeoutIntervalForRequest = 14
-        cfg.timeoutIntervalForResource = 22
+        cfg.timeoutIntervalForRequest = 16
+        cfg.timeoutIntervalForResource = 24
+        cfg.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"]
         let session = URLSession(configuration: cfg)
         defer { session.finishTasksAndInvalidate() }
 
-        // Tor-friendly endpoints (Cloudflare often returns 403/Challenge to Tor exit IPs!)
-        let candidates: [(String, Bool)] = [
-            ("https://proof.ovh.net/files/1Mb.dat", true),
-            ("https://speed.hetzner.de/100MB.bin", true),
-            ("https://speed.cloudflare.com/__down?bytes=250000", false)
+        // Verified live 206 Partial Content mirrors (replaced dead speed.hetzner.de and Tor-blocking Cloudflare)
+        let candidates: [(String, Int)] = [
+            ("https://fsn1-speed.hetzner.com/100MB.bin", 131_072),
+            ("https://proof.ovh.net/files/1Mb.dat", 131_072),
+            ("https://ftp.debian.org/debian/ls-lR.gz", 98_304),
+            ("https://nbg1-speed.hetzner.com/100MB.bin", 98_304),
+            ("https://ash-speed.hetzner.com/100MB.bin", 65_536)
         ]
 
         var lastError = ""
-        for (raw, useRange) in candidates {
+        for (raw, targetBytes) in candidates {
             guard let url = URL(string: raw) else { continue }
             var req = URLRequest(url: url)
-            if useRange { req.setValue("bytes=0-262143", forHTTPHeaderField: "Range") }
+            req.setValue("bytes=0-\(targetBytes - 1)", forHTTPHeaderField: "Range")
+            req.timeoutInterval = 16
             let start = CFAbsoluteTimeGetCurrent()
             do {
-                let (data, resp) = try await session.data(for: req)
-                let elapsed = max(0.05, CFAbsoluteTimeGetCurrent() - start)
-                guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode), data.count >= 16_384 else {
-                    lastError = "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)"
+                let (asyncBytes, resp) = try await session.bytes(for: req)
+                guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    lastError = "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0) (\(url.host ?? ""))"
                     continue
                 }
-                let kbps = (Double(data.count) / 1024.0) / elapsed
-                let ttfb = Int((elapsed * 320.0).rounded())
+                let ttfb = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
+                let firstByteAt = CFAbsoluteTimeGetCurrent()
+                var received = 0
+                for try await _ in asyncBytes {
+                    received += 1
+                    if received >= targetBytes { break }
+                    if (received & 4095) == 0 && (CFAbsoluteTimeGetCurrent() - firstByteAt) >= 7.0 {
+                        break
+                    }
+                }
+                let transferElapsed = max(0.08, CFAbsoluteTimeGetCurrent() - firstByteAt)
+                guard received >= 4_096 else {
+                    lastError = "Мало данных (\(received) Б)"
+                    continue
+                }
+                let kbps = (Double(received) / 1024.0) / transferElapsed
                 lastSpeedTest = TorSpeedTestResult(ttfbMs: ttfb, speedKBps: kbps, testedAt: Date())
-                recordLatency(max(20, min(999, ttfb)))
-                appendLog("Спидтест Tor: \(lastSpeedTest?.formattedSpeed ?? "") (\(data.count/1024) КБ за \(String(format: "%.1f", elapsed))с)")
+                recordLatency(ttfb)
+                appendLog("Спидтест Tor (\(url.host ?? "")): \(lastSpeedTest?.formattedSpeed ?? "") • TTFB \(Self.formatLatency(ttfb)) (\(received/1024) КБ за \(String(format: "%.1f", transferElapsed))с)")
                 Haptics.success()
                 return
             } catch {
-                lastError = error.localizedDescription
+                lastError = "\(url.host ?? ""): \(error.localizedDescription)"
             }
         }
         appendLog("Спидтест Tor ошибка: \(lastError)")
         BrowserStore.shared.showToast(
-            L10n.t("Спидтест не ответил — смените цепочку Tor", "Speed test failed — rotate circuit"),
+            L10n.t("Спидтест не прошёл (\(lastError.prefix(38)))", "Speed test failed (\(lastError.prefix(38)))"),
             symbol: "wifi.exclamationmark",
             style: .warning
         )
@@ -1403,14 +1432,23 @@ final class TorManager: ObservableObject {
 
     func measureLocalTorRTT() async {
         guard socksPort > 0 else { return }
-        if let ms = await BridgeStore.measureTCPLatency(host: socksHost, port: socksPort, timeout: 2.0) {
+        // Only populate initial ping if we don't yet have a real end-to-end exit RTT
+        if currentLatencyMs == 0 {
             if let bridgeMs = BridgeStore.shared.selectedBridges(for: currentNetworkKind).first?.latencyMs, bridgeMs >= 15 {
-                recordLatency(max(ms, bridgeMs))
-            } else if currentLatencyMs == 0 || currentLatencyMs >= 999 {
+                recordLatency(bridgeMs)
+            } else if let ms = await BridgeStore.measureTCPLatency(host: socksHost, port: socksPort, timeout: 2.0) {
                 recordLatency(ms)
             }
             syncLiveActivity()
         }
+    }
+
+    static func formatLatency(_ ms: Int) -> String {
+        guard ms > 0 else { return "—" }
+        if ms >= 1000 {
+            return String(format: "%.1f %@", Double(ms) / 1000.0, L10n.t("с", "s"))
+        }
+        return L10n.t("\(ms) мс", "\(ms) ms")
     }
 
     private func recordLatency(_ ms: Int) {

@@ -397,7 +397,7 @@ struct TorControlSheet: View {
                     .lineLimit(2)
 
                 HStack(spacing: 10) {
-                    miniMetric(L10n.t("Пинг", "Ping"), tor.currentLatencyMs > 0 ? L10n.t("\(tor.currentLatencyMs) мс", "\(tor.currentLatencyMs) ms") : "—")
+                    miniMetric(L10n.t("Пинг", "Ping"), tor.currentLatencyMs > 0 ? TorManager.formatLatency(tor.currentLatencyMs) : "—")
                     miniMetric(L10n.t("Порт", "Port"), tor.socksPort > 0 ? ":\(tor.socksPort)" : "—")
                     if let spd = tor.lastSpeedTest?.formattedSpeed {
                         miniMetric(L10n.t("Скор.", "Spd"), spd)

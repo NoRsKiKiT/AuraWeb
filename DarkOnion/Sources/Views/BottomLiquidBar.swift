@@ -107,7 +107,7 @@ struct BottomLiquidBar: View {
                     Button {
                         Haptics.selection()
                         store.addressInput = store.activeTab?.urlString ?? ""
-                        withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
+                        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: settings.reducedMotionOverride ? 0.12 : 0.28)) {
                             store.isEditingAddress = true
                         }
                     } label: {

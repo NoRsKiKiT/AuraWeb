@@ -94,6 +94,7 @@ struct RootBrowserView: View {
                         onOpenTorSheet: { store.showTorSheet = true }
                     )
                 }
+                .ignoresSafeArea(.keyboard, edges: .bottom)
 
                 // Optional comic reader edge tap zones (smooth page-down / page-up)
                 if settings.comicTapTurnPages && store.activeTab?.url != nil && !store.isEditingAddress && !store.showShieldMenu {
@@ -138,7 +139,7 @@ struct RootBrowserView: View {
 
                 if store.isEditingAddress {
                     AddressEditorOverlay(store: store, settings: settings, onVoiceTap: { startVoiceInput() })
-                        .transition(.opacity)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                         .zIndex(20)
                 }
 
@@ -464,7 +465,7 @@ struct RootBrowserView: View {
         }()
         let subtitleText: String = {
             if tor.phase.isConnected {
-                let ping = tor.currentLatencyMs > 0 ? "\(tor.currentLatencyMs) мс" : "OK"
+                let ping = tor.currentLatencyMs > 0 ? TorManager.formatLatency(tor.currentLatencyMs) : "OK"
                 return "\(tor.activeTransportLabel) • \(ping)"
             }
             if case .connecting(_, let summary) = tor.phase {

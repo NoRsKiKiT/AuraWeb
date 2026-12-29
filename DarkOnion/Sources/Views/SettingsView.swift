@@ -22,6 +22,7 @@ struct SettingsView: View {
     @ObservedObject private var updateChecker = UpdateCheckerService.shared
     @ObservedObject private var archive = OfflineArchiveManager.shared
     @ObservedObject private var appleTranslation = AppleTranslationBridge.shared
+    @ObservedObject private var vaultMedia = VaultMediaStore.shared
 
     private var isLight: Bool { settings.themeMode == .light }
     private var rowBg: Color { ThemePalette.surface(mode: settings.themeMode) }
@@ -31,7 +32,7 @@ struct SettingsView: View {
 
     private var torStatusBadgeText: String {
         if tor.phase.isConnected {
-            return tor.currentLatencyMs > 0 ? L10n.t("\(tor.currentLatencyMs) мс", "\(tor.currentLatencyMs) ms") : L10n.t("Вкл", "On")
+            return tor.currentLatencyMs > 0 ? TorManager.formatLatency(tor.currentLatencyMs) : L10n.t("Вкл", "On")
         }
         if case .connecting(let p, _) = tor.phase { return "\(p)%" }
         return "Tor OFF"
@@ -47,7 +48,7 @@ struct SettingsView: View {
     }
 
     private enum SettingsRoute: Hashable {
-        case general, privacy, passwords, vault, personalization, downloads, history, archive, about
+        case general, privacy, passwords, vault, mediaVault, personalization, downloads, history, archive, about
     }
 
     var body: some View {
@@ -192,6 +193,7 @@ struct SettingsView: View {
                 case .privacy: PrivacySettingsView(settings: settings, browser: browser)
                 case .passwords: PasswordManagerView(settings: settings, isEmbedded: true)
                 case .vault: vaultSettingsSubmenu
+                case .mediaVault: VaultMediaStorageView(mediaStore: VaultMediaStore.shared, settings: settings)
                 case .personalization: PersonalizationView(settings: settings)
                 case .downloads: DownloadsView(settings: settings, isEmbedded: true)
                 case .history: HistoryView(store: browser, settings: settings, isEmbedded: true)
@@ -288,7 +290,7 @@ struct SettingsView: View {
                             .fill(torStatusDotColor)
                             .frame(width: 7, height: 7)
                         Text(tor.phase.isConnected
-                             ? "\(tor.activeTransportLabel)\(tor.currentLatencyMs > 0 ? " • \(tor.currentLatencyMs) мс" : "")"
+                             ? "\(tor.activeTransportLabel)\(tor.currentLatencyMs > 0 ? " • \(TorManager.formatLatency(tor.currentLatencyMs))" : "")"
                              : (tor.isExternalVPNActive ? L10n.t("Tor OFF • VPN обнаружен", "Tor OFF • VPN detected") : "Tor OFF"))
                             .font(ThemePalette.uiFont(12.5, weight: .semibold))
                             .foregroundStyle(textSecondary)
@@ -480,6 +482,23 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
             }
 
+            Section(L10n.t("Удобство и жесты", "Convenience & Gestures")) {
+                Toggle(L10n.t("Скрывать панель при прокрутке", "Hide bar while scrolling"), isOn: $settings.autoHideBarOnScroll)
+                    .listRowBackground(rowBg)
+                Toggle(L10n.t("Потянуть для обновления", "Pull to refresh"), isOn: $settings.pullToRefreshEnabled)
+                    .listRowBackground(rowBg)
+                Toggle(L10n.t("Свайп от края «Назад / Вперёд»", "Edge swipe Back / Forward"), isOn: $settings.edgeSwipeNavigation)
+                    .listRowBackground(rowBg)
+                Toggle(L10n.t("Полоса загрузки в панели", "Loading bar in capsule"), isOn: $settings.showLoadingBarOnCapsule)
+                    .listRowBackground(rowBg)
+                Toggle(L10n.t("Запоминать позицию прокрутки", "Remember scroll position"), isOn: $settings.restoreScrollPosition)
+                    .listRowBackground(rowBg)
+                Toggle(L10n.t("Предпросмотр ссылок", "Link previews"), isOn: $settings.linkPreviewsEnabled)
+                    .listRowBackground(rowBg)
+                Toggle(L10n.t("Встряхнуть — экстренный выход", "Shake for panic exit"), isOn: $settings.panicShakeEnabled)
+                    .listRowBackground(rowBg)
+            }
+
             Section(L10n.t("Сайты и видео", "Sites & Video")) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
@@ -498,9 +517,18 @@ struct SettingsView: View {
                 }
                 .listRowBackground(rowBg)
 
+                Toggle(L10n.t("Кнопка скачивания в плеере", "Download button in player"), isOn: $settings.videoHUDEnabled)
+                    .listRowBackground(rowBg)
                 Toggle(L10n.t("Блокировать автовоспроизведение", "Block autoplay"), isOn: $settings.blockAutoplay)
                     .listRowBackground(rowBg)
                 Toggle(L10n.t("Отчёт Tor на главной", "Tor report on home"), isOn: $settings.showTorReportCard)
+                    .listRowBackground(rowBg)
+            }
+
+            Section(L10n.t("Tor и мосты", "Tor & Bridges")) {
+                Toggle(L10n.t("Автоподбор рабочего моста", "Auto-failover to working bridge"), isOn: $settings.autoFailoverBridges)
+                    .listRowBackground(rowBg)
+                Toggle(L10n.t("Автообновление списка мостов", "Auto-update bridge list"), isOn: $settings.autoUpdateBridges)
                     .listRowBackground(rowBg)
             }
 
@@ -558,6 +586,31 @@ struct SettingsView: View {
 
     private var vaultSettingsSubmenu: some View {
         Form {
+            Section(L10n.t("Локальное хранилище (Фото и Видео)", "Local Media Storage")) {
+                NavigationLink(value: SettingsRoute.mediaVault) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 12) {
+                            TelegramSquircleIcon(symbol: "lock.rectangle.stack.fill", colors: [Color(hex: "AF52DE")], size: 34)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L10n.t("Открыть хранилище", "Open Media Storage"))
+                                    .font(ThemePalette.uiFont(15.5, weight: .semibold))
+                                    .foregroundStyle(textPrimary)
+                                Text(L10n.t("Группы «Фото» и «Видео» со своими тегами • Face ID", "Photo & Video groups with custom tags • Face ID"))
+                                    .font(ThemePalette.uiFont(11.5))
+                                    .foregroundStyle(textSecondary)
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            heroMiniChip(symbol: "photo.fill", text: "\(vaultMedia.photoCount) \(L10n.t("фото", "photos"))", color: Color(hex: "0A84FF"))
+                            heroMiniChip(symbol: "video.fill", text: "\(vaultMedia.videoCount) \(L10n.t("видео", "videos"))", color: Color(hex: "AF52DE"))
+                            heroMiniChip(symbol: "lock.fill", text: vaultMedia.formattedTotalSize(), color: Color(hex: "34C759"))
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .listRowBackground(rowBg)
+            }
+
             Section(L10n.t("Защита папки", "Folder Protection")) {
                 TextField(L10n.t("Название", "Name"), text: $settings.vaultName)
                     .autocorrectionDisabled()
