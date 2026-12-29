@@ -853,7 +853,7 @@ enum AutoCloseTabsPeriod: Int, CaseIterable, Codable, Identifiable {
     case oneWeek = 7
     case oneMonth = 30
     var id: Int { rawValue }
-    var title: String {
+    @MainActor var title: String {
         switch self {
         case .never: return L10n.t("Вручную", "Manually")
         case .oneDay: return L10n.t("Через 1 день", "After 1 Day")
