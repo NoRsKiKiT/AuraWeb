@@ -34,8 +34,7 @@ struct SettingsView: View {
             return tor.currentLatencyMs > 0 ? L10n.t("\(tor.currentLatencyMs) мс", "\(tor.currentLatencyMs) ms") : L10n.t("Вкл", "On")
         }
         if case .connecting(let p, _) = tor.phase { return "\(p)%" }
-        if tor.isExternalVPNActive { return "VPN" }
-        return L10n.t("Выкл", "Off")
+        return "Tor OFF"
     }
 
     private var torStatusDotColor: Color {
@@ -47,80 +46,23 @@ struct SettingsView: View {
         }
     }
 
+    private enum SettingsRoute: Hashable {
+        case general, privacy, passwords, vault, personalization, downloads, history, archive, about
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                // Telegram-style Centered Profile Header + 3 Quick Action Tiles
+                // Flagship Aura Web Hero Banner (replaces flat photo-5.jpg header)
                 Section {
-                    VStack(spacing: 12) {
-                        ZStack(alignment: .bottomTrailing) {
-                            Image(settings.selectedAppIcon.previewAsset)
-                                .resizable()
-                                .interpolation(.medium)
-                                .scaledToFill()
-                                .frame(width: 72, height: 72)
-                                .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 17, style: .continuous)
-                                        .strokeBorder(ThemePalette.hairline(), lineWidth: 0.7)
-                                )
-                            Circle()
-                                .fill(torStatusDotColor)
-                                .frame(width: 14, height: 14)
-                                .overlay(Circle().stroke(bg, lineWidth: 2.5))
-                                .offset(x: 3, y: 3)
-                        }
-
-                        VStack(spacing: 2) {
-                            Text(settings.effectiveDisguiseLabel)
-                                .font(ThemePalette.uiFont(21, weight: .bold))
-                                .foregroundStyle(textPrimary)
-                            Text("V 1.0 • WebKit • Aura Block")
-                                .font(ThemePalette.uiFont(12.5))
-                                .foregroundStyle(textSecondary)
-                        }
-
-                        HStack(spacing: 9) {
-                            telegramActionTile(
-                                symbol: "shield.lefthalf.filled",
-                                title: "Tor",
-                                subtitle: torStatusBadgeText,
-                                accent: torStatusDotColor
-                            ) {
-                                Haptics.light()
-                                showTorModal = true
-                            }
-                            telegramActionTile(
-                                symbol: "antenna.radiowaves.left.and.right",
-                                title: L10n.t("Мосты", "Bridges"),
-                                subtitle: "\(bridgeStore.bridges.filter(\.isSelected).count)/\(bridgeStore.bridges.count)",
-                                accent: Color(hex: "30B0C7")
-                            ) {
-                                Haptics.light()
-                                showBridgesModal = true
-                            }
-                            telegramActionTile(
-                                symbol: "arrow.down.app.fill",
-                                title: L10n.t("Обновл.", "Updates"),
-                                subtitle: updateChecker.hasUpdateBadge ? L10n.t("Новое!", "New!") : "V 1.0",
-                                accent: updateChecker.hasUpdateBadge ? Color(hex: "34C759") : Color(hex: "8E8E93"),
-                                badge: updateChecker.hasUpdateBadge
-                            ) {
-                                Haptics.light()
-                                showUpdatesSheet = true
-                            }
-                        }
-                        .padding(.top, 2)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
+                    grandHeroCard
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 6, trailing: 0))
                 }
 
-                // 1. Browser Core (Telegram grouped rows, same flat iOS squircle icons!)
+                // 1. Browser Core (Telegram grouped rows, lazy navigation)
                 Section {
-                    NavigationLink { generalSettingsSubmenu } label: {
+                    NavigationLink(value: SettingsRoute.general) {
                         compactRow("gear", Color(hex: "8E8E93"),
                                    L10n.t("Основные", "General"),
                                    settings.language.title, showChevron: false)
@@ -159,20 +101,20 @@ struct SettingsView: View {
 
                 // 2. Privacy & Security (Safari + Brave style, Aura Block!)
                 Section {
-                    NavigationLink { PrivacySettingsView(settings: settings, browser: browser) } label: {
+                    NavigationLink(value: SettingsRoute.privacy) {
                         compactRow("hand.raised.fill", Color(hex: "007AFF"),
                                    L10n.t("Конфиденциальность", "Privacy & Security"),
                                    settings.adBlockMode == .off ? L10n.t("Выкл", "Off") : settings.adBlockMode.title, showChevron: false)
                     }
                     .listRowBackground(rowBg)
 
-                    NavigationLink { PasswordManagerView(settings: settings, isEmbedded: true) } label: {
+                    NavigationLink(value: SettingsRoute.passwords) {
                         compactRow("key.fill", Color(hex: "8E8E93"),
                                    L10n.t("Пароли", "Passwords"), "Face ID", showChevron: false)
                     }
                     .listRowBackground(rowBg)
 
-                    NavigationLink { vaultSettingsSubmenu } label: {
+                    NavigationLink(value: SettingsRoute.vault) {
                         compactRow("faceid", Color(hex: "34C759"),
                                    settings.neutralVaultLabel,
                                    settings.vaultFaceIDEnabled ? "Face ID" : L10n.t("Открыто", "Open"), showChevron: false)
@@ -180,29 +122,29 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
                 }
 
-                // 3. Appearance & Library (Direct NavigationLink pushes — zero close/home flash!)
+                // 3. Appearance & Library (Lazy direct pushes — 0ms open!)
                 Section {
-                    NavigationLink { PersonalizationView(settings: settings) } label: {
+                    NavigationLink(value: SettingsRoute.personalization) {
                         compactRow("paintbrush.fill", Color(hex: "FF2D55"),
                                    L10n.t("Персонализация", "Personalization"),
                                    settings.themeMode.title, showChevron: false)
                     }
                     .listRowBackground(rowBg)
 
-                    NavigationLink { DownloadsView(settings: settings, isEmbedded: true) } label: {
+                    NavigationLink(value: SettingsRoute.downloads) {
                         compactRow("arrow.down.circle.fill", Color(hex: "007AFF"),
                                    L10n.t("Загрузки", "Downloads"), nil, showChevron: false)
                     }
                     .listRowBackground(rowBg)
 
-                    NavigationLink { HistoryView(store: browser, settings: settings, isEmbedded: true) } label: {
+                    NavigationLink(value: SettingsRoute.history) {
                         compactRow("clock.fill", Color(hex: "8E8E93"),
                                    L10n.t("История", "History"),
                                    browser.history.isEmpty ? nil : "\(browser.history.count)", showChevron: false)
                     }
                     .listRowBackground(rowBg)
 
-                    NavigationLink { OfflineArchiveView(store: browser, settings: settings, isEmbedded: true) } label: {
+                    NavigationLink(value: SettingsRoute.archive) {
                         compactRow("tray.full.fill", Color(hex: "30B0C7"),
                                    L10n.t("Оффлайн-архив", "Offline Archive"),
                                    "\(archive.items.count)", showChevron: false)
@@ -220,7 +162,7 @@ struct SettingsView: View {
                     }
                     .listRowBackground(rowBg)
 
-                    NavigationLink { aboutAppSubmenu } label: {
+                    NavigationLink(value: SettingsRoute.about) {
                         compactRow("info.circle.fill", Color(hex: "5856D6"),
                                    L10n.t("О приложении", "About Aura Web"),
                                    nil, showChevron: false)
@@ -244,6 +186,19 @@ struct SettingsView: View {
             .background(bg.ignoresSafeArea())
             .navigationTitle(L10n.t("Настройки", "Settings"))
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: SettingsRoute.self) { route in
+                switch route {
+                case .general: generalSettingsSubmenu
+                case .privacy: PrivacySettingsView(settings: settings, browser: browser)
+                case .passwords: PasswordManagerView(settings: settings, isEmbedded: true)
+                case .vault: vaultSettingsSubmenu
+                case .personalization: PersonalizationView(settings: settings)
+                case .downloads: DownloadsView(settings: settings, isEmbedded: true)
+                case .history: HistoryView(store: browser, settings: settings, isEmbedded: true)
+                case .archive: OfflineArchiveView(store: browser, settings: settings, isEmbedded: true)
+                case .about: aboutAppSubmenu
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }
@@ -285,33 +240,171 @@ struct SettingsView: View {
         .preferredColorScheme(ThemePalette.colorScheme)
     }
 
-    private func telegramActionTile(symbol: String, title: String, subtitle: String, accent: Color, badge: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: symbol)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(accent)
-                        .frame(width: 28, height: 24)
-                    if badge {
+    private var grandHeroCard: some View {
+        let totalBlocked = settings.totalBlockedTrackers + settings.totalBlockedRedirects
+        let selectedBridges = bridgeStore.bridges.filter(\.isSelected).count
+        let bestPing = bridgeStore.bridges.compactMap { $0.lastStatus == .online ? $0.latencyMs : nil }.min()
+        let glowColor = tor.phase.isConnected ? Color(hex: "34C759") : (tor.isExternalVPNActive ? Color(hex: "0A84FF") : settings.accentPalette.color)
+
+        return VStack(spacing: 14) {
+            // Top Identity Row
+            HStack(spacing: 14) {
+                ZStack(alignment: .bottomTrailing) {
+                    Image(settings.selectedAppIcon.previewAsset)
+                        .resizable()
+                        .interpolation(.medium)
+                        .scaledToFill()
+                        .frame(width: 74, height: 74)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(glowColor.opacity(0.45), lineWidth: 1.5)
+                        )
+                        .shadow(color: glowColor.opacity(isLight ? 0.18 : 0.32), radius: 10, y: 4)
+                    Circle()
+                        .fill(torStatusDotColor)
+                        .frame(width: 15, height: 15)
+                        .overlay(Circle().stroke(rowBg, lineWidth: 2.5))
+                        .offset(x: 3, y: 3)
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 7) {
+                        Text(settings.effectiveDisguiseLabel)
+                            .font(ThemePalette.uiFont(23, weight: .bold))
+                            .foregroundStyle(textPrimary)
+                            .lineLimit(1)
+                        Text("V 1.0")
+                            .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(isLight ? Color(hex: "1C1C1E") : .white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.14)))
+                    }
+
+                    // Live Status + VPN Chip
+                    HStack(spacing: 6) {
                         Circle()
-                            .fill(Color(hex: "34C759"))
-                            .frame(width: 8, height: 8)
-                            .offset(x: 4, y: -2)
+                            .fill(torStatusDotColor)
+                            .frame(width: 7, height: 7)
+                        Text(tor.phase.isConnected
+                             ? "\(tor.activeTransportLabel)\(tor.currentLatencyMs > 0 ? " • \(tor.currentLatencyMs) мс" : "")"
+                             : (tor.isExternalVPNActive ? L10n.t("Tor OFF • VPN обнаружен", "Tor OFF • VPN detected") : "Tor OFF"))
+                            .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                            .foregroundStyle(textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+
+                    // Mini Security Telemetry Strip
+                    HStack(spacing: 6) {
+                        heroMiniChip(symbol: "checkmark.shield.fill", text: "\(totalBlocked)", color: Color(hex: "34C759"))
+                        heroMiniChip(symbol: "lock.fill", text: "AES-256", color: Color(hex: "0A84FF"))
                     }
                 }
-                Text(title)
-                    .font(ThemePalette.uiFont(12, weight: .semibold))
-                    .foregroundStyle(textPrimary)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(ThemePalette.uiFont(10.5))
-                    .foregroundStyle(badge ? Color(hex: "34C759") : textSecondary)
-                    .lineLimit(1)
+                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(rowBg))
+
+            // 3 Rich Elevated Control Cards
+            HStack(spacing: 10) {
+                heroActionCard(
+                    symbol: tor.phase.isConnected ? "checkmark.shield.fill" : "shield.lefthalf.filled",
+                    title: "Tor",
+                    subtitle: torStatusBadgeText,
+                    accent: tor.phase.isConnected ? Color(hex: "34C759") : (tor.isExternalVPNActive ? Color(hex: "0A84FF") : Color(hex: "8E8E93"))
+                ) {
+                    Haptics.light()
+                    showTorModal = true
+                }
+                heroActionCard(
+                    symbol: "antenna.radiowaves.left.and.right",
+                    title: L10n.t("Мосты", "Bridges"),
+                    subtitle: bestPing != nil ? "\(selectedBridges)/\(bridgeStore.bridges.count) • \(bestPing!)мс" : "\(selectedBridges)/\(bridgeStore.bridges.count)",
+                    accent: Color(hex: "30B0C7")
+                ) {
+                    Haptics.light()
+                    showBridgesModal = true
+                }
+                heroActionCard(
+                    symbol: "arrow.down.app.fill",
+                    title: L10n.t("Обновл.", "Updates"),
+                    subtitle: updateChecker.hasUpdateBadge ? L10n.t("Новое!", "New!") : L10n.t("Актуально", "Latest"),
+                    accent: updateChecker.hasUpdateBadge ? Color(hex: "34C759") : Color(hex: "5856D6"),
+                    badge: updateChecker.hasUpdateBadge
+                ) {
+                    Haptics.light()
+                    showUpdatesSheet = true
+                }
+            }
+        }
+        .padding(16)
+        .background {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(rowBg)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [glowColor.opacity(isLight ? 0.10 : 0.18), .clear, .clear],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .strokeBorder(glowColor.opacity(isLight ? 0.16 : 0.22), lineWidth: 0.8)
+                }
+        }
+    }
+
+    private func heroMiniChip(symbol: String, text: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(color)
+            Text(text)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(textPrimary.opacity(0.85))
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.08)))
+    }
+
+    private func heroActionCard(symbol: String, title: String, subtitle: String, accent: Color, badge: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(accent.opacity(isLight ? 0.14 : 0.22))
+                            .frame(width: 30, height: 30)
+                        Image(systemName: symbol)
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
+                    Spacer()
+                    if badge {
+                        Circle().fill(Color(hex: "34C759")).frame(width: 8, height: 8)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(ThemePalette.uiFont(13, weight: .bold))
+                        .foregroundStyle(textPrimary)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(ThemePalette.uiFont(10.5, weight: .medium))
+                        .foregroundStyle(badge ? Color(hex: "34C759") : textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(isLight ? Color.black.opacity(0.035) : Color.white.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
         }
         .buttonStyle(LiquidPressStyle())
     }

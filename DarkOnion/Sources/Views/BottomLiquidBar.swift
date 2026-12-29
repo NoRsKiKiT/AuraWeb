@@ -38,30 +38,32 @@ struct BottomLiquidBar: View {
     var body: some View {
         let collapsed = store.isBarCollapsed && !isOnHomePage
         HStack(spacing: metrics.isCompact ? 9 : 11) {
-            // LEFT: Back Button
+            // LEFT: Back Button (non-clickable on Home page)
             Button {
+                guard !isOnHomePage else { return }
                 Haptics.light()
                 if store.canGoBack { store.goBackCommand?() }
-                else if !isOnHomePage { store.openHomePage() }
+                else { store.openHomePage() }
             } label: {
                 ZStack {
-                    LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: true)
+                    LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: !isOnHomePage)
                     Image(systemName: "chevron.left")
                         .font(.system(size: metrics.isCompact ? 17 : 19, weight: .medium))
-                        .foregroundStyle(iconTint.opacity((store.canGoBack || !isOnHomePage) ? 0.94 : 0.35))
+                        .foregroundStyle(iconTint.opacity(isOnHomePage ? 0.22 : (store.canGoBack ? 0.94 : 0.68)))
                 }
                 .frame(width: collapsed ? 38 : metrics.bottomBarButtonSize, height: collapsed ? 38 : metrics.bottomBarButtonSize)
             }
             .buttonStyle(LiquidPressStyle())
+            .disabled(isOnHomePage)
             .contextMenu {
-                if store.canGoForward { Button(L10n.t("Вперёд", "Forward"), systemImage: "chevron.right") { store.goForwardCommand?() } }
                 if !isOnHomePage {
+                    if store.canGoForward { Button(L10n.t("Вперёд", "Forward"), systemImage: "chevron.right") { store.goForwardCommand?() } }
                     Button(L10n.t("На главную", "Home"), systemImage: "house") { store.openHomePage() }
                     Button(L10n.t("Настройки сайта", "Site Settings"), systemImage: "slider.horizontal.3") { store.showPerSiteSheet = true }
+                    Button(L10n.t("Оффлайн-архив", "Offline Archive"), systemImage: "tray.full") { store.showOfflineArchive = true }
+                    Button(L10n.t("История", "History"), systemImage: "clock") { store.showHistorySheet = true }
+                    Button(L10n.t("Загрузки", "Downloads"), systemImage: "arrow.down.circle") { store.showDownloadsSheet = true }
                 }
-                Button(L10n.t("Оффлайн-архив", "Offline Archive"), systemImage: "tray.full") { store.showOfflineArchive = true }
-                Button(L10n.t("История", "History"), systemImage: "clock") { store.showHistorySheet = true }
-                Button(L10n.t("Загрузки", "Downloads"), systemImage: "arrow.down.circle") { store.showDownloadsSheet = true }
             }
 
             // CENTER: Floating Address & Tor Capsule (Swipe L/R tabs, Up overview, Down tab search!)
@@ -84,7 +86,7 @@ struct BottomLiquidBar: View {
                 HStack(spacing: 4) {
                     Button {
                         Haptics.light()
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
                             store.showShieldMenu.toggle()
                         }
                     } label: {
@@ -152,12 +154,12 @@ struct BottomLiquidBar: View {
                         Button {
                             Haptics.light()
                             store.showShieldMenu = false
-                            store.showPageMenu = true
+                            store.reloadCommand?()
                         } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(iconTint.opacity(0.90))
-                                .frame(width: 42, height: 44)
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(iconTint.opacity(0.82))
+                                .frame(width: 38, height: 42)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(LiquidPressStyle())

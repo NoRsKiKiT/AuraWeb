@@ -726,7 +726,7 @@ final class ContentBlockerService {
             pill = document.createElement('button');
             pill.id = 'darkonion-translate-pill';
             pill.type = 'button';
-            pill.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483640;padding:7px 13px;border-radius:18px;border:0.75px solid rgba(255,255,255,0.28);background:rgba(18,18,22,0.82);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#fff;font:600 12px -apple-system,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,0.32);cursor:pointer;transition:opacity 0.2s ease;';
+            pill.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483640;padding:6px 13px;border-radius:18px;border:0.75px solid rgba(255,255,255,0.28);background:rgba(18,18,22,0.82);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#fff;font:600 11.5px -apple-system,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,0.32);cursor:pointer;white-space:nowrap;';
             pill.addEventListener('click', function() {
               window.__doRestoreOriginal && window.__doRestoreOriginal(true);
             });
@@ -787,37 +787,72 @@ final class ContentBlockerService {
               layer.setAttribute('data-src', imgUrl);
               layer.__doOwnerImg = img;
               layer.style.cssText = 'position:absolute;top:' + img.offsetTop + 'px;left:' + img.offsetLeft + 'px;width:' + w + 'px;height:' + h + 'px;pointer-events:none;overflow:hidden;z-index:2147482000;';
-              for (var j = 0; j < blocks.length; j++) {
-                var b = blocks[j];
-                if (!b || !b.t) continue;
-                var padX = Math.max(0.008, b.w * 0.05);
-                var padY = Math.max(0.006, b.h * 0.06);
-                var lx = Math.max(0, (b.x - padX)) * 100;
-                var ty = Math.max(0, (b.y - padY)) * 100;
-                var bw = Math.min(100 - lx, (b.w + padX * 2) * 100);
-                var bh = Math.min(100 - ty, (b.h + padY * 2) * 100);
-                var boxPxW = Math.max(20, (bw / 100) * w);
-                var boxPxH = Math.max(16, (bh / 100) * h);
-                var lineHNorm = (typeof b.lh === 'number' && b.lh > 0.005) ? b.lh : (b.h / Math.max(1, b.lc || 1));
-                var targetFont = Math.max(8.5, Math.min(34, lineHNorm * h * 0.78));
+              // Sort largest-area first and skip tiny overlapping duplicate OCR rectangles
+              var cleanBlocks = [];
+              var sortedBlocks = blocks.slice().sort(function(a, b) {
+                return (b.w * b.h) - (a.w * a.h);
+              });
+              for (var s = 0; s < sortedBlocks.length; s++) {
+                var cand = sortedBlocks[s];
+                if (!cand || !cand.t) continue;
+                var overlaps = false;
+                for (var c = 0; c < cleanBlocks.length; c++) {
+                  var prev = cleanBlocks[c];
+                  var ix = Math.max(0, Math.min(cand.x + cand.w, prev.x + prev.w) - Math.max(cand.x, prev.x));
+                  var iy = Math.max(0, Math.min(cand.y + cand.h, prev.y + prev.h) - Math.max(cand.y, prev.y));
+                  var inter = ix * iy;
+                  var minArea = Math.max(0.0001, Math.min(cand.w * cand.h, prev.w * prev.h));
+                  if (inter / minArea > 0.55) { overlaps = true; break; }
+                }
+                if (!overlaps) cleanBlocks.push(cand);
+              }
+              for (var j = 0; j < cleanBlocks.length; j++) {
+                var b = cleanBlocks[j];
+                // Solid mask rect slightly padded over original English text
+                var padX = Math.max(0.010, b.w * 0.08);
+                var padY = Math.max(0.008, b.h * 0.09);
+                var maskX = Math.max(0, (b.x - padX) * w);
+                var maskY = Math.max(0, (b.y - padY) * h);
+                var maskW = Math.min(w - maskX, (b.w + padX * 2) * w);
+                var maskH = Math.min(h - maskY, (b.h + padY * 2) * h);
                 var bgCol = b.bg || '#FFFFFF';
                 var fgCol = b.fg || '#111111';
+                // Always lay down an opaque cover mask over original English strokes first
+                var mask = document.createElement('div');
+                mask.style.cssText = 'position:absolute;left:' + maskX.toFixed(1) + 'px;top:' + maskY.toFixed(1) + 'px;width:' + maskW.toFixed(1) + 'px;height:' + maskH.toFixed(1) + 'px;background:' + bgCol + ';border-radius:10px;pointer-events:none;';
+                layer.appendChild(mask);
+
+                // Widen narrow vertical manga bubbles slightly around center so Russian words do NOT shatter 1-2 chars per line
+                var boxW = maskW;
+                var boxH = maskH;
+                if (boxH > boxW * 1.15 && b.t.length >= 6) {
+                  var cx = maskX + maskW / 2;
+                  var desiredW = Math.min(w * 0.30, Math.max(boxW * 1.55, Math.min(112, boxH * 0.85)));
+                  boxW = Math.max(boxW, desiredW);
+                  var boxX = Math.max(2, Math.min(w - boxW - 2, cx - boxW / 2));
+                } else {
+                  var boxX = maskX;
+                }
                 var box = document.createElement('div');
+                box.setAttribute('lang', 'ru');
                 box.textContent = b.t;
-                box.style.cssText = 'position:absolute;left:' + lx + '%;top:' + ty + '%;width:' + bw + '%;height:' + bh + '%;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:8px;padding:1px 3px;box-sizing:border-box;font:700 ' + targetFont.toFixed(1) + 'px/1.08 ui-rounded,-apple-system,sans-serif;overflow:hidden;overflow-wrap:break-word;word-break:break-word;box-shadow:0 0 4px ' + bgCol + ';';
+                var startFont = Math.max(6.0, Math.min(14.5, Math.sqrt((boxW * boxH) / Math.max(8, b.t.length * 1.15)) * 1.05));
+                box.style.cssText = 'position:absolute;left:' + boxX.toFixed(1) + 'px;top:' + maskY.toFixed(1) + 'px;width:' + boxW.toFixed(1) + 'px;min-height:' + boxH.toFixed(1) + 'px;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:9px;padding:2px 4px;box-sizing:border-box;font:600 ' + startFont.toFixed(1) + 'px/1.10 -apple-system,BlinkMacSystemFont,sans-serif;overflow:hidden;word-break:normal;overflow-wrap:normal;hyphens:auto;letter-spacing:-0.01em;border:0.5px solid rgba(0,0,0,0.06);';
                 layer.appendChild(box);
-                // Match original text size first, shrinking slightly only if translation overflows original bubble
-                var curF = targetFont;
+                // Fit strictly inside bubble dimensions (words whole, down to 5.5px on dense mobile manga)
+                var curF = startFont;
                 var guard = 0;
-                while ((box.scrollHeight > boxPxH + 2 || box.scrollWidth > boxPxW + 2) && curF > 7.5 && guard < 18) {
-                  curF -= 1.0;
+                while ((box.scrollHeight > boxH + 1 || box.scrollWidth > boxW + 1) && curF > 5.5 && guard < 24) {
+                  curF -= 0.5;
                   box.style.fontSize = curF.toFixed(1) + 'px';
                   guard++;
                 }
-                if (box.scrollHeight > boxPxH + 4) {
-                  box.style.height = 'auto';
-                  box.style.minHeight = bh + '%';
-                  box.style.overflow = 'visible';
+                // Only as a last resort for super-long single word, allow clean break without clipping height
+                if (box.scrollWidth > boxW + 2) {
+                  box.style.overflowWrap = 'break-word';
+                }
+                if (box.scrollHeight > boxH + 2) {
+                  box.style.top = Math.max(2, maskY - (box.scrollHeight - boxH) / 2).toFixed(1) + 'px';
                 }
               }
               host.appendChild(layer);

@@ -25,61 +25,70 @@ struct AddressEditorOverlay: View {
                 }
 
             VStack(spacing: 0) {
+                Spacer(minLength: 24)
+
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(secondary)
-                    SelectableAddressTextField(
-                        text: $store.addressInput,
-                        placeholder: L10n.t("Поиск или адрес сайта", "Search or enter address"),
-                        textColor: isLight ? .black : .white,
-                        placeholderColor: isLight ? UIColor.darkGray : UIColor.lightGray,
-                        font: UIFont.systemFont(ofSize: settings.scaledUIFontSize(16)),
-                        onSubmit: { store.openInput(store.addressInput) }
-                    )
-                    .frame(height: 26)
-                    if !store.addressInput.isEmpty {
-                        Button {
-                            Haptics.selection()
-                            store.addressInput = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 17))
-                                .foregroundStyle(secondary)
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
+                    HStack(spacing: 9) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 15.5, weight: .medium))
+                            .foregroundStyle(secondary)
+                        SelectableAddressTextField(
+                            text: $store.addressInput,
+                            placeholder: L10n.t("Поиск или адрес сайта", "Search or enter address"),
+                            textColor: isLight ? .black : .white,
+                            placeholderColor: isLight ? UIColor.darkGray : UIColor.lightGray,
+                            font: UIFont.systemFont(ofSize: settings.scaledUIFontSize(16)),
+                            onSubmit: { store.openInput(store.addressInput) }
+                        )
+                        .frame(height: 26)
+                        if !store.addressInput.isEmpty {
+                            Button {
+                                Haptics.selection()
+                                store.addressInput = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 17))
+                                    .foregroundStyle(secondary)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 14)
+                    .frame(height: 50)
+                    .background(
+                        Capsule()
+                            .fill(isLight ? Color.white : Color(hex: "1C1C22"))
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.16), lineWidth: 0.8)
+                            )
+                    )
+                    .shadow(color: .black.opacity(isLight ? 0.14 : 0.45), radius: 14, y: 6)
+
                     Button {
+                        Haptics.light()
                         withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
                             store.isEditingAddress = false
                         }
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 13.5, weight: .bold))
-                            .foregroundStyle(primary.opacity(0.72))
-                            .frame(width: 28, height: 28)
-                            .background(Circle().fill(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.12)))
-                            .contentShape(Rectangle())
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(primary.opacity(0.86))
+                            .frame(width: 48, height: 48)
+                            .background(
+                                Circle()
+                                    .fill(isLight ? Color.white : Color(hex: "1C1C22"))
+                                    .overlay(
+                                        Circle().strokeBorder(isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.16), lineWidth: 0.8)
+                                    )
+                            )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LiquidPressStyle())
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(isLight ? Color.white : Color(hex: "1C1C22"))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.16), lineWidth: 0.8)
-                        )
-                )
-                .shadow(color: .black.opacity(isLight ? 0.14 : 0.45), radius: 18, y: 8)
                 .padding(.horizontal, 16)
-                .padding(.top, 16)
-
-                Spacer()
+                .padding(.bottom, 10)
             }
         }
     }

@@ -15,6 +15,8 @@ struct TabsOverviewView: View {
     @State private var tagPickerTab: TabItem?
     @State private var customTagName = ""
     @State private var isCardSwiping = false
+    @State private var vaultSubTab: Int = 0
+    @ObservedObject private var vaultMedia = VaultMediaStore.shared
     @Namespace private var scopeNamespace
 
     private var isLight: Bool { settings.themeMode == .light }
@@ -75,6 +77,22 @@ struct TabsOverviewView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
                         .simultaneousGesture(emptySpaceScopeSwipeGesture)
+                } else if selectedScope == .vault {
+                    Picker("", selection: $vaultSubTab) {
+                        Text(L10n.t("Вкладки (\(visibleTabs.count))", "Tabs (\(visibleTabs.count))")).tag(0)
+                        Text(L10n.t("Медиа (\(vaultMedia.items.count))", "Media (\(vaultMedia.items.count))")).tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+
+                    if vaultSubTab == 0 {
+                        tabsScrollArea
+                    } else {
+                        ScrollView(showsIndicators: false) {
+                            VaultMediaGalleryView(mediaStore: vaultMedia, settings: settings)
+                                .padding(.top, 4)
+                        }
+                    }
                 } else {
                     tabsScrollArea
                 }

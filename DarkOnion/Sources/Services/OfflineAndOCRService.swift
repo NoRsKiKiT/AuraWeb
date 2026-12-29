@@ -235,7 +235,7 @@ enum ImageOCRService {
     }
 
     static func recognizeBlocks(from image: UIImage, sourceLanguageRaw: String = "auto") async -> [OCRTextBlock] {
-        guard let cgImage = normalizedCGImage(image, maxDimension: 960),
+        guard let cgImage = normalizedCGImage(image, maxDimension: 1120),
               cgImage.width > 12, cgImage.height > 12 else { return [] }
         return await withCheckedContinuation { continuation in
             let lock = NSLock()
@@ -256,7 +256,7 @@ enum ImageOCRService {
                     let sampler = PixelColorSampler(cgImage: cgImage)
                     let rawBlocks = observations.compactMap { obs -> OCRTextBlock? in
                         guard let best = obs.topCandidates(1).first,
-                              best.confidence >= 0.24 else { return nil }
+                              best.confidence >= 0.18 else { return nil }
                         let text = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard Self.isMeaningfulDialogue(text) else { return nil }
                         let colors = sampler?.sampleBubbleColors(boundingBox: obs.boundingBox) ?? ("#FFFFFF", "#111111")
@@ -276,7 +276,7 @@ enum ImageOCRService {
                 if #available(iOS 16.0, *) {
                     request.automaticallyDetectsLanguage = false
                 }
-                request.minimumTextHeight = 0.018
+                request.minimumTextHeight = 0.011
                 request.recognitionLanguages = languages
                 let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
                 try? handler.perform([request])

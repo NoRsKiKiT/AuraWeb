@@ -1140,53 +1140,94 @@ final class TorManager: ObservableObject {
     }
 
     func verifyTorExit(autoRotateIfDead: Bool, isRetry: Bool = false) async {
-        guard phase.isConnected, let proxy = activeProxyConfiguration, !isVerifyingExit else { return }
+        guard phase.isConnected, socksPort > 0, let proxy = activeProxyConfiguration, !isVerifyingExit else {
+            if !phase.isConnected || socksPort == 0 {
+                BrowserStore.shared.showToast(L10n.t("Сначала подключите Tor", "Connect Tor first"), symbol: "bolt.slash", style: .warning)
+            }
+            return
+        }
         isVerifyingExit = true
+        torExitCheckStatus = L10n.t("Проверка канала…", "Checking exit…")
         defer { isVerifyingExit = false }
 
         let cfg = URLSessionConfiguration.ephemeral
         cfg.proxyConfigurations = [proxy]
-        cfg.timeoutIntervalForRequest = 22
-        cfg.timeoutIntervalForResource = 28
+        cfg.timeoutIntervalForRequest = 14
+        cfg.timeoutIntervalForResource = 20
         let session = URLSession(configuration: cfg)
         defer { session.finishTasksAndInvalidate() }
 
-        guard let url = URL(string: "https://check.torproject.org/api/ip") else { return }
         let start = CFAbsoluteTimeGetCurrent()
-        do {
-            let (data, resp) = try await session.data(from: url)
-            let ms = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
-            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                torExitCheckStatus = L10n.t("Выход не ответил — смените цепочку", "Exit did not answer — rotate circuit")
-                return
-            }
-            let isTor = (json["IsTor"] as? Bool) ?? false
-            let ip = (json["IP"] as? String) ?? "?"
-            recordLatency(min(999, ms))
-            if isTor {
-                torExitCheckStatus = "OK • Tor IP \(ip) (\(ms) \(L10n.t("мс", "ms")))"
-                appendLog("Проверка Tor OK: IP \(ip) за \(ms) мс")
-            } else {
-                torExitCheckStatus = L10n.t("Внимание: выход IP \(ip) (не Tor)", "Warning: IP \(ip) (not Tor)")
-                appendLog("Проверка Tor warning: IsTor=false IP=\(ip)")
-            }
-        } catch {
-            if !isRetry && phase.isConnected {
-                try? await Task.sleep(nanoseconds: 1_800_000_000)
-                if phase.isConnected {
-                    await verifyTorExit(autoRotateIfDead: autoRotateIfDead, isRetry: true)
+        var lastErrorMsg = ""
+
+        // 1. Primary: Official Tor Project check API
+        if let torCheckURL = URL(string: "https://check.torproject.org/api/ip") {
+            do {
+                let (data, resp) = try await session.data(from: torCheckURL)
+                let ms = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
+                if let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    let isTor = (json["IsTor"] as? Bool) ?? false
+                    let ip = (json["IP"] as? String) ?? "?"
+                    recordLatency(min(999, ms))
+                    if isTor {
+                        torExitCheckStatus = "OK • Tor IP \(ip) (\(ms) \(L10n.t("мс", "ms")))"
+                        appendLog("Проверка Tor OK: IP \(ip) за \(ms) мс")
+                    } else {
+                        torExitCheckStatus = L10n.t("Выход IP \(ip) (не Tor)", "Exit IP \(ip) (not Tor)")
+                        appendLog("Проверка Tor warning: IsTor=false IP=\(ip)")
+                    }
+                    Haptics.success()
                     return
                 }
+            } catch {
+                lastErrorMsg = error.localizedDescription
             }
-            appendLog("Проверка канала Tor ошибка: \(error.localizedDescription)")
-            if autoRotateIfDead && !isUsingSnowflake && !exitCheckAutoRetried {
-                exitCheckAutoRetried = true
-                torExitCheckStatus = L10n.t("Цепочка тормозит → меняем IP…", "Slow circuit → rotating IP…")
-                requestNewCircuit()
-            } else {
-                torExitCheckStatus = L10n.t("Трафик не проходит — попробуйте Snowflake или мосты", "No traffic — try Snowflake or bridges")
+        }
+
+        // 2. Fallback: ipify & icanhazip (works even if check.torproject.org rate-limits this exit node!)
+        let fallbacks = ["https://api.ipify.org?format=json", "https://icanhazip.com"]
+        for raw in fallbacks {
+            guard let url = URL(string: raw) else { continue }
+            do {
+                let fStart = CFAbsoluteTimeGetCurrent()
+                let (data, resp) = try await session.data(from: url)
+                let ms = max(1, Int(((CFAbsoluteTimeGetCurrent() - fStart) * 1000.0).rounded()))
+                guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else { continue }
+                let ip: String
+                if raw.contains("ipify"),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let val = json["ip"] as? String {
+                    ip = val
+                } else {
+                    ip = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "?"
+                }
+                guard !ip.isEmpty, ip.count <= 45 else { continue }
+                recordLatency(min(999, ms))
+                torExitCheckStatus = "OK • IP \(ip) (\(ms) \(L10n.t("мс", "ms")))"
+                appendLog("Проверка Tor OK (fallback): IP \(ip) за \(ms) мс")
+                Haptics.success()
+                return
+            } catch {
+                lastErrorMsg = error.localizedDescription
             }
+        }
+
+        if !isRetry && phase.isConnected {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if phase.isConnected {
+                await verifyTorExit(autoRotateIfDead: autoRotateIfDead, isRetry: true)
+                return
+            }
+        }
+        appendLog("Проверка канала Tor ошибка: \(lastErrorMsg)")
+        if autoRotateIfDead && !isUsingSnowflake && !exitCheckAutoRetried {
+            exitCheckAutoRetried = true
+            torExitCheckStatus = L10n.t("Цепочка тормозит → меняем IP…", "Slow circuit → rotating IP…")
+            requestNewCircuit()
+        } else {
+            torExitCheckStatus = L10n.t("Нет ответа выхода — смените цепочку", "No exit reply — rotate circuit")
+            Haptics.warning()
         }
     }
 
@@ -1255,8 +1296,8 @@ final class TorManager: ObservableObject {
     // MARK: - Live Tor Speed Test (Real Download over SOCKS5!)
 
     func runSpeedTest() async {
-        guard !isSpeedTesting, let proxy = activeProxyConfiguration else {
-            BrowserStore.shared.showToast("Сначала подключите Tor", symbol: "bolt.slash", style: .warning)
+        guard !isSpeedTesting, socksPort > 0, let proxy = activeProxyConfiguration else {
+            BrowserStore.shared.showToast(L10n.t("Сначала подключите Tor", "Connect Tor first"), symbol: "bolt.slash", style: .warning)
             return
         }
         isSpeedTesting = true
@@ -1265,29 +1306,48 @@ final class TorManager: ObservableObject {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.proxyConfigurations = [proxy]
         cfg.timeoutIntervalForRequest = 14
-        cfg.timeoutIntervalForResource = 20
+        cfg.timeoutIntervalForResource = 22
         let session = URLSession(configuration: cfg)
         defer { session.finishTasksAndInvalidate() }
 
-        // Lightweight Cloudflare speed-test endpoint (250 KB)
-        guard let url = URL(string: "https://speed.cloudflare.com/__down?bytes=250000") else { return }
-        let start = CFAbsoluteTimeGetCurrent()
-        do {
-            let (data, resp) = try await session.data(from: url)
-            let elapsed = max(0.05, CFAbsoluteTimeGetCurrent() - start)
-            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                BrowserStore.shared.showToast("Тест скорости не ответил", symbol: "exclamationmark.triangle", style: .warning); return
+        // Tor-friendly endpoints (Cloudflare often returns 403/Challenge to Tor exit IPs!)
+        let candidates: [(String, Bool)] = [
+            ("https://proof.ovh.net/files/1Mb.dat", true),
+            ("https://speed.hetzner.de/100MB.bin", true),
+            ("https://speed.cloudflare.com/__down?bytes=250000", false)
+        ]
+
+        var lastError = ""
+        for (raw, useRange) in candidates {
+            guard let url = URL(string: raw) else { continue }
+            var req = URLRequest(url: url)
+            if useRange { req.setValue("bytes=0-262143", forHTTPHeaderField: "Range") }
+            let start = CFAbsoluteTimeGetCurrent()
+            do {
+                let (data, resp) = try await session.data(for: req)
+                let elapsed = max(0.05, CFAbsoluteTimeGetCurrent() - start)
+                guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode), data.count >= 16_384 else {
+                    lastError = "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)"
+                    continue
+                }
+                let kbps = (Double(data.count) / 1024.0) / elapsed
+                let ttfb = Int((elapsed * 320.0).rounded())
+                lastSpeedTest = TorSpeedTestResult(ttfbMs: ttfb, speedKBps: kbps, testedAt: Date())
+                recordLatency(max(20, min(999, ttfb)))
+                appendLog("Спидтест Tor: \(lastSpeedTest?.formattedSpeed ?? "") (\(data.count/1024) КБ за \(String(format: "%.1f", elapsed))с)")
+                Haptics.success()
+                return
+            } catch {
+                lastError = error.localizedDescription
             }
-            let kbps = (Double(data.count) / 1024.0) / elapsed
-            let ttfb = Int((elapsed * 320.0).rounded())
-            lastSpeedTest = TorSpeedTestResult(ttfbMs: ttfb, speedKBps: kbps, testedAt: Date())
-            recordLatency(max(20, min(999, ttfb)))
-            appendLog("Спидтест Tor: \(lastSpeedTest?.formattedSpeed ?? "") (\(data.count/1024) КБ за \(String(format: "%.1f", elapsed))с)")
-            Haptics.success()
-        } catch {
-            BrowserStore.shared.showToast("Ошибка спидтеста: \(error.localizedDescription)", symbol: "wifi.exclamationmark", style: .warning)
-            Haptics.error()
         }
+        appendLog("Спидтест Tor ошибка: \(lastError)")
+        BrowserStore.shared.showToast(
+            L10n.t("Спидтест не ответил — смените цепочку Tor", "Speed test failed — rotate circuit"),
+            symbol: "wifi.exclamationmark",
+            style: .warning
+        )
+        Haptics.error()
     }
 
     // MARK: - Circuits & Identity

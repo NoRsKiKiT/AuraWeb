@@ -30,6 +30,8 @@ final class BridgeStore: ObservableObject {
     ]
     private let moatBuiltinURL = URL(string: "https://bridges.torproject.org/moat/circumvention/builtin")!
 
+    static let maxBestBridges = 25
+
     private init() {
         load()
         if bridges.isEmpty {
@@ -45,9 +47,12 @@ final class BridgeStore: ObservableObject {
                 }
             }
             if !customs.isEmpty {
-                bridges.insert(contentsOf: customs, at: 0)
+                bridges = Self.curateBest(customs + bridges)
                 save()
             }
+        } else if bridges.count > Self.maxBestBridges + bridges.filter(\.isCustom).count {
+            bridges = Self.curateBest(bridges)
+            save()
         }
     }
 
@@ -88,28 +93,48 @@ final class BridgeStore: ObservableObject {
         return result
     }
 
-    func seedFromBundle() {
-        guard let url = Bundle.main.url(forResource: "bridges_ru", withExtension: nil) ?? Bundle.main.url(forResource: "bridges_ru", withExtension: "txt"),
-              let content = try? String(contentsOf: url, encoding: .utf8) else { return }
-        let parsed = Self.deduplicatedByFingerprint(Self.parseBridgeLines(content, isCustom: false))
-        guard !parsed.isEmpty else { return }
-        bridges = parsed
-        // Pre-select up to 6 distinct obfs4 IPv4 bridges first (webtunnel/IPv6 placeholders often stall under VPNs)
-        let preferredIndices = bridges.indices.sorted { i, j in
-            let a = bridges[i], b = bridges[j]
-            let rank: (TorBridge) -> Int = { x in
-                let isIPv4 = !x.testHost.contains(":") && x.testHost.contains(".")
-                if x.transport == .obfs4 && isIPv4 { return 0 }
+    /// Always keeps all custom bridges and trims auto/network bridges down to the 25 strongest candidates.
+    static func curateBest(_ list: [TorBridge], cap: Int = maxBestBridges) -> [TorBridge] {
+        let deduped = deduplicatedByFingerprint(list)
+        let customs = deduped.filter(\.isCustom)
+        let autos = deduped.filter { !$0.isCustom }.sorted { a, b in
+            if a.lastStatus != b.lastStatus {
+                let sRank: (TorBridge.BridgeStatus) -> Int = {
+                    switch $0 { case .online: return 0; case .testing: return 1; case .untested: return 2; case .offline: return 3 }
+                }
+                return sRank(a.lastStatus) < sRank(b.lastStatus)
+            }
+            let wA = (a.workedOnWifi || a.workedOnCellular) ? 0 : 1
+            let wB = (b.workedOnWifi || b.workedOnCellular) ? 0 : 1
+            if wA != wB { return wA < wB }
+            if a.isSelected != b.isSelected { return a.isSelected && !b.isSelected }
+            let isV4A = !a.testHost.contains(":") && a.testHost.contains(".")
+            let isV4B = !b.testHost.contains(":") && b.testHost.contains(".")
+            let tRank: (TorBridge, Bool) -> Int = { x, v4 in
+                if x.transport == .obfs4 && v4 { return 0 }
                 if x.transport == .obfs4 { return 1 }
                 if x.transport == .webtunnel { return 2 }
                 return 3
             }
-            return rank(a) < rank(b)
+            let rA = tRank(a, isV4A), rB = tRank(b, isV4B)
+            if rA != rB { return rA < rB }
+            return (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
         }
-        for idx in preferredIndices.prefix(6) {
+        let allowedAuto = max(0, cap)
+        return customs + Array(autos.prefix(allowedAuto))
+    }
+
+    func seedFromBundle() {
+        guard let url = Bundle.main.url(forResource: "bridges_ru", withExtension: nil) ?? Bundle.main.url(forResource: "bridges_ru", withExtension: "txt"),
+              let content = try? String(contentsOf: url, encoding: .utf8) else { return }
+        let parsed = Self.curateBest(Self.parseBridgeLines(content, isCustom: false))
+        guard !parsed.isEmpty else { return }
+        bridges = parsed
+        // Pre-select top 6 distinct obfs4 IPv4 bridges
+        for idx in bridges.indices.prefix(6) {
             bridges[idx].isSelected = true
         }
-        lastSourceName = "Проверенная база (\(bridges.count))"
+        lastSourceName = "Лучшие мосты (\(bridges.count))"
         save()
     }
 
@@ -366,8 +391,8 @@ final class BridgeStore: ObservableObject {
                 b.workedOnWifi = prev.workedOnWifi; b.workedOnCellular = prev.workedOnCellular
             }
             nextList.append(b)
-            if nextList.count >= 120 { break }
         }
+        nextList = Self.curateBest(nextList)
         if !nextList.contains(where: \.isSelected) {
             var c = 0
             for i in nextList.indices where nextList[i].transport == .obfs4 && c < 6 { nextList[i].isSelected = true; c += 1 }
@@ -375,7 +400,7 @@ final class BridgeStore: ObservableObject {
         bridges = nextList
         lastUpdatedAt = Date()
         lastSourceName = sourcesHit.first ?? "Сеть"
-        lastStatusMessage = "Обновлено: \(bridges.count) мостов (\(sourcesHit.joined(separator: ", ")))"
+        lastStatusMessage = "Обновлено: \(bridges.count) лучших (\(sourcesHit.joined(separator: ", ")))"
         save(); Haptics.success()
     }
 

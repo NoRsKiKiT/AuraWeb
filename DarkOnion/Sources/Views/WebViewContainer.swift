@@ -468,6 +468,10 @@ struct WebViewContainer: UIViewRepresentable {
                 guard let self, let webView else { return }
                 self.saveImageToGallery(imageURL, from: webView)
             })
+            sheet.addAction(UIAlertAction(title: L10n.t("В приватное хранилище", "Save to Private Vault"), style: .default) { [weak self, weak webView] _ in
+                guard let self, let webView else { return }
+                self.saveImageToVault(imageURL, from: webView)
+            })
             sheet.addAction(UIAlertAction(title: L10n.t("Сохранить в Файлы", "Save to Files"), style: .default) { [weak self, weak webView] _ in
                 guard let self, let webView else { return }
                 self.saveImageToFiles(imageURL, from: webView)
@@ -517,6 +521,29 @@ struct WebViewContainer: UIViewRepresentable {
                             ImageSaveService.saveOriginalImageToPhotos(data: data, filename: filename) { ok, msg in
                                 self.parent.store.showToast(msg, symbol: ok ? "photo.fill" : "exclamationmark.triangle.fill", style: ok ? .success : .warning)
                             }
+                        }
+                    } else {
+                        await MainActor.run {
+                            self.parent.store.showToast(L10n.t("Не удалось скачать фото", "Failed to download photo"), symbol: "exclamationmark.triangle.fill", style: .warning)
+                        }
+                    }
+                }
+            }
+        }
+
+        private func saveImageToVault(_ imageURL: URL, from webView: WKWebView) {
+            fetchRequestHeaders(for: imageURL, from: webView) { [weak self] cookie, referer, ua in
+                guard let self else { return }
+                let useTor = self.parent.tor.phase.isConnected
+                Task {
+                    if let (data, ext) = await ImageSaveService.downloadOriginalImageData(from: imageURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua) {
+                        await MainActor.run {
+                            let ok = VaultMediaStore.shared.saveRawMedia(data: data, ext: ext, kind: .photo) != nil
+                            self.parent.store.showToast(
+                                ok ? L10n.t("Сохранено в приватное хранилище", "Saved to Private Vault") : L10n.t("Ошибка сохранения", "Save failed"),
+                                symbol: ok ? "lock.fill" : "exclamationmark.triangle.fill",
+                                style: ok ? .success : .warning
+                            )
                         }
                     } else {
                         await MainActor.run {

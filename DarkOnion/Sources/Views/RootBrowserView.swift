@@ -10,12 +10,22 @@ struct RootBrowserView: View {
 
     @StateObject private var voiceService = VoiceSearchService()
     @State private var showVoiceSheet = false
+    @State private var shieldShareURL: URL?
+    @State private var shieldPDFURL: URL?
+    @State private var isExportingPDF = false
 
     var body: some View {
         GeometryReader { geo in
             let metrics = DeviceMetrics(width: geo.size.width, height: geo.size.height)
 
             ZStack {
+                if !settings.hasCompletedOnboarding {
+                    OnboardingView(settings: settings, tor: tor, browser: store)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+                        .transition(.opacity)
+                        .zIndex(80)
+                } else {
                 if let tab = store.activeTab, let url = tab.url {
                     if tor.shouldBlockClearnetRequests || (tab.isOnion && !tor.phase.isConnected && settings.torMode != .customSocks5) {
                         torWaitingInterstitial(url: url)
@@ -136,11 +146,7 @@ struct RootBrowserView: View {
                     voiceListeningOverlay.zIndex(25)
                 }
 
-                if !settings.hasCompletedOnboarding {
-                    OnboardingView(settings: settings, tor: tor, browser: store)
-                        .transition(.opacity)
-                        .zIndex(80)
-                }
+                } // end else (hasCompletedOnboarding)
 
                 if vaultAuth.showPrivacyShield {
                     ZStack {
@@ -206,6 +212,22 @@ struct RootBrowserView: View {
         .sheet(isPresented: $store.showDownloadsSheet) { DownloadsView(settings: settings) }
         .sheet(isPresented: $store.showHistorySheet) { HistoryView(store: store, settings: settings) }
         .sheet(isPresented: $store.showPasswordManager) { PasswordManagerView(settings: settings) }
+        .sheet(isPresented: Binding(
+            get: { shieldShareURL != nil },
+            set: { if !$0 { shieldShareURL = nil } }
+        )) {
+            if let shareURL = shieldShareURL {
+                ShareSheet(items: [shareURL])
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { shieldPDFURL != nil },
+            set: { if !$0 { shieldPDFURL = nil } }
+        )) {
+            if let pdfURL = shieldPDFURL {
+                ShareSheet(items: [pdfURL])
+            }
+        }
         .alert(L10n.t("Открыть внешнее приложение?", "Open external app?"), isPresented: Binding(
             get: { store.pendingExternalURL != nil },
             set: { if !$0 { store.pendingExternalURL = nil } }
@@ -423,7 +445,7 @@ struct RootBrowserView: View {
         let isLight = settings.themeMode == .light
         let fg: Color = isLight ? Color(hex: "1C1C1E") : .white
         let subFg: Color = isLight ? Color.black.opacity(0.48) : Color.white.opacity(0.58)
-        let divColor: Color = isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.12)
+        let divColor: Color = isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.11)
         let hasWebPage = store.activeTab?.url != nil
         let statusColor: Color = tor.phase.isConnected
             ? ThemePalette.online
@@ -452,200 +474,264 @@ struct RootBrowserView: View {
                 ? L10n.t("VPN обнаружен", "VPN detected")
                 : L10n.t("Нажмите, чтобы включить", "Tap to connect")
         }()
-        let menuShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let menuShape = RoundedRectangle(cornerRadius: 26, style: .continuous)
         let selectedBridgesCount = bridgeStore.bridges.filter(\.isSelected).count
         let totalBlocked = settings.totalBlockedTrackers + settings.totalBlockedRedirects
+        let menuWidth = min(hasWebPage ? 290 : 272, metrics.width - 36)
+        let maxMenuHeight = min(metrics.height * 0.66, 520)
 
-        return VStack(alignment: .leading, spacing: 10) {
-            // Header: Tor Status + Compact iOS Power Toggle (shown both on Home and on Websites)
-            HStack(spacing: 11) {
-                ZStack {
-                    Circle()
-                        .fill(statusColor.opacity(isLight ? 0.14 : 0.18))
-                        .frame(width: 36, height: 36)
-                    OnionShieldGlyph(statusColor: statusColor, size: 19, isLight: isLight, pulsing: tor.phase.isConnecting)
-                }
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(statusText)
-                        .font(ThemePalette.uiFont(14.5, weight: .semibold))
-                        .foregroundStyle(fg)
-                        .lineLimit(1)
-                    Text(subtitleText)
-                        .font(ThemePalette.uiFont(11.5))
-                        .foregroundStyle(subFg)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Button {
-                    Haptics.medium()
-                    tor.toggleConnection()
-                } label: {
-                    ZStack {
-                        Capsule()
-                            .fill((tor.phase.isConnected || tor.phase.isConnecting) ? ThemePalette.online : (isLight ? Color.black.opacity(0.12) : Color.white.opacity(0.18)))
-                            .frame(width: 48, height: 28)
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 22, height: 22)
-                            .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
-                            .offset(x: (tor.phase.isConnected || tor.phase.isConnecting) ? 10 : -10)
-                    }
-                    .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: tor.phase.isConnected || tor.phase.isConnecting)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-
+        return Group {
             if !hasWebPage {
-                // HOME PAGE: Compact Tor-Only controls (select mode only — no auto-connect!)
-                HStack(spacing: 5) {
-                    torQuickModeChip(L10n.t("Авто", "Auto"), active: settings.torMode == .auto, isLight: isLight, fg: fg) {
-                        selectTorModeFromShield(.auto)
-                    }
-                    torQuickModeChip("VPN", active: settings.torMode == .vpnDirect, isLight: isLight, fg: fg) {
-                        selectTorModeFromShield(.vpnDirect)
-                    }
-                    torQuickModeChip(L10n.t("Мосты", "Bridges"), active: settings.torMode == .bridges, isLight: isLight, fg: fg) {
-                        selectTorModeFromShield(.bridges)
-                    }
-                    torQuickModeChip("Snow", active: settings.torMode == .snowflake, isLight: isLight, fg: fg) {
-                        selectTorModeFromShield(.snowflake)
-                    }
-                }
-                .padding(.horizontal, 12)
+                // HOME PAGE: Compact Tor-Only Liquid Glass menu
+                VStack(alignment: .leading, spacing: 10) {
+                    shieldTorHeader(statusColor: statusColor, statusText: statusText, subtitleText: subtitleText, isLight: isLight, fg: fg, subFg: subFg)
+                        .padding(.horizontal, 14)
+                        .padding(.top, 12)
 
-                Divider().background(divColor).padding(.horizontal, 14)
-
-                VStack(spacing: 0) {
-                    shieldMenuRow(
-                        symbol: "antenna.radiowaves.left.and.right",
-                        title: L10n.t("Мосты Tor", "Tor Bridges"),
-                        trailingText: "\(selectedBridgesCount)/\(bridgeStore.bridges.count)",
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        store.showBridgesSheet = true
-                    }
-                    shieldMenuRow(
-                        symbol: "slider.horizontal.3",
-                        title: L10n.t("Настройки Tor…", "Tor Settings…"),
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        store.showTorSheet = true
-                    }
-                }
-                .padding(.bottom, 6)
-            } else {
-                // WEBSITE: Safari-style Shield (Translate, Aura Block, Cookie Hider, Site Settings, Site Security, Tor)
-                Divider().background(divColor).padding(.horizontal, 14)
-
-                VStack(spacing: 0) {
-                    shieldMenuRow(
-                        symbol: "translate",
-                        title: store.isPageTranslated
-                            ? L10n.t("Показать оригинал", "Show Original")
-                            : settings.translationTarget.translateActionTitle,
-                        trailingDot: store.isPageTranslated ? ThemePalette.online : nil,
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        store.translatePageCommand?(settings.translationTarget.rawValue)
-                    }
-
-                    shieldMenuRow(
-                        symbol: settings.adBlockMode == .off ? "shield.slash" : "shield.fill",
-                        title: "Aura Block",
-                        trailingText: totalBlocked > 0 ? "\(totalBlocked)" : nil,
-                        trailingToggleOn: settings.adBlockMode != .off,
-                        fg: fg
-                    ) {
-                        settings.adBlockMode = (settings.adBlockMode == .off) ? .premium : .off
-                        closeShieldMenu()
-                        store.reloadCommand?()
-                    }
-
-                    shieldMenuRow(
-                        symbol: settings.cookieBannerMode == .off ? "eye" : "eye.slash",
-                        title: L10n.t("Скрывать cookie-окна", "Hide Cookie Popups"),
-                        trailingToggleOn: settings.cookieBannerMode != .off,
-                        fg: fg
-                    ) {
-                        settings.cookieBannerMode = (settings.cookieBannerMode == .off) ? .strict : .off
-                        closeShieldMenu()
-                        store.reloadCommand?()
-                    }
-
-                    // In-app OLED Night Dimmer (0–75%, never changes system iOS brightness)
-                    VStack(spacing: 4) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "sun.min.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(subFg)
-                            Text(L10n.t("Затемнение", "Dimmer"))
-                                .font(ThemePalette.uiFont(12.5, weight: .medium))
-                                .foregroundStyle(fg.opacity(0.9))
-                            Spacer()
-                            Text("\(Int((settings.comicBrightnessDimmer * 100).rounded()))%")
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(subFg)
+                    HStack(spacing: 5) {
+                        torQuickModeChip(L10n.t("Авто", "Auto"), active: settings.torMode == .auto, isLight: isLight, fg: fg) {
+                            selectTorModeFromShield(.auto)
                         }
-                        Slider(value: $settings.comicBrightnessDimmer, in: 0...0.75)
-                            .tint(settings.accentPalette.color)
+                        torQuickModeChip("VPN", active: settings.torMode == .vpnDirect, isLight: isLight, fg: fg) {
+                            selectTorModeFromShield(.vpnDirect)
+                        }
+                        torQuickModeChip(L10n.t("Мосты", "Bridges"), active: settings.torMode == .bridges, isLight: isLight, fg: fg) {
+                            selectTorModeFromShield(.bridges)
+                        }
+                        torQuickModeChip("Snow", active: settings.torMode == .snowflake, isLight: isLight, fg: fg) {
+                            selectTorModeFromShield(.snowflake)
+                        }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 12)
 
-                    if tor.phase.isConnected {
+                    Divider().background(divColor).padding(.horizontal, 14)
+
+                    VStack(spacing: 0) {
                         shieldMenuRow(
-                            symbol: "arrow.triangle.2.circlepath",
-                            title: L10n.t("Новая цепочка (IP)", "New Circuit (IP)"),
+                            symbol: "antenna.radiowaves.left.and.right",
+                            title: L10n.t("Мосты Tor", "Tor Bridges"),
+                            trailingText: "\(selectedBridgesCount)/\(bridgeStore.bridges.count)",
                             fg: fg
                         ) {
                             closeShieldMenu()
-                            tor.requestNewCircuit()
+                            store.showBridgesSheet = true
+                        }
+                        shieldMenuRow(
+                            symbol: "slider.horizontal.3",
+                            title: L10n.t("Настройки Tor…", "Tor Settings…"),
+                            fg: fg
+                        ) {
+                            closeShieldMenu()
+                            store.showTorSheet = true
                         }
                     }
+                    .padding(.bottom, 6)
                 }
+                .frame(width: menuWidth)
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                // WEBSITE: Scrollable iOS 27 Safari Liquid Glass Menu (matches photo-7/8/9, replaces ...)
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        shieldTorHeader(statusColor: statusColor, statusText: statusText, subtitleText: subtitleText, isLight: isLight, fg: fg, subFg: subFg)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 12)
+                            .padding(.bottom, 6)
 
-                Divider().background(divColor).padding(.horizontal, 14)
+                        if tor.phase.isConnected {
+                            safariShieldRow("arrow.triangle.2.circlepath", L10n.t("Новая цепочка (IP)", "New Circuit (IP)"), fg: fg) {
+                                closeShieldMenu()
+                                tor.requestNewCircuit()
+                            }
+                        }
 
-                VStack(spacing: 0) {
-                    shieldMenuRow(
-                        symbol: "slider.horizontal.3",
-                        title: L10n.t("Настройки сайта…", "Website Settings…"),
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        store.showPerSiteSheet = true
-                    }
-                    shieldMenuRow(
-                        symbol: "lock.shield",
-                        title: L10n.t("Безопасность сайта…", "Site Security…"),
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        store.showSiteSecurity = true
-                    }
-                    shieldMenuRow(
-                        symbol: "network",
-                        title: L10n.t("Настройки Tor…", "Tor Settings…"),
-                        fg: fg
-                    ) {
-                        closeShieldMenu()
-                        store.showTorSheet = true
+                        Divider().background(divColor).padding(.horizontal, 16).padding(.vertical, 3)
+
+                        // Reader & Translation (Safari photo-7 style)
+                        safariShieldRow("doc.text", L10n.t("Показать «Для чтения»", "Show Reader"), fg: fg) {
+                            closeShieldMenu()
+                            store.extractReaderCommand? { title, blocks in
+                                store.readerTitle = title
+                                store.readerBlocks = blocks
+                                store.showReaderMode = true
+                            }
+                        }
+                        safariShieldRow(
+                            "translate",
+                            store.isPageTranslated
+                                ? L10n.t("Показать оригинал", "Show Original")
+                                : settings.translationTarget.translateActionTitle,
+                            trailingDot: store.isPageTranslated ? ThemePalette.online : nil,
+                            fg: fg
+                        ) {
+                            closeShieldMenu()
+                            store.translatePageCommand?(settings.translationTarget.rawValue)
+                        }
+                        safariShieldRow(
+                            settings.cookieBannerMode == .off ? "eye" : "eye.slash",
+                            settings.cookieBannerMode == .off
+                                ? L10n.t("Скрыть cookie-окна", "Hide Distractions")
+                                : L10n.t("Cookie-окна скрыты", "Distractions Hidden"),
+                            trailingToggleOn: settings.cookieBannerMode != .off,
+                            fg: fg
+                        ) {
+                            settings.cookieBannerMode = (settings.cookieBannerMode == .off) ? .strict : .off
+                            closeShieldMenu()
+                            store.reloadCommand?()
+                        }
+
+                        Divider().background(divColor).padding(.horizontal, 16).padding(.vertical, 3)
+
+                        // Share, Bookmark, Read Later, Find
+                        safariShieldRow("square.and.arrow.up", L10n.t("Поделиться", "Share"), fg: fg) {
+                            let u = store.activeTab?.url
+                            closeShieldMenu()
+                            shieldShareURL = u
+                        }
+                        safariShieldRow("bookmark", L10n.t("Добавить в: Закладки", "Add Bookmark"), fg: fg) {
+                            if let tab = store.activeTab, let url = tab.url {
+                                store.addFavorite(title: tab.title, urlString: url.absoluteString)
+                            }
+                            closeShieldMenu()
+                        }
+                        safariShieldRow(
+                            store.isCurrentPageInReadingList ? "bookmark.fill" : "book",
+                            store.isCurrentPageInReadingList
+                                ? L10n.t("Убрать из «Дочитать»", "Remove Read Later")
+                                : L10n.t("Дочитать позже", "Read Later"),
+                            fg: fg
+                        ) {
+                            store.toggleCurrentPageInReadingList()
+                            closeShieldMenu()
+                        }
+                        safariShieldRow("doc.text.magnifyingglass", L10n.t("Найти на странице", "Find on Page"), fg: fg) {
+                            closeShieldMenu()
+                            withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
+                                store.showFindInPage = true
+                            }
+                        }
+
+                        Divider().background(divColor).padding(.horizontal, 16).padding(.vertical, 3)
+
+                        // Aura Block & Desktop Mode (Safari photo-7/8)
+                        safariShieldRow(
+                            settings.adBlockMode == .off ? "shield.slash" : "checkmark.shield.fill",
+                            settings.adBlockMode == .off
+                                ? L10n.t("Включить Aura Block", "Enable Aura Block")
+                                : "Aura Block • \(L10n.t("Вкл", "On"))",
+                            subtitle: totalBlocked > 0 ? L10n.t("Заблокировано: \(totalBlocked)", "Blocked: \(totalBlocked)") : nil,
+                            trailingToggleOn: settings.adBlockMode != .off,
+                            fg: fg,
+                            subFg: subFg
+                        ) {
+                            settings.adBlockMode = (settings.adBlockMode == .off) ? .premium : .off
+                            closeShieldMenu()
+                            store.reloadCommand?()
+                        }
+                        safariShieldRow(
+                            (store.activeTab?.desktopMode ?? false) ? "iphone" : "desktopcomputer",
+                            (store.activeTab?.desktopMode ?? false)
+                                ? L10n.t("Мобильная версия сайта", "Request Mobile Website")
+                                : L10n.t("Запросить версию для ПК", "Request Desktop Website"),
+                            fg: fg
+                        ) {
+                            store.toggleDesktopModeForActiveTab()
+                            closeShieldMenu()
+                        }
+
+                        // OLED Night Dimmer Slider
+                        VStack(spacing: 4) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "sun.min.fill")
+                                    .font(.system(size: 13.5))
+                                    .foregroundStyle(subFg)
+                                Text(L10n.t("Затемнение OLED", "OLED Dimmer"))
+                                    .font(ThemePalette.uiFont(13.5, weight: .medium))
+                                    .foregroundStyle(fg.opacity(0.92))
+                                Spacer()
+                                Text("\(Int((settings.comicBrightnessDimmer * 100).rounded()))%")
+                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(subFg)
+                            }
+                            Slider(value: $settings.comicBrightnessDimmer, in: 0...0.75)
+                                .tint(settings.accentPalette.color)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+
+                        Divider().background(divColor).padding(.horizontal, 16).padding(.vertical, 3)
+
+                        // Listen, PDF, Offline, Private Vault (Safari photo-8/9)
+                        safariShieldRow(
+                            store.isSpeakingPage ? "stop.circle.fill" : "waveform",
+                            store.isSpeakingPage
+                                ? L10n.t("Остановить чтение", "Stop Listening")
+                                : L10n.t("Слушать страницу", "Listen to Page"),
+                            fg: fg
+                        ) {
+                            closeShieldMenu()
+                            if store.isSpeakingPage {
+                                PageSpeechService.shared.stop()
+                            } else {
+                                store.extractReaderCommand? { title, blocks in
+                                    let full = ([title] + blocks).joined(separator: ". ")
+                                    let langCode = settings.translationTarget == .en ? "en-US" : "ru-RU"
+                                    PageSpeechService.shared.toggleSpeaking(text: full, languageCode: langCode)
+                                }
+                            }
+                        }
+                        safariShieldRow(
+                            "doc.richtext",
+                            isExportingPDF
+                                ? L10n.t("Создание PDF…", "Creating PDF…")
+                                : L10n.t("Скриншот страницы (PDF)", "Full-Page PDF"),
+                            fg: fg
+                        ) {
+                            guard !isExportingPDF else { return }
+                            isExportingPDF = true
+                            closeShieldMenu()
+                            store.exportFullPagePDFCommand? { pdf in
+                                isExportingPDF = false
+                                if let pdf { shieldPDFURL = pdf }
+                                else { store.showToast(L10n.t("Ошибка PDF", "PDF failed"), symbol: "exclamationmark.triangle", style: .warning) }
+                            }
+                        }
+                        safariShieldRow("arrow.down.doc", L10n.t("Сохранить оффлайн", "Save Offline"), fg: fg) {
+                            closeShieldMenu()
+                            store.saveOfflineArchiveCommand?()
+                        }
+                        safariShieldRow("lock.fill", L10n.t("В приватную папку", "Send to Private Folder"), fg: fg) {
+                            store.sendActiveTabToVault()
+                            closeShieldMenu()
+                        }
+
+                        Divider().background(divColor).padding(.horizontal, 16).padding(.vertical, 3)
+
+                        // Deep Navigation Rows (Safari photo-9 bottom)
+                        safariShieldRow("antenna.radiowaves.left.and.right", L10n.t("Мосты и Tor…", "Tor & Bridges…"), trailingText: "\(selectedBridgesCount)/\(bridgeStore.bridges.count)", showChevron: true, fg: fg) {
+                            closeShieldMenu()
+                            store.showTorSheet = true
+                        }
+                        safariShieldRow("lock.shield", L10n.t("Конфиденциальность и безопасность", "Privacy & Security"), showChevron: true, fg: fg) {
+                            closeShieldMenu()
+                            store.showSiteSecurity = true
+                        }
+                        safariShieldRow("gearshape", L10n.t("Настройки сайта…", "Website Settings…"), showChevron: true, fg: fg) {
+                            closeShieldMenu()
+                            store.showPerSiteSheet = true
+                        }
+                        Spacer(minLength: 8)
                     }
                 }
-                .padding(.bottom, 6)
+                .frame(width: menuWidth)
+                .frame(maxHeight: maxMenuHeight)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .frame(width: min(272, metrics.width - 44))
-        .fixedSize(horizontal: false, vertical: true)
         .background {
             LiquidGlassBackground(
                 shape: menuShape,
-                tintOpacity: max(0.54, settings.glassOpacity * 0.86),
+                tintOpacity: max(0.58, settings.glassOpacity * 0.90),
                 interactive: false,
                 specularStrength: 1.05
             )
@@ -653,8 +739,8 @@ struct RootBrowserView: View {
                 menuShape.fill(
                     LinearGradient(
                         colors: isLight
-                            ? [Color.white.opacity(0.40), Color.white.opacity(0.14)]
-                            : [Color.white.opacity(0.12), Color.black.opacity(0.16)],
+                            ? [Color.white.opacity(0.42), Color.white.opacity(0.16)]
+                            : [Color.white.opacity(0.10), Color.black.opacity(0.18)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -662,7 +748,105 @@ struct RootBrowserView: View {
             }
             .clipShape(menuShape)
         }
-        .shadow(color: .black.opacity(isLight ? 0.16 : 0.50), radius: 24, y: 10)
+        .shadow(color: .black.opacity(isLight ? 0.14 : 0.42), radius: 18, y: 8)
+    }
+
+    private func shieldTorHeader(statusColor: Color, statusText: String, subtitleText: String, isLight: Bool, fg: Color, subFg: Color) -> some View {
+        HStack(spacing: 11) {
+            ZStack {
+                Circle()
+                    .fill(statusColor.opacity(isLight ? 0.14 : 0.18))
+                    .frame(width: 36, height: 36)
+                OnionShieldGlyph(statusColor: statusColor, size: 19, isLight: isLight, pulsing: tor.phase.isConnecting)
+            }
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(statusText)
+                    .font(ThemePalette.uiFont(14.5, weight: .semibold))
+                    .foregroundStyle(fg)
+                    .lineLimit(1)
+                Text(subtitleText)
+                    .font(ThemePalette.uiFont(11.5))
+                    .foregroundStyle(subFg)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button {
+                Haptics.medium()
+                tor.toggleConnection()
+            } label: {
+                ZStack {
+                    Capsule()
+                        .fill((tor.phase.isConnected || tor.phase.isConnecting) ? ThemePalette.online : (isLight ? Color.black.opacity(0.12) : Color.white.opacity(0.18)))
+                        .frame(width: 48, height: 28)
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 22, height: 22)
+                        .shadow(color: .black.opacity(0.20), radius: 2, y: 1)
+                        .offset(x: (tor.phase.isConnected || tor.phase.isConnecting) ? 10 : -10)
+                }
+                .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: tor.phase.isConnected || tor.phase.isConnecting)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func safariShieldRow(
+        _ symbol: String,
+        _ title: String,
+        subtitle: String? = nil,
+        trailingText: String? = nil,
+        trailingDot: Color? = nil,
+        trailingToggleOn: Bool? = nil,
+        showChevron: Bool = false,
+        fg: Color,
+        subFg: Color = .secondary,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            HStack(spacing: 13) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16.5, weight: .regular))
+                    .foregroundStyle(fg.opacity(0.92))
+                    .frame(width: 22, alignment: .center)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(ThemePalette.uiFont(14.5, weight: .regular))
+                        .foregroundStyle(fg)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(ThemePalette.uiFont(11.5))
+                            .foregroundStyle(subFg)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 6)
+                if let trailingText {
+                    Text(trailingText)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(fg.opacity(0.5))
+                }
+                if let trailingToggleOn {
+                    Image(systemName: trailingToggleOn ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 16.5, weight: .medium))
+                        .foregroundStyle(trailingToggleOn ? ThemePalette.online : fg.opacity(0.28))
+                } else if let trailingDot {
+                    Circle().fill(trailingDot).frame(width: 8, height: 8)
+                } else if showChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(fg.opacity(0.35))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9.5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func torQuickModeChip(_ title: String, active: Bool, isLight: Bool, fg: Color, action: @escaping () -> Void) -> some View {

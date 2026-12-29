@@ -102,6 +102,7 @@ final class BrowserStore: ObservableObject {
     var clearCacheCommand: (() -> Void)?
     var exportFullPagePDFCommand: ((@escaping (URL?) -> Void) -> Void)?
     @Published var isPageTranslated: Bool = false
+    @Published var isSpeakingPage: Bool = false
     @Published var activeLiveTranslateHosts: Set<String> = []
     private var pendingScrollProgress: [UUID: Double] = [:]
     var fillLoginCommand: ((String, String) -> Void)?

@@ -207,7 +207,7 @@ struct OnboardingView: View {
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
             .padding(.horizontal, 20)
 
-            // Smooth Language Pill Switcher
+            // Smooth Language Pill Switcher (fixed height so Capsule never expands vertically)
             HStack(spacing: 4) {
                 ForEach(AppLanguage.allCases) { lang in
                     let active = settings.language == lang
@@ -228,14 +228,16 @@ struct OnboardingView: View {
                                 .font(ThemePalette.uiFont(14, weight: .semibold))
                                 .foregroundStyle(active ? (isLight ? .white : .black) : secondary)
                                 .lineLimit(1)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
                         }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(4)
+            .frame(height: 44)
             .background(Capsule().fill(cardBg))
             .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
             .padding(.horizontal, 20)
