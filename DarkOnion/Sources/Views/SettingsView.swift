@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var showWipeConfirm = false
     @State private var showFullWipeConfirm = false
     @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var searchQuery = ""
     @ObservedObject private var updateChecker = UpdateCheckerService.shared
     @ObservedObject private var archive = OfflineArchiveManager.shared
 
@@ -22,6 +23,15 @@ struct SettingsView: View {
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
     private var textSecondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
+
+    private var isSearching: Bool {
+        !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func matches(_ keywords: String) -> Bool {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return q.isEmpty || keywords.lowercased().contains(q)
+    }
 
     private var torStatusBadgeText: String {
         if tor.phase.isConnected {
@@ -44,201 +54,205 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                // Compact iOS Profile-style App Header
-                Section {
-                    HStack(spacing: 13) {
-                        Image(settings.selectedAppIcon.previewAsset)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 56, height: 56)
-                            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(settings.effectiveDisguiseLabel)
-                                .font(ThemePalette.uiFont(19, weight: .semibold))
-                                .foregroundStyle(textPrimary)
-                            Text(L10n.t("Браузер • WebKit • Tor V 1.0", "Browser • WebKit • Tor V 1.0"))
-                                .font(ThemePalette.uiFont(13))
-                                .foregroundStyle(textSecondary)
-                        }
-                        Spacer()
-                    }
-                    .padding(.vertical, 3)
-                    .listRowBackground(rowBg)
-                }
-
-                // 1. Tor & Network (Core iOS Settings group)
-                Section {
-                    Button {
-                        Haptics.light()
-                        showTorModal = true
-                    } label: {
-                        HStack(spacing: 12) {
-                            iosIcon("shield.lefthalf.filled", Color(hex: "5856D6"))
-                            Text(L10n.t("Tor и маршрут", "Tor & Route"))
-                                .font(ThemePalette.uiFont(16))
-                                .foregroundStyle(textPrimary)
-                            Spacer()
-                            HStack(spacing: 6) {
-                                Circle().fill(torStatusDotColor).frame(width: 7, height: 7)
-                                Text(torStatusBadgeText)
-                                    .font(ThemePalette.uiFont(15))
+                if isSearching {
+                    settingsSearchResults
+                } else {
+                    // Compact iOS Profile-style App Header
+                    Section {
+                        HStack(spacing: 13) {
+                            Image(settings.selectedAppIcon.previewAsset)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 56, height: 56)
+                                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(settings.effectiveDisguiseLabel)
+                                    .font(ThemePalette.uiFont(19, weight: .semibold))
+                                    .foregroundStyle(textPrimary)
+                                Text(L10n.t("Браузер • WebKit • Tor V 1.0", "Browser • WebKit • Tor V 1.0"))
+                                    .font(ThemePalette.uiFont(13))
                                     .foregroundStyle(textSecondary)
                             }
-                            chevron
+                            Spacer()
                         }
-                        .contentShape(Rectangle())
+                        .padding(.vertical, 3)
+                        .listRowBackground(rowBg)
                     }
-                    .listRowBackground(rowBg)
 
-                    Button {
-                        Haptics.light()
-                        showBridgesModal = true
-                    } label: {
-                        safariNavRow("antenna.radiowaves.left.and.right", Color(hex: "30B0C7"),
-                                     L10n.t("Мосты", "Bridges"),
-                                     "\(bridgeStore.bridges.filter(\.isSelected).count)/\(bridgeStore.bridges.count)")
-                    }
-                    .listRowBackground(rowBg)
-
-                    HStack(spacing: 12) {
-                        iosIcon("bolt.fill", Color(hex: "34C759"))
-                        Toggle(L10n.t("Автоподключение Tor", "Auto-connect Tor"), isOn: $settings.autoConnectTor)
-                            .font(ThemePalette.uiFont(16))
-                    }
-                    .listRowBackground(rowBg)
-                }
-
-                // 2. General / Search / Translate (like iOS Settings -> Apps -> Safari)
-                Section {
-                    NavigationLink { generalSettingsSubmenu } label: {
-                        compactRow("gear", Color(hex: "8E8E93"),
-                                   L10n.t("Основные", "General"),
-                                   settings.language.title, showChevron: false)
-                    }
-                    .listRowBackground(rowBg)
-
-                    HStack(spacing: 12) {
-                        iosIcon("magnifyingglass", Color(hex: "007AFF"))
-                        Picker(L10n.t("Поисковик", "Search Engine"), selection: $settings.defaultSearchEngine) {
-                            ForEach(SearchEngine.selectableSearchEngines) { eng in
-                                Text(eng.isOnion ? "\(eng.title) (.onion)" : eng.title).tag(eng)
+                    // 1. Tor & Network (Core iOS Settings group)
+                    Section {
+                        Button {
+                            Haptics.light()
+                            showTorModal = true
+                        } label: {
+                            HStack(spacing: 12) {
+                                iosIcon("shield.lefthalf.filled", Color(hex: "5856D6"))
+                                Text(L10n.t("Tor и маршрут", "Tor & Route"))
+                                    .font(ThemePalette.uiFont(16))
+                                    .foregroundStyle(textPrimary)
+                                Spacer()
+                                HStack(spacing: 6) {
+                                    Circle().fill(torStatusDotColor).frame(width: 7, height: 7)
+                                    Text(torStatusBadgeText)
+                                        .font(ThemePalette.uiFont(15))
+                                        .foregroundStyle(textSecondary)
+                                }
+                                chevron
                             }
+                            .contentShape(Rectangle())
                         }
-                        .tint(textSecondary)
-                    }
-                    .listRowBackground(rowBg)
+                        .listRowBackground(rowBg)
 
-                    HStack(spacing: 12) {
-                        iosIcon("translate", Color(hex: "5856D6"))
-                        Picker(L10n.t("Перевод", "Translate"), selection: $settings.translationTarget) {
-                            ForEach(TranslationLanguage.allCases) { lang in
-                                Text(lang.title).tag(lang)
+                        Button {
+                            Haptics.light()
+                            showBridgesModal = true
+                        } label: {
+                            safariNavRow("antenna.radiowaves.left.and.right", Color(hex: "30B0C7"),
+                                         L10n.t("Мосты", "Bridges"),
+                                         "\(bridgeStore.bridges.filter(\.isSelected).count)/\(bridgeStore.bridges.count)")
+                        }
+                        .listRowBackground(rowBg)
+
+                        HStack(spacing: 12) {
+                            iosIcon("bolt.fill", Color(hex: "34C759"))
+                            Toggle(L10n.t("Автоподключение Tor", "Auto-connect Tor"), isOn: $settings.autoConnectTor)
+                                .font(ThemePalette.uiFont(16))
+                        }
+                        .listRowBackground(rowBg)
+                    }
+
+                    // 2. General / Search / Translate (like iOS Settings -> Apps -> Safari)
+                    Section {
+                        NavigationLink { generalSettingsSubmenu } label: {
+                            compactRow("gear", Color(hex: "8E8E93"),
+                                       L10n.t("Основные", "General"),
+                                       settings.language.title, showChevron: false)
+                        }
+                        .listRowBackground(rowBg)
+
+                        HStack(spacing: 12) {
+                            iosIcon("magnifyingglass", Color(hex: "007AFF"))
+                            Picker(L10n.t("Поисковик", "Search Engine"), selection: $settings.defaultSearchEngine) {
+                                ForEach(SearchEngine.selectableSearchEngines) { eng in
+                                    Text(eng.isOnion ? "\(eng.title) (.onion)" : eng.title).tag(eng)
+                                }
                             }
+                            .tint(textSecondary)
                         }
-                        .tint(textSecondary)
-                    }
-                    .listRowBackground(rowBg)
+                        .listRowBackground(rowBg)
 
-                    HStack(spacing: 12) {
-                        iosIcon("iphone", Color(hex: "30B0C7"))
-                        Toggle(L10n.t("Мобильные .onion", "Mobile .onion"), isOn: $settings.mobileAdaptOnion)
-                            .font(ThemePalette.uiFont(16))
-                    }
-                    .listRowBackground(rowBg)
-                } header: {
-                    Text(L10n.t("БРАУЗЕР", "BROWSER"))
-                }
+                        HStack(spacing: 12) {
+                            iosIcon("translate", Color(hex: "5856D6"))
+                            Picker(L10n.t("Перевод", "Translate"), selection: $settings.translationTarget) {
+                                ForEach(TranslationLanguage.allCases) { lang in
+                                    Text(lang.title).tag(lang)
+                                }
+                            }
+                            .tint(textSecondary)
+                        }
+                        .listRowBackground(rowBg)
 
-                // 3. Appearance & Data
-                Section {
-                    NavigationLink { personalizationSubmenu } label: {
-                        compactRow("paintbrush.fill", Color(hex: "FF2D55"),
-                                   L10n.t("Оформление и обои", "Appearance & Wallpapers"),
-                                   settings.themeMode.title, showChevron: false)
+                        HStack(spacing: 12) {
+                            iosIcon("iphone", Color(hex: "30B0C7"))
+                            Toggle(L10n.t("Мобильная версия сайтов", "Mobile View for All Sites"), isOn: $settings.mobileAdaptOnion)
+                                .font(ThemePalette.uiFont(16))
+                        }
+                        .listRowBackground(rowBg)
+                    } header: {
+                        Text(L10n.t("БРАУЗЕР", "BROWSER"))
                     }
-                    .listRowBackground(rowBg)
 
-                    Button {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showDownloadsSheet = true }
-                    } label: {
-                        safariNavRow("arrow.down.circle.fill", Color(hex: "007AFF"),
-                                     L10n.t("Загрузки", "Downloads"), nil)
-                    }
-                    .listRowBackground(rowBg)
+                    // 3. Appearance & Data (OLED & theme live strictly inside Personalization)
+                    Section {
+                        NavigationLink { personalizationSubmenu } label: {
+                            compactRow("paintbrush.fill", Color(hex: "FF2D55"),
+                                       L10n.t("Персонализация", "Personalization"),
+                                       settings.themeMode.title, showChevron: false)
+                        }
+                        .listRowBackground(rowBg)
 
-                    Button {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showHistorySheet = true }
-                    } label: {
-                        safariNavRow("clock.fill", Color(hex: "8E8E93"),
-                                     L10n.t("История", "History"), nil)
-                    }
-                    .listRowBackground(rowBg)
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showDownloadsSheet = true }
+                        } label: {
+                            safariNavRow("arrow.down.circle.fill", Color(hex: "007AFF"),
+                                         L10n.t("Загрузки", "Downloads"), nil)
+                        }
+                        .listRowBackground(rowBg)
 
-                    Button {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showOfflineArchive = true }
-                    } label: {
-                        safariNavRow("tray.full.fill", Color(hex: "30B0C7"),
-                                     L10n.t("Оффлайн-архив", "Offline Archive"),
-                                     "\(archive.items.count)")
-                    }
-                    .listRowBackground(rowBg)
-                }
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showHistorySheet = true }
+                        } label: {
+                            safariNavRow("clock.fill", Color(hex: "8E8E93"),
+                                         L10n.t("История", "History"), nil)
+                        }
+                        .listRowBackground(rowBg)
 
-                // 4. Privacy & Security
-                Section {
-                    NavigationLink { privacySettingsSubmenu } label: {
-                        compactRow("hand.raised.fill", Color(hex: "007AFF"),
-                                   L10n.t("Конфиденциальность", "Privacy & AdBlock"),
-                                   settings.adBlockMode.title, showChevron: false)
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showOfflineArchive = true }
+                        } label: {
+                            safariNavRow("tray.full.fill", Color(hex: "30B0C7"),
+                                         L10n.t("Оффлайн-архив", "Offline Archive"),
+                                         "\(archive.items.count)")
+                        }
+                        .listRowBackground(rowBg)
                     }
-                    .listRowBackground(rowBg)
 
-                    Button {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showPasswordManager = true }
-                    } label: {
-                        safariNavRow("key.fill", Color(hex: "8E8E93"),
-                                     L10n.t("Пароли", "Passwords"), "Face ID")
-                    }
-                    .listRowBackground(rowBg)
+                    // 4. Privacy & Security
+                    Section {
+                        NavigationLink { privacySettingsSubmenu } label: {
+                            compactRow("hand.raised.fill", Color(hex: "007AFF"),
+                                       L10n.t("Конфиденциальность", "Privacy & AdBlock"),
+                                       settings.adBlockMode.title, showChevron: false)
+                        }
+                        .listRowBackground(rowBg)
 
-                    NavigationLink { vaultSettingsSubmenu } label: {
-                        compactRow("faceid", Color(hex: "34C759"),
-                                   settings.neutralVaultLabel,
-                                   settings.vaultFaceIDEnabled ? "Face ID" : L10n.t("Открыто", "Open"), showChevron: false)
-                    }
-                    .listRowBackground(rowBg)
-                } header: {
-                    Text(L10n.t("ЗАЩИТА", "PRIVACY"))
-                } footer: {
-                    Text(L10n.t("Заблокировано трекеров и редиректов: \(settings.totalBlockedTrackers + settings.totalBlockedRedirects).", "Blocked trackers & redirects: \(settings.totalBlockedTrackers + settings.totalBlockedRedirects)."))
-                }
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showPasswordManager = true }
+                        } label: {
+                            safariNavRow("key.fill", Color(hex: "8E8E93"),
+                                         L10n.t("Пароли", "Passwords"), "Face ID")
+                        }
+                        .listRowBackground(rowBg)
 
-                // 5. About & Diagnostics
-                Section {
-                    Button { showUpdatesSheet = true } label: {
-                        compactRow("arrow.down.app.fill", Color(hex: "34C759"),
-                                   L10n.t("Обновления", "Updates"),
-                                   updateChecker.hasUpdateBadge ? L10n.t("Новое", "New") : "V 1.0",
-                                   valueAccent: updateChecker.hasUpdateBadge)
+                        NavigationLink { vaultSettingsSubmenu } label: {
+                            compactRow("faceid", Color(hex: "34C759"),
+                                       settings.neutralVaultLabel,
+                                       settings.vaultFaceIDEnabled ? "Face ID" : L10n.t("Открыто", "Open"), showChevron: false)
+                        }
+                        .listRowBackground(rowBg)
+                    } header: {
+                        Text(L10n.t("ЗАЩИТА", "PRIVACY"))
+                    } footer: {
+                        Text(L10n.t("Заблокировано трекеров и редиректов: \(settings.totalBlockedTrackers + settings.totalBlockedRedirects).", "Blocked trackers & redirects: \(settings.totalBlockedTrackers + settings.totalBlockedRedirects)."))
                     }
-                    .listRowBackground(rowBg)
 
-                    NavigationLink { aboutAppSubmenu } label: {
-                        compactRow("info.circle.fill", Color(hex: "5856D6"),
-                                   L10n.t("О приложении", "About"),
-                                   nil, showChevron: false)
-                    }
-                    .listRowBackground(rowBg)
+                    // 5. About & Diagnostics
+                    Section {
+                        Button { showUpdatesSheet = true } label: {
+                            compactRow("arrow.down.app.fill", Color(hex: "34C759"),
+                                       L10n.t("Обновления", "Updates"),
+                                       updateChecker.hasUpdateBadge ? L10n.t("Новое", "New") : "V 1.0",
+                                       valueAccent: updateChecker.hasUpdateBadge)
+                        }
+                        .listRowBackground(rowBg)
 
-                    Button { showDiagnosticsSheet = true } label: {
-                        safariNavRow("stethoscope", Color(hex: "8E8E93"),
-                                     L10n.t("Диагностика", "Diagnostics"), nil)
+                        NavigationLink { aboutAppSubmenu } label: {
+                            compactRow("info.circle.fill", Color(hex: "5856D6"),
+                                       L10n.t("О приложении", "About"),
+                                       nil, showChevron: false)
+                        }
+                        .listRowBackground(rowBg)
+
+                        Button { showDiagnosticsSheet = true } label: {
+                            safariNavRow("stethoscope", Color(hex: "8E8E93"),
+                                         L10n.t("Диагностика", "Diagnostics"), nil)
+                        }
+                        .listRowBackground(rowBg)
                     }
-                    .listRowBackground(rowBg)
                 }
             }
             .listStyle(.insetGrouped)
@@ -247,6 +261,7 @@ struct SettingsView: View {
             .background(bg.ignoresSafeArea())
             .navigationTitle(L10n.t("Настройки", "Settings"))
             .navigationBarTitleDisplayMode(.large)
+            .searchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .always), prompt: L10n.t("Поиск", "Search"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }
@@ -270,6 +285,70 @@ struct SettingsView: View {
             }
         }
         .preferredColorScheme(ThemePalette.colorScheme)
+    }
+
+    @ViewBuilder
+    private var settingsSearchResults: some View {
+        Section {
+            if matches("tor маршрут vpn snowflake socks5 сеть пинг kill switch") {
+                Button { showTorModal = true } label: {
+                    safariNavRow("shield.lefthalf.filled", Color(hex: "5856D6"), L10n.t("Tor и маршрут", "Tor & Route"), torStatusBadgeText)
+                }.listRowBackground(rowBg)
+            }
+            if matches("мосты bridges obfs4 webtunnel ping пинг") {
+                Button { showBridgesModal = true } label: {
+                    safariNavRow("antenna.radiowaves.left.and.right", Color(hex: "30B0C7"), L10n.t("Мосты", "Bridges"), "\(bridgeStore.bridges.filter(\.isSelected).count)/\(bridgeStore.bridges.count)")
+                }.listRowBackground(rowBg)
+            }
+            if matches("основные general язык поисковик масштаб вкладки скролл автозакрытие фон номера") {
+                NavigationLink { generalSettingsSubmenu } label: {
+                    compactRow("gear", Color(hex: "8E8E93"), L10n.t("Основные", "General"), nil, showChevron: false)
+                }.listRowBackground(rowBg)
+            }
+            if matches("мобильная версия mobile onion пк адаптация iphone") {
+                HStack(spacing: 12) {
+                    iosIcon("iphone", Color(hex: "30B0C7"))
+                    Toggle(L10n.t("Мобильная версия сайтов", "Mobile View for All Sites"), isOn: $settings.mobileAdaptOnion)
+                        .font(ThemePalette.uiFont(16))
+                }.listRowBackground(rowBg)
+            }
+            if matches("персонализация оформление тема oled светлая темная обои шрифт стекло иконка акцент") {
+                NavigationLink { personalizationSubmenu } label: {
+                    compactRow("paintbrush.fill", Color(hex: "FF2D55"), L10n.t("Персонализация", "Personalization"), settings.themeMode.title, showChevron: false)
+                }.listRowBackground(rowBg)
+            }
+            if matches("конфиденциальность приватность adblock реклама webrtc https cookie история трекеры перевод") {
+                NavigationLink { privacySettingsSubmenu } label: {
+                    compactRow("hand.raised.fill", Color(hex: "007AFF"), L10n.t("Конфиденциальность", "Privacy & AdBlock"), settings.adBlockMode.title, showChevron: false)
+                }.listRowBackground(rowBg)
+            }
+            if matches("пароли passwords face id") {
+                Button {
+                    dismiss()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showPasswordManager = true }
+                } label: {
+                    safariNavRow("key.fill", Color(hex: "8E8E93"), L10n.t("Пароли", "Passwords"), "Face ID")
+                }.listRowBackground(rowBg)
+            }
+            if matches("приватная папка vault porno face id блокировка") {
+                NavigationLink { vaultSettingsSubmenu } label: {
+                    compactRow("faceid", Color(hex: "34C759"), settings.neutralVaultLabel, nil, showChevron: false)
+                }.listRowBackground(rowBg)
+            }
+            if matches("обновления github версия") {
+                Button { showUpdatesSheet = true } label: {
+                    compactRow("arrow.down.app.fill", Color(hex: "34C759"), L10n.t("Обновления", "Updates"), "V 1.0")
+                }.listRowBackground(rowBg)
+            }
+            if matches("о приложении about автор костя диагностика") {
+                NavigationLink { aboutAppSubmenu } label: {
+                    compactRow("info.circle.fill", Color(hex: "5856D6"), L10n.t("О приложении", "About"), nil, showChevron: false)
+                }.listRowBackground(rowBg)
+                Button { showDiagnosticsSheet = true } label: {
+                    safariNavRow("stethoscope", Color(hex: "8E8E93"), L10n.t("Диагностика", "Diagnostics"), nil)
+                }.listRowBackground(rowBg)
+            }
+        }
     }
 
     private var chevron: some View {
@@ -369,7 +448,7 @@ struct SettingsView: View {
                     .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never).listRowBackground(rowBg)
             }
             Section(L10n.t("Медиа и страницы", "Media & Pages")) {
-                Toggle(L10n.t("Адаптировать .onion под iPhone", "Adapt .onion for iPhone"), isOn: $settings.mobileAdaptOnion).listRowBackground(rowBg)
+                Toggle(L10n.t("Мобильная версия сайтов", "Mobile View for All Sites"), isOn: $settings.mobileAdaptOnion).listRowBackground(rowBg)
                 Toggle(L10n.t("Кнопка скачивания в видеоплеере", "In-player video download button"), isOn: $settings.videoHUDEnabled).listRowBackground(rowBg)
                 Toggle(L10n.t("Блокировать автовоспроизведение видео", "Block video autoplay"), isOn: $settings.blockAutoplay).listRowBackground(rowBg)
                 Toggle(L10n.t("Распознавать номера и ссылки", "Detect phone numbers & links"), isOn: $settings.dataDetectorsEnabled).listRowBackground(rowBg)

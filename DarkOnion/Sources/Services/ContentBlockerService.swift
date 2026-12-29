@@ -1237,19 +1237,25 @@ final class ContentBlockerService {
             var isOnion = host.endsWith('.onion');
             var alreadyMobile = isAlreadyMobileResponsive();
             var patchedVP = ensureMobileViewport();
-            // Apply CSS to any page lacking a responsive viewport OR .onion sites that still overflow horizontally
+            // Adapt ANY page missing a responsive viewport, rewritten from PC width, or overflowing horizontally
             if (!alreadyMobile || patchedVP) {
-              applyAdaptCSS(isOnion);
-            } else if (isOnion) {
-              // Gentle overflow check for .onion pages that declare device-width but use fixed PC tables/boxes
-              setTimeout(function() {
+              applyAdaptCSS(true);
+            } else {
+              var checkOverflow = function() {
+                if (!window.__doMobileAdaptActive) return;
                 if (document.documentElement && document.documentElement.scrollWidth > window.innerWidth + 16) {
-                  applyAdaptCSS(true);
+                  applyAdaptCSS(isOnion);
                 }
-              }, 120);
+              };
+              setTimeout(checkOverflow, 140);
+              setTimeout(checkOverflow, 900);
             }
           }
-          window.__darkOnionSetMobileAdapt = run;
+          window.__darkOnionSetMobileAdapt = function(active) {
+            window.__doMobileAdaptActive = !!active;
+            run(active);
+          };
+          window.__doMobileAdaptActive = \#(flag);
           if (document.readyState === 'loading') {
             document.addEventListener('DOMContentLoaded', function() { run(\#(flag)); }, { once: true });
           } else {

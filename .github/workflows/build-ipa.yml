@@ -141,7 +141,7 @@ jobs:
         run: |
           TAG="latest"
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          NOTES="DarkOnion V 1.0: Исправлена ошибка SETCONF (status/circuit-established=0), мгновенный переход на мосты при TLS_ERROR (DPI/VPN), память нерабочего VPN (24ч), дедупликация obfs4 мостов и защита от фейкового 3 мс пинга VPN, встроены GeoIP/GeoIP6 (флаги стран в цепочке Tor). Добавлена адаптация .onion под экран iPhone, живой перевод (сохраняется при кликах по тегам, фото и SPA), плавный 120 Гц скролл, полностью переделаны Настройки, Tor и Мосты в компактном стиле iOS, добавлены новые удобные опции в подгруппах. <!-- build-commit:${SHORT_SHA} -->"
+          NOTES="DarkOnion V 1.0: Умный режим «Авто» (запоминает лучший маршрут для сети/VPN и автоматически пробует прямой → мосты → Snowflake), авто-очистка устаревших мостов при ntor AUTH mismatch с подтяжкой замены, мобильная версия для любых ПК-сайтов и .onion (авто-viewport + адаптация переполнения), поиск в Настройках в стиле iOS (OLED и темы строго внутри «Персонализации»). Сохранены GeoIP-флаги, фикс SETCONF, живой перевод и компактный iOS-дизайн. <!-- build-commit:${SHORT_SHA} -->"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" build/DarkOnion.ipa --clobber
             gh release edit "$TAG" \

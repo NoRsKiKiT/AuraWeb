@@ -64,6 +64,8 @@ final class TorManager: ObservableObject {
 
     private let deadVPNInterfaceKey = "DarkOnion.DeadVPNDirectIface"
     private let deadVPNTimestampKey = "DarkOnion.DeadVPNDirectAt"
+    private let bestAutoRouteKey = "DarkOnion.BestAutoRouteMap"
+    private var ntorMismatchCount = 0
 
     private init() {
         vpnDirectFailedForInterface = UserDefaults.standard.string(forKey: deadVPNInterfaceKey)
@@ -76,7 +78,9 @@ final class TorManager: ObservableObject {
                     return
                 }
                 if lower.contains("ntor auth mismatch") {
-                    self.appendLog("Мост отклонён (устаревший ключ), пробуем следующий")
+                    self.ntorMismatchCount += 1
+                    self.appendLog("Мост отклонён (устаревший ключ #\(self.ntorMismatchCount)), исключаем…")
+                    self.syncTorLogFile()
                     return
                 }
                 self.appendLog(msg)
@@ -86,12 +90,30 @@ final class TorManager: ObservableObject {
         refreshVPNStatus()
     }
 
+    private func currentAutoNetworkKey() -> String {
+        "\(currentNetworkKind.rawValue)|\(detectedVPNInterface)"
+    }
+
+    private func cachedBestAutoRoute() -> String? {
+        let map = UserDefaults.standard.dictionary(forKey: bestAutoRouteKey) as? [String: String]
+        return map?[currentAutoNetworkKey()]
+    }
+
+    private func saveBestAutoRoute(_ route: String) {
+        var map = (UserDefaults.standard.dictionary(forKey: bestAutoRouteKey) as? [String: String]) ?? [:]
+        map[currentAutoNetworkKey()] = route
+        UserDefaults.standard.set(map, forKey: bestAutoRouteKey)
+    }
+
     private func rememberDeadVPNDirect(interface: String) {
         guard !interface.isEmpty else { return }
         vpnDirectFailedForInterface = interface
         vpnDirectFailedAt = Date()
         UserDefaults.standard.set(interface, forKey: deadVPNInterfaceKey)
         UserDefaults.standard.set(vpnDirectFailedAt, forKey: deadVPNTimestampKey)
+        if cachedBestAutoRoute() == "direct" {
+            saveBestAutoRoute("bridges")
+        }
     }
 
     private func isDeadVPNDirectRemembered(interface: String) -> Bool {
@@ -361,16 +383,27 @@ final class TorManager: ObservableObject {
                 vpnDirectFailedAt = nil
                 UserDefaults.standard.removeObject(forKey: deadVPNInterfaceKey)
                 UserDefaults.standard.removeObject(forKey: deadVPNTimestampKey)
+                if cachedBestAutoRoute() == "bridges" || cachedBestAutoRoute() == "snowflake" {
+                    saveBestAutoRoute("direct")
+                }
             }
         case .bridges:
             useBridges = true
         case .auto:
-            let vpnFailed = isExternalVPNActive && isDeadVPNDirectRemembered(interface: detectedVPNInterface)
-            useBridges = !isExternalVPNActive || forceBridgesFallback || forceSnowflakeMode || vpnFailed
+            let cached = cachedBestAutoRoute()
+            if forceSnowflakeMode || (cached == "snowflake" && failoverAttempts == 0 && !forceBridgesFallback) {
+                forceSnowflakeMode = true
+                useBridges = true
+            } else {
+                let vpnFailed = isExternalVPNActive && isDeadVPNDirectRemembered(interface: detectedVPNInterface)
+                let preferBridgesByHistory = (cached == "bridges")
+                useBridges = !isExternalVPNActive || forceBridgesFallback || vpnFailed || preferBridgesByHistory
+            }
         case .customSocks5:
             useBridges = forceSnowflakeMode
         }
 
+        ntorMismatchCount = 0
         isUsingSnowflake = forceSnowflakeMode
 
         if !forceSnowflakeMode && settings.torMode == .auto && useBridges {
@@ -679,10 +712,10 @@ final class TorManager: ObservableObject {
         failoverWatchdog?.cancel()
         if forceSnowflakeMode { return }
         if !useBridges && settings.torMode == .auto {
-            // Commercial VPNs often drop raw Tor relay handshakes. Wait 14s so normal consensus boot
+            // Commercial VPNs often drop raw Tor relay handshakes. Wait 12s so normal consensus boot
             // finishes cleanly; if still stuck below 25%, silently pivot to bridges and remember this VPN.
             failoverWatchdog = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 14_000_000_000)
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard let self, self.connectAttemptID == attemptID, !self.phase.isConnected else { return }
@@ -698,20 +731,32 @@ final class TorManager: ObservableObject {
             }
             return
         }
-        guard useBridges && settings.autoFailoverBridges && failoverAttempts < 3 else { return }
+        guard useBridges && settings.autoFailoverBridges else { return }
         failoverWatchdog = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 35_000_000_000)
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.connectAttemptID == attemptID, !self.phase.isConnected else { return }
-                if case .connecting(let p, _) = self.phase, p >= 60 { return }
+                if case .connecting(let p, _) = self.phase, p >= 65 { return }
                 self.syncTorLogFile()
-                let next = BridgeStore.shared.pickFailoverBridges(afterFailed: self.attemptedBridges, network: self.currentNetworkKind)
-                if !next.isEmpty {
+                if self.failoverAttempts < 2 {
+                    let next = BridgeStore.shared.pickFailoverBridges(afterFailed: self.attemptedBridges, network: self.currentNetworkKind)
+                    if !next.isEmpty {
+                        self.failoverAttempts += 1
+                        self.phase = .connecting(progress: 16, summary: "Пробуем другие мосты (#\(self.failoverAttempts))…")
+                        self.syncLiveActivity()
+                        self.appendLog("Мосты не ответили за 30с → следующая группа (#\(self.failoverAttempts))")
+                        self.connect(resetFailover: false)
+                        return
+                    }
+                }
+                if settings.torMode == .auto {
                     self.failoverAttempts += 1
-                    self.phase = .connecting(progress: 16, summary: "Пробуем резервные мосты…")
+                    self.phase = .connecting(progress: 18, summary: "Переключаемся на Snowflake…")
                     self.syncLiveActivity()
-                    self.appendLog("Мосты не ответили за 35с → авто-переключение (#\(self.failoverAttempts))")
+                    self.appendLog("Мосты недоступны → авто-переключение на Snowflake (WebRTC)")
+                    self.forceSnowflakeMode = true
+                    self.forceBridgesFallback = true
                     self.connect(resetFailover: false)
                 }
             }
@@ -748,19 +793,39 @@ final class TorManager: ObservableObject {
         guard !isSyncingTorLog, let dir = activeTorDir else { return }
         isSyncingTorLog = true
         let logURL = dir.appendingPathComponent("tor.log")
+        let hadNtorMismatch = (ntorMismatchCount > 0)
         Task.detached(priority: .utility) { [weak self] in
-            let tailLines = Self.readLogTail(url: logURL, maxBytes: 16384, maxLines: 24)
+            let tailLines = Self.readLogTail(url: logURL, maxBytes: 16384, maxLines: 28)
             await MainActor.run {
                 guard let self else { return }
                 self.isSyncingTorLog = false
                 var sawTLSStorm = false
+                var badBridgeNeedles: [String] = []
                 for line in tailLines where !self.lastSyncedTorLogLines.contains(line) {
                     self.lastSyncedTorLogLines.insert(line)
                     if self.lastSyncedTorLogLines.count > 240 { self.lastSyncedTorLogLines.removeAll(keepingCapacity: true) }
                     self.appendLog(line)
                     if (line.contains("TLS_ERROR") || line.contains("SSL state error in HANDSHAKE"))
-                        && (line.contains("count 5") || line.contains("count 6") || line.contains("count 7") || line.contains("count 8") || line.contains("count 9") || line.contains("count 1")) {
+                        && (line.contains("count 4") || line.contains("count 5") || line.contains("count 6") || line.contains("count 7") || line.contains("count 8") || line.contains("count 9") || line.contains("count 1")) {
                         sawTLSStorm = true
+                    }
+                    // Extract failing bridge address/fingerprint when proxy/ntor rejects it
+                    let lower = line.lowercased()
+                    if hadNtorMismatch && (lower.contains("obfs4") || lower.contains("bridge") || lower.contains("proxy") || lower.contains("general socks server failure") || lower.contains("connection refused")) {
+                        for tok in line.split(separator: " ") {
+                            let s = String(tok).trimmingCharacters(in: CharacterSet(charactersIn: "(),;[]\"'"))
+                            if s.contains(":") && s.first?.isNumber == true {
+                                badBridgeNeedles.append(s)
+                            } else if s.count == 40 && s.allSatisfy({ $0.isHexDigit }) {
+                                badBridgeNeedles.append(s)
+                            }
+                        }
+                    }
+                }
+                if !badBridgeNeedles.isEmpty {
+                    let pruned = BridgeStore.shared.markBridgesOffline(matchingAddresses: badBridgeNeedles)
+                    if pruned > 0 {
+                        self.appendLog("Авто-очистка: исключено \(pruned) устаревших мостов (подтянута замена)")
                     }
                 }
                 if sawTLSStorm,
@@ -1025,6 +1090,15 @@ final class TorManager: ObservableObject {
         proxyGeneration = UUID()
         if !attemptedBridges.isEmpty {
             BridgeStore.shared.markBridgesWorked(attemptedBridges.map(\.id), on: currentNetworkKind)
+        }
+        if AppSettings.shared.torMode == .auto {
+            if isUsingSnowflake {
+                saveBestAutoRoute("snowflake")
+            } else if !attemptedBridges.isEmpty || label.contains("Мост") {
+                saveBestAutoRoute("bridges")
+            } else {
+                saveBestAutoRoute("direct")
+            }
         }
         appendLog("Tor готов • \(label) • SOCKS \(socksHost):\(port)")
         syncLiveActivity(); Haptics.success()

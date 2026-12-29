@@ -128,12 +128,55 @@ final class BridgeStore: ObservableObject {
         failedBridgeIDs.removeAll()
     }
 
+    func markBridgesOffline(matchingAddresses addresses: [String]) -> Int {
+        guard !addresses.isEmpty else { return 0 }
+        let needles = Set(addresses.map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        guard !needles.isEmpty else { return 0 }
+        var removed = 0
+        for idx in bridges.indices {
+            let addr = bridges[idx].displayAddress.lowercased()
+            let hostPort = "\(bridges[idx].testHost.lowercased()):\(bridges[idx].testPort)"
+            let fp = Self.fingerprint(of: bridges[idx]).lowercased()
+            let hit = needles.contains(where: { n in
+                addr == n || hostPort == n || (!fp.isEmpty && n.contains(fp)) || n.contains(bridges[idx].testHost.lowercased())
+            })
+            if hit && !bridges[idx].isCustom {
+                if bridges[idx].isSelected || bridges[idx].lastStatus != .offline {
+                    bridges[idx].lastStatus = .offline
+                    bridges[idx].isSelected = false
+                    failedBridgeIDs.insert(bridges[idx].id)
+                    removed += 1
+                }
+            }
+        }
+        if removed > 0 {
+            let currentSelected = bridges.filter { $0.isSelected && $0.isEnabled && $0.lastStatus != .offline }.count
+            if currentSelected < 4 {
+                let candidates = bridges.indices.filter {
+                    bridges[$0].isEnabled && !bridges[$0].isSelected && bridges[$0].lastStatus != .offline && !failedBridgeIDs.contains(bridges[$0].id)
+                }.sorted { i, j in
+                    let a = bridges[i], b = bridges[j]
+                    let isV4A = !a.testHost.contains(":") && a.testHost.contains(".")
+                    let isV4B = !b.testHost.contains(":") && b.testHost.contains(".")
+                    let ra = (a.transport == .obfs4 && isV4A) ? 0 : (a.transport == .obfs4 ? 1 : 2)
+                    let rb = (b.transport == .obfs4 && isV4B) ? 0 : (b.transport == .obfs4 ? 1 : 2)
+                    return ra != rb ? ra < rb : (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
+                }
+                for idx in candidates.prefix(6 - currentSelected) {
+                    bridges[idx].isSelected = true
+                }
+            }
+            save()
+        }
+        return removed
+    }
+
     func pickFailoverBridges(afterFailed current: [TorBridge], network: NetworkKind) -> [TorBridge] {
         for b in current { failedBridgeIDs.insert(b.id) }
         let pool = bridges.filter { $0.isEnabled && !failedBridgeIDs.contains($0.id) && $0.lastStatus != .offline }
         let preferred = pool.filter { network == .wifi ? $0.workedOnWifi : ($0.workedOnCellular) }
         let sorted = (preferred.isEmpty ? pool : preferred).sorted { ($0.latencyMs ?? 500) < ($1.latencyMs ?? 500) }
-        let next = Array(Self.deduplicatedByFingerprint(sorted).prefix(4))
+        let next = Array(Self.deduplicatedByFingerprint(sorted).prefix(5))
         if !next.isEmpty {
             let nextIDs = Set(next.map(\.id))
             for idx in bridges.indices { bridges[idx].isSelected = nextIDs.contains(bridges[idx].id) }
