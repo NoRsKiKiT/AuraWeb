@@ -132,7 +132,7 @@ final class TorManager: ObservableObject {
                 cfg.applyCredential(username: settings.customSocksUsername, password: settings.customSocksPassword)
             }
             return cfg
-        case .auto, .vpnDirect, .bridges:
+        case .auto, .vpnDirect, .bridges, .snowflake:
             guard phase.isConnected, socksPort > 0 else { return nil }
             return ProxyConfiguration(socksv5Proxy: NWEndpoint.hostPort(host: Self.makeNWHost(socksHost), port: NWEndpoint.Port(integerLiteral: socksPort)))
         }
