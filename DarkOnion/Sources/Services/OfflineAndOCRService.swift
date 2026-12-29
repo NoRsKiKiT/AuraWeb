@@ -198,6 +198,9 @@ struct OCRTextBlock: Identifiable, Equatable {
     var translatedText: String? = nil
     var bgHex: String = "#121216"
     var fgHex: String = "#FFFFFF"
+    /// Median normalized height of individual original lines inside this bubble (0...1)
+    var avgLineHeight: CGFloat = 0.03
+    var lineCount: Int = 1
 
     var displayText: String {
         if let t = translatedText, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -211,7 +214,7 @@ enum ImageOCRService {
     private static let cacheLock = NSLock()
     private static var resultCache: [String: [OCRTextBlock]] = [:]
     private static var cacheOrder: [String] = []
-    private static let maxCachedImages = 80
+    private static let maxCachedImages = 120
 
     static func cachedBlocks(forKey key: String) -> [OCRTextBlock]? {
         cacheLock.lock()
@@ -232,7 +235,7 @@ enum ImageOCRService {
     }
 
     static func recognizeBlocks(from image: UIImage) async -> [OCRTextBlock] {
-        guard let cgImage = normalizedCGImage(image, maxDimension: 1680),
+        guard let cgImage = normalizedCGImage(image, maxDimension: 1280),
               cgImage.width > 12, cgImage.height > 12 else { return [] }
         return await withCheckedContinuation { continuation in
             let lock = NSLock()
@@ -246,23 +249,34 @@ enum ImageOCRService {
             }
             DispatchQueue.global(qos: .userInitiated).async {
                 autoreleasepool {
-                    let sampler = PixelColorSampler(cgImage: cgImage)
                     let request = VNRecognizeTextRequest { req, _ in
                         let observations = (req.results as? [VNRecognizedTextObservation]) ?? []
+                        guard !observations.isEmpty else { finish([]); return }
+                        let sampler = PixelColorSampler(cgImage: cgImage)
                         let rawBlocks = observations.compactMap { obs -> OCRTextBlock? in
                             guard let best = obs.topCandidates(1).first,
-                                  best.confidence >= 0.25 else { return nil }
+                                  best.confidence >= 0.22 else { return nil }
                             let text = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard Self.isMeaningfulDialogue(text) else { return nil }
                             let colors = sampler?.sampleBubbleColors(boundingBox: obs.boundingBox) ?? ("#FFFFFF", "#111111")
-                            return OCRTextBlock(text: text, boundingBox: obs.boundingBox, bgHex: colors.0, fgHex: colors.1)
+                            return OCRTextBlock(
+                                text: text,
+                                boundingBox: obs.boundingBox,
+                                bgHex: colors.0,
+                                fgHex: colors.1,
+                                avgLineHeight: obs.boundingBox.height,
+                                lineCount: 1
+                            )
                         }
                         finish(Self.mergeComicBubbles(rawBlocks))
                     }
                     request.recognitionLevel = .accurate
                     request.usesLanguageCorrection = true
-                    request.minimumTextHeight = 0.012
-                    request.recognitionLanguages = ["en-US", "ja-JP", "ru-RU", "zh-Hans", "ko-KR"]
+                    if #available(iOS 16.0, *) {
+                        request.automaticallyDetectsLanguage = true
+                    }
+                    request.minimumTextHeight = 0.015
+                    request.recognitionLanguages = ["en-US", "ja-JP", "ru-RU", "ko-KR", "zh-Hans"]
                     let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
                     do {
                         try handler.perform([request])
@@ -346,11 +360,15 @@ enum ImageOCRService {
                     mergedText += " " + piece
                 }
             }
+            let heights = ordered.map { $0.boundingBox.height }.sorted()
+            let medianH = heights[heights.count / 2]
             return OCRTextBlock(
                 text: mergedText,
                 boundingBox: unionBox,
                 bgHex: ordered[0].bgHex,
-                fgHex: ordered[0].fgHex
+                fgHex: ordered[0].fgHex,
+                avgLineHeight: medianH,
+                lineCount: ordered.count
             )
         }
     }
@@ -361,7 +379,7 @@ enum ImageOCRService {
         private var bytes: [UInt8]
 
         init?(cgImage: CGImage) {
-            let maxSide = 512
+            let maxSide = 320
             let scale = min(1.0, Double(maxSide) / Double(max(cgImage.width, cgImage.height)))
             let w = max(16, Int(Double(cgImage.width) * scale))
             let h = max(16, Int(Double(cgImage.height) * scale))

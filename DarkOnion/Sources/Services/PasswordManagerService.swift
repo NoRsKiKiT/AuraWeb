@@ -114,7 +114,7 @@ final class PasswordManagerService: ObservableObject {
             lastError = L10n.t("Настройте Face ID или код-пароль iPhone для защиты паролей.", "Set up Face ID or iPhone passcode to protect passwords.")
             return false
         }
-        let prompt = reason ?? L10n.t("Откройте менеджер паролей DarkOnion", "Unlock DarkOnion Password Manager")
+        let prompt = reason ?? L10n.t("Откройте менеджер паролей Aura Web", "Unlock Aura Web Password Manager")
         do {
             let ok = try await context.evaluatePolicy(policy, localizedReason: prompt)
             if ok {

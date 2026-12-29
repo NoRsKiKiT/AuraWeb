@@ -3,6 +3,7 @@ import SwiftUI
 struct PasswordManagerView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var manager = PasswordManagerService.shared
+    var isEmbedded: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     @State private var searchText = ""
@@ -24,30 +25,52 @@ struct PasswordManagerView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if !manager.isUnlocked {
-                    lockView
-                } else {
-                    unlockedList
+        Group {
+            if isEmbedded {
+                passwordContent
+            } else {
+                NavigationStack {
+                    passwordContent
                 }
+                .preferredColorScheme(ThemePalette.colorScheme)
             }
-            .background(bg.ignoresSafeArea())
-            .navigationTitle(L10n.t("Пароли", "Passwords"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if manager.isUnlocked {
-                        Button {
-                            editingCredential = nil
-                            showEditor = true
-                        } label: {
-                            Image(systemName: "plus")
-                                .fontWeight(.semibold)
-                                .foregroundStyle(textPrimary)
-                        }
+        }
+        .onAppear {
+            if !manager.isUnlocked {
+                Task { _ = await manager.unlock() }
+            }
+        }
+        .onDisappear {
+            revealedIDs.removeAll()
+            manager.lock()
+        }
+    }
+
+    private var passwordContent: some View {
+        Group {
+            if !manager.isUnlocked {
+                lockView
+            } else {
+                unlockedList
+            }
+        }
+        .background(bg.ignoresSafeArea())
+        .navigationTitle(L10n.t("Пароли", "Passwords"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if manager.isUnlocked {
+                ToolbarItem(placement: isEmbedded ? .topBarTrailing : .topBarLeading) {
+                    Button {
+                        editingCredential = nil
+                        showEditor = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(textPrimary)
                     }
                 }
+            }
+            if !isEmbedded {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) {
                         manager.lock()
@@ -57,21 +80,11 @@ struct PasswordManagerView: View {
                     .foregroundStyle(textPrimary)
                 }
             }
-            .sheet(isPresented: $showEditor) {
-                PasswordEditorSheet(settings: settings, existing: editingCredential) { saved in
-                    manager.addOrUpdate(saved)
-                }
-            }
         }
-        .preferredColorScheme(ThemePalette.colorScheme)
-        .onAppear {
-            if !manager.isUnlocked {
-                Task { _ = await manager.unlock() }
+        .sheet(isPresented: $showEditor) {
+            PasswordEditorSheet(settings: settings, existing: editingCredential) { saved in
+                manager.addOrUpdate(saved)
             }
-        }
-        .onDisappear {
-            revealedIDs.removeAll()
-            manager.lock()
         }
     }
 

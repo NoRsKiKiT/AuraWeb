@@ -682,6 +682,8 @@ struct WebViewContainer: UIViewRepresentable {
                                 "y": Double(1.0 - bb.maxY),
                                 "w": Double(bb.width),
                                 "h": Double(bb.height),
+                                "lh": Double(b.avgLineHeight),
+                                "lc": b.lineCount,
                                 "t": t,
                                 "bg": b.bgHex,
                                 "fg": b.fgHex
@@ -913,6 +915,10 @@ struct WebViewContainer: UIViewRepresentable {
 
         private func renderErrorPage(in webView: WKWebView, error: Error) {
             let nsErr = error as NSError
+            DispatchQueue.main.async { [weak self] in
+                self?.parent.store.isLoading = false
+                self?.parent.store.loadProgress = 0
+            }
             if nsErr.code == NSURLErrorCancelled { return }
             if nsErr.domain == "WebKitErrorDomain" && (nsErr.code == 102 || nsErr.code == 204) { return }
             let rawURL = (nsErr.userInfo[NSURLErrorFailingURLStringErrorKey] as? String)

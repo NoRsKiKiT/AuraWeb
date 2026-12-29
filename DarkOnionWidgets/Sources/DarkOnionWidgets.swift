@@ -12,15 +12,15 @@ struct TorWidgetEntry: TimelineEntry {
 
 struct TorWidgetProvider: TimelineProvider {
     func placeholder(in context: Context) -> TorWidgetEntry {
-        TorWidgetEntry(date: .now, status: "DarkOnion", subtitle: "Tor готов к запуску")
+        TorWidgetEntry(date: .now, status: "Aura Web", subtitle: "Tor готов к запуску")
     }
 
     func getSnapshot(in context: Context, completion: @escaping (TorWidgetEntry) -> Void) {
-        completion(TorWidgetEntry(date: .now, status: "DarkOnion", subtitle: "Быстрый доступ • Tor"))
+        completion(TorWidgetEntry(date: .now, status: "Aura Web", subtitle: "Быстрый доступ • Tor"))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<TorWidgetEntry>) -> Void) {
-        let entry = TorWidgetEntry(date: .now, status: "DarkOnion", subtitle: "Нажмите для запуска Tor")
+        let entry = TorWidgetEntry(date: .now, status: "Aura Web", subtitle: "Нажмите для запуска Tor")
         let next = Calendar.current.date(byAdding: .hour, value: 1, to: .now) ?? .now
         completion(Timeline(entries: [entry], policy: .after(next)))
     }
@@ -65,7 +65,7 @@ struct DarkOnionHomeWidget: Widget {
         StaticConfiguration(kind: kind, provider: TorWidgetProvider()) { entry in
             TorWidgetView(entry: entry)
         }
-        .configurationDisplayName("DarkOnion Tor")
+        .configurationDisplayName("Aura Web Tor")
         .description("Быстрый запуск браузера и подключения к сети Tor.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
@@ -111,7 +111,7 @@ struct DarkOnionLiveActivity: Widget {
                     HStack(spacing: 6) {
                         Image(systemName: context.state.isConnected ? "checkmark.shield.fill" : "shield.lefthalf.filled")
                             .foregroundStyle(context.state.isConnected ? .green : .yellow)
-                        Text("DarkOnion")
+                        Text("Aura Web")
                             .font(.system(size: 13, weight: .bold))
                     }
                 }

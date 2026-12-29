@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ru</string>
 	<key>CFBundleDisplayName</key>
-	<string>DarkOnion</string>
+	<string>Aura Web</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -65,7 +65,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Локальный доступ нужен для подключения браузера к встроенному прокси Tor (127.0.0.1).</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Микрофон используется для голосового поиска в адресной строке DarkOnion.</string>
+	<string>Микрофон используется для голосового поиска в адресной строке Aura Web.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Распознавание речи нужно для быстрого ввода запросов и адресов голосом.</string>
 	<key>NSCameraUsageDescription</key>

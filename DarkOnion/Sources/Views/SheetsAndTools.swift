@@ -9,138 +9,78 @@ struct AddressEditorOverlay: View {
     @ObservedObject var settings: AppSettings
     let onVoiceTap: () -> Void
 
-    private var matchedHistory: [HistoryEntry] {
-        let q = store.addressInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return Array(store.history.prefix(4)) }
-        return Array(store.history.filter {
-            $0.title.lowercased().contains(q) || $0.urlString.lowercased().contains(q)
-        }.prefix(5))
-    }
-
     var body: some View {
         let isLight = settings.themeMode == .light
         let primary = ThemePalette.primaryText(highContrast: true)
         let secondary = ThemePalette.secondaryText(highContrast: true)
         return ZStack {
-            Color.black.opacity(isLight ? 0.35 : 0.80)
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(isLight ? 0.16 : 0.72))
                 .ignoresSafeArea()
                 .onTapGesture {
-                    withAnimation(Motion.snappy()) {
+                    withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
                         store.isEditingAddress = false
                     }
                 }
 
-            VStack(spacing: 12) {
-                // Input field capsule
+            VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
+                        .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(secondary)
                     SelectableAddressTextField(
                         text: $store.addressInput,
-                        placeholder: L10n.t("Поиск, Google или .onion", "Search, Google or .onion"),
+                        placeholder: L10n.t("Поиск или адрес сайта", "Search or enter address"),
                         textColor: isLight ? .black : .white,
                         placeholderColor: isLight ? UIColor.darkGray : UIColor.lightGray,
                         font: UIFont.systemFont(ofSize: settings.scaledUIFontSize(16)),
                         onSubmit: { store.openInput(store.addressInput) }
                     )
-                    .frame(height: 24)
+                    .frame(height: 26)
                     if !store.addressInput.isEmpty {
-                        Button { store.addressInput = "" } label: {
+                        Button {
+                            Haptics.selection()
+                            store.addressInput = ""
+                        } label: {
                             Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 17))
                                 .foregroundStyle(secondary)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                     }
                     Button {
-                        store.isEditingAddress = false
-                        store.showQRScanner = true
+                        withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
+                            store.isEditingAddress = false
+                        }
                     } label: {
-                        Image(systemName: "qrcode.viewfinder")
-                            .foregroundStyle(primary.opacity(0.85))
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(primary.opacity(0.72))
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.12)))
+                            .contentShape(Rectangle())
                     }
-                    Button {
-                        store.isEditingAddress = false
-                        onVoiceTap()
-                    } label: {
-                        Image(systemName: "mic")
-                            .foregroundStyle(primary.opacity(0.85))
-                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
-                .background {
-                    LiquidGlassBackground(shape: RoundedRectangle(cornerRadius: 18, style: .continuous), tintOpacity: max(0.75, settings.glassOpacity), interactive: false)
-                }
-
-                // Quick Search Engine Chips (including Google + Tor engines)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(SearchEngine.selectableSearchEngines) { engine in
-                            Button {
-                                Haptics.selection()
-                                let q = store.addressInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                                if q.isEmpty {
-                                    store.openInput(engine.homeURL.absoluteString)
-                                } else {
-                                    store.openInput(engine.searchURL(for: q).absoluteString)
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    if engine.isOnion {
-                                        Circle().fill(ThemePalette.online).frame(width: 5, height: 5)
-                                    }
-                                    Text(engine.title)
-                                        .font(ThemePalette.uiFont(12.5, weight: .semibold))
-                                        .foregroundStyle(primary)
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(Capsule().fill(ThemePalette.surface(mode: settings.themeMode)).overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.6)))
-                            }
-                            .buttonStyle(LiquidPressStyle())
-                        }
-                    }
-                }
-
-                // Matched history suggestions
-                if !matchedHistory.isEmpty {
-                    VStack(spacing: 0) {
-                        ForEach(Array(matchedHistory.enumerated()), id: \.element.id) { idx, entry in
-                            Button {
-                                store.openInput(entry.urlString)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "clock")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(secondary)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(entry.title).font(.system(size: 14, weight: .medium)).foregroundStyle(primary).lineLimit(1)
-                                        Text(entry.urlString).font(.system(size: 11.5)).foregroundStyle(secondary).lineLimit(1)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                            }
-                            .buttonStyle(.plain)
-                            if idx < matchedHistory.count - 1 {
-                                Divider().overlay(ThemePalette.hairline()).padding(.leading, 36)
-                            }
-                        }
-                    }
-                    .background(RoundedRectangle(cornerRadius: 14).fill(ThemePalette.surface(mode: settings.themeMode)))
-                }
-
-                Button(L10n.t("Отмена", "Cancel")) {
-                    withAnimation(Motion.snappy()) { store.isEditingAddress = false }
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(primary.opacity(0.88))
-                .padding(.top, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(isLight ? Color.white : Color(hex: "1C1C22"))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.16), lineWidth: 0.8)
+                        )
+                )
+                .shadow(color: .black.opacity(isLight ? 0.14 : 0.45), radius: 18, y: 8)
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
 
                 Spacer()
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 18)
         }
     }
 }
@@ -280,21 +220,11 @@ struct PageMenuSheet: View {
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 }
 
-                // Compact Safari-style Essential Rows
+                // Compact Safari-style Essential Page Actions (no duplicates with Shield!)
                 Section {
-                    safariRow(
-                        store.isPageTranslated
-                            ? L10n.t("Показать оригинал", "Show Original")
-                            : settings.translationTarget.translateActionTitle,
-                        "translate",
-                        accentDot: store.isPageTranslated ? ThemePalette.online : nil
-                    ) {
-                        dismiss()
-                        store.translatePageCommand?(settings.translationTarget.rawValue)
-                    }
                     safariRow(L10n.t("Найти на странице", "Find on Page"), "text.magnifyingglass") {
                         dismiss()
-                        withAnimation(Motion.snappy()) { store.showFindInPage = true }
+                        withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) { store.showFindInPage = true }
                     }
                     safariRow(L10n.t("Режим чтения", "Show Reader"), "doc.plaintext") {
                         dismiss()
@@ -325,30 +255,6 @@ struct PageMenuSheet: View {
                         dismiss()
                         store.saveOfflineArchiveCommand?()
                     }
-                    safariRow(L10n.t("Настройки веб-сайта", "Website Settings"), "gearshape") {
-                        dismiss()
-                        store.showPerSiteSheet = true
-                    }
-                }
-
-                Section {
-                    Toggle(isOn: Binding(
-                        get: { settings.adBlockMode != .off },
-                        set: { on in
-                            settings.adBlockMode = on ? .premium : .off
-                            store.reloadCommand?()
-                        }
-                    )) {
-                        HStack(spacing: 10) {
-                            Image(systemName: settings.adBlockMode == .off ? "hand.raised.slash" : "hand.raised.fill")
-                                .font(.system(size: 16))
-                                .foregroundStyle(settings.adBlockMode == .off ? .secondary : ThemePalette.online)
-                            Text("AdBlock Premium")
-                                .font(ThemePalette.uiFont(15.5))
-                                .foregroundStyle(ThemePalette.primaryText(highContrast: true))
-                        }
-                    }
-                    .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
                 }
             }
             .listStyle(.insetGrouped)
@@ -513,52 +419,67 @@ struct BookmarksManagerView: View {
 struct HistoryView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var settings: AppSettings
+    var isEmbedded: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        if isEmbedded {
+            historyContent
+        } else {
+            NavigationStack {
+                historyContent
+            }
+            .preferredColorScheme(ThemePalette.colorScheme)
+        }
+    }
+
+    private var historyContent: some View {
         let primary = ThemePalette.primaryText(highContrast: true)
         let rowBg = ThemePalette.surface(mode: settings.themeMode)
-        NavigationStack {
-            List {
-                if store.history.isEmpty {
-                    Text(L10n.t("История пуста", "History is empty")).foregroundStyle(.secondary)
-                        .listRowBackground(rowBg)
-                } else {
-                    ForEach(store.history) { entry in
-                        Button {
-                            store.openInput(entry.urlString)
-                            dismiss()
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.title).foregroundStyle(primary).font(.system(size: 14.5, weight: .medium)).lineLimit(1)
-                                Text(entry.urlString).foregroundStyle(.secondary).font(.system(size: 11.5)).lineLimit(1)
-                            }
+        return List {
+            if store.history.isEmpty {
+                Text(L10n.t("История пуста", "History is empty")).foregroundStyle(.secondary)
+                    .listRowBackground(rowBg)
+            } else {
+                ForEach(store.history) { entry in
+                    Button {
+                        store.openInput(entry.urlString)
+                        if isEmbedded { store.showSettings = false }
+                        dismiss()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.title).foregroundStyle(primary).font(.system(size: 14.5, weight: .medium)).lineLimit(1)
+                            Text(entry.urlString).foregroundStyle(.secondary).font(.system(size: 11.5)).lineLimit(1)
                         }
-                        .listRowBackground(rowBg)
                     }
+                    .listRowBackground(rowBg)
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
-            .navigationTitle(L10n.t("История", "History"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+        .navigationTitle(L10n.t("История", "History"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !store.history.isEmpty {
+                ToolbarItem(placement: isEmbedded ? .topBarTrailing : .topBarLeading) {
                     Button(L10n.t("Очистить", "Clear")) { store.clearHistory() }.foregroundStyle(ThemePalette.danger)
                 }
+            }
+            if !isEmbedded {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }.foregroundStyle(primary)
                 }
             }
         }
-        .preferredColorScheme(ThemePalette.colorScheme)
     }
 }
 
 struct DownloadsView: View {
     @ObservedObject var manager = DownloadsManager.shared
     @ObservedObject var settings: AppSettings
+    var isEmbedded: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var previewURL: URL?
 
@@ -568,82 +489,92 @@ struct DownloadsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if manager.items.isEmpty {
-                    Text(L10n.t("Загрузок пока нет. Видео и файлы также доступны в приложении «Файлы» → DarkOnion.", "No downloads yet. Videos and files are also available in Files → DarkOnion."))
-                        .font(ThemePalette.uiFont(13.5))
-                        .foregroundStyle(.secondary)
-                        .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
-                } else {
-                    ForEach(manager.items) { item in
-                        let isVid = isVideoFile(item.filename)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Button {
-                                if item.isCompleted {
-                                    previewURL = manager.fileURL(for: item)
-                                }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    TelegramSquircleIcon(
-                                        symbol: isVid ? "film.fill" : "doc.fill",
-                                        colors: isVid
-                                            ? [Color(hex: "0A84FF")]
-                                            : [Color(hex: "5E5CE6")],
-                                        size: 30
-                                    )
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(item.filename)
-                                            .foregroundStyle(ThemePalette.primaryText(highContrast: true))
-                                            .font(ThemePalette.uiFont(14.5, weight: .medium))
-                                            .lineLimit(1)
-                                        Text(item.errorMessage ?? (item.isCompleted ? item.formattedSize : "\(L10n.t("Загрузка", "Downloading")) \(Int(item.progress * 100))%…"))
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(item.errorMessage != nil ? ThemePalette.danger : .secondary)
-                                    }
-                                    Spacer()
-                                }
+        if isEmbedded {
+            downloadsContent
+        } else {
+            NavigationStack {
+                downloadsContent
+            }
+            .preferredColorScheme(ThemePalette.colorScheme)
+        }
+    }
+
+    private var downloadsContent: some View {
+        List {
+            if manager.items.isEmpty {
+                Text(L10n.t("Загрузок пока нет. Видео и файлы также доступны в приложении «Файлы» → Aura Web.", "No downloads yet. Videos and files are also available in Files."))
+                    .font(ThemePalette.uiFont(13.5))
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
+            } else {
+                ForEach(manager.items) { item in
+                    let isVid = isVideoFile(item.filename)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button {
+                            if item.isCompleted {
+                                previewURL = manager.fileURL(for: item)
                             }
-                            if !item.isCompleted && item.errorMessage == nil {
-                                ProgressView(value: min(1.0, max(0.02, item.progress)))
-                                    .tint(ThemePalette.online)
+                        } label: {
+                            HStack(spacing: 12) {
+                                TelegramSquircleIcon(
+                                    symbol: isVid ? "film.fill" : "doc.fill",
+                                    colors: isVid
+                                        ? [Color(hex: "0A84FF")]
+                                        : [Color(hex: "5E5CE6")],
+                                    size: 30
+                                )
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.filename)
+                                        .foregroundStyle(ThemePalette.primaryText(highContrast: true))
+                                        .font(ThemePalette.uiFont(14.5, weight: .medium))
+                                        .lineLimit(1)
+                                    Text(item.errorMessage ?? (item.isCompleted ? item.formattedSize : "\(L10n.t("Загрузка", "Downloading")) \(Int(item.progress * 100))%…"))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(item.errorMessage != nil ? ThemePalette.danger : .secondary)
+                                }
+                                Spacer()
                             }
                         }
-                        .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
-                        .swipeActions(edge: .leading) {
-                            if item.isCompleted && isVid {
-                                Button(L10n.t("В Фото", "Photos")) {
-                                    VideoDownloadService.shared.saveToPhotos(fileURL: manager.fileURL(for: item)) { ok, msg in
-                                        BrowserStore.shared.showToast(msg, symbol: ok ? "photo.fill" : "exclamationmark.triangle", style: ok ? .success : .warning)
-                                    }
-                                }
+                        if !item.isCompleted && item.errorMessage == nil {
+                            ProgressView(value: min(1.0, max(0.02, item.progress)))
                                 .tint(ThemePalette.online)
+                        }
+                    }
+                    .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
+                    .swipeActions(edge: .leading) {
+                        if item.isCompleted && isVid {
+                            Button(L10n.t("В Фото", "Photos")) {
+                                VideoDownloadService.shared.saveToPhotos(fileURL: manager.fileURL(for: item)) { ok, msg in
+                                    BrowserStore.shared.showToast(msg, symbol: ok ? "photo.fill" : "exclamationmark.triangle", style: ok ? .success : .warning)
+                                }
                             }
+                            .tint(ThemePalette.online)
                         }
-                        .swipeActions(edge: .trailing) {
-                            Button(L10n.t("Удалить", "Delete"), role: .destructive) { manager.delete(item) }
-                        }
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button(L10n.t("Удалить", "Delete"), role: .destructive) { manager.delete(item) }
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
-            .navigationTitle(L10n.t("Загрузки", "Downloads"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+        .navigationTitle(L10n.t("Загрузки", "Downloads"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !isEmbedded {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }.foregroundStyle(ThemePalette.primaryText(highContrast: true))
                 }
             }
-            .sheet(item: Binding(
-                get: { previewURL.map { URLWrapper(url: $0) } },
-                set: { previewURL = $0?.url }
-            )) { wrapper in
-                QuickLookPreview(url: wrapper.url)
-            }
         }
-        .preferredColorScheme(ThemePalette.colorScheme)
+        .sheet(item: Binding(
+            get: { previewURL.map { URLWrapper(url: $0) } },
+            set: { previewURL = $0?.url }
+        )) { wrapper in
+            QuickLookPreview(url: wrapper.url)
+        }
     }
 }
 

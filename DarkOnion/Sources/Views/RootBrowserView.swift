@@ -168,13 +168,23 @@ struct RootBrowserView: View {
         }
         .preferredColorScheme(ThemePalette.colorScheme)
         .sheet(isPresented: $store.showTorSheet) { TorControlSheet(tor: tor, bridgeStore: bridgeStore, settings: settings, browser: store) }
-        .sheet(isPresented: $store.showBridgesSheet) { BridgesView(bridgeStore: bridgeStore, tor: tor, settings: settings) }
+        .sheet(isPresented: $store.showBridgesSheet) {
+            BridgesView(bridgeStore: bridgeStore, tor: tor, settings: settings)
+                .presentationDetents([.fraction(0.62), .large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(28)
+        }
         .sheet(isPresented: $store.showTabsOverview) { TabsOverviewView(store: store, settings: settings, vaultAuth: vaultAuth) }
         .sheet(isPresented: $store.showTabSearch) { TabSearchOverlay(store: store, settings: settings, vaultAuth: vaultAuth) }
         .sheet(isPresented: $store.showSettings) { SettingsView(settings: settings, tor: tor, bridgeStore: bridgeStore, browser: store) }
         .sheet(isPresented: $store.showAddFavoriteSheet) { AddFavoriteSheet(store: store, settings: settings) }
         .sheet(isPresented: $store.showBookmarksSheet) { BookmarksManagerView(store: store, settings: settings) }
-        .sheet(isPresented: $store.showPageMenu) { PageMenuSheet(store: store, tor: tor, settings: settings) }
+        .sheet(isPresented: $store.showPageMenu) {
+            PageMenuSheet(store: store, tor: tor, settings: settings)
+                .presentationDetents([.fraction(0.56), .large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(26)
+        }
         .sheet(isPresented: $store.showPerSiteSheet) {
             PerSiteSettingsSheet(host: store.activeTab?.url?.host ?? "", settings: settings, store: store)
         }
@@ -203,6 +213,26 @@ struct RootBrowserView: View {
             }
             Button(L10n.t("Отмена", "Cancel"), role: .cancel) { store.pendingExternalURL = nil }
         } message: { Text(store.pendingExternalURL?.absoluteString ?? "") }
+        .alert(L10n.t("Для .onion нужен Tor", "Tor Required for .onion"), isPresented: Binding(
+            get: { store.pendingOnionURL != nil },
+            set: { if !$0 { store.pendingOnionURL = nil } }
+        )) {
+            Button(L10n.t("Подключить Tor", "Connect Tor")) {
+                if let target = store.pendingOnionURL {
+                    store.pendingOnionURL = nil
+                    tor.connect()
+                    store.openResolvedURL(target)
+                }
+            }
+            Button(L10n.t("Отмена", "Cancel"), role: .cancel) {
+                store.pendingOnionURL = nil
+            }
+        } message: {
+            Text(L10n.t(
+                "Без подключения к сети Tor сайт .onion не откроется. Включить Tor сейчас?",
+                "You cannot access .onion sites without Tor. Connect Tor now?"
+            ))
+        }
     }
 
     private func torWaitingInterstitial(url: URL) -> some View {
@@ -384,13 +414,14 @@ struct RootBrowserView: View {
         .buttonStyle(LiquidPressStyle())
     }
 
-    // MARK: - Compact Tor-Only Liquid Glass Shield Menu
+    // MARK: - Context-Aware Liquid Glass Shield Menu (Home: Tor-only | Website: Tor + Aura Block + Translate + Safari Privacy)
 
     private func shieldGlassPopoverMenu(metrics: DeviceMetrics) -> some View {
         let isLight = settings.themeMode == .light
         let fg: Color = isLight ? Color(hex: "1C1C1E") : .white
         let subFg: Color = isLight ? Color.black.opacity(0.48) : Color.white.opacity(0.58)
         let divColor: Color = isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.12)
+        let hasWebPage = store.activeTab?.url != nil
         let statusColor: Color = tor.phase.isConnected
             ? ThemePalette.online
             : (tor.phase.isConnecting ? ThemePalette.warning : (tor.phase.isErrorColor ? ThemePalette.danger : subFg))
@@ -417,13 +448,14 @@ struct RootBrowserView: View {
             if tor.isExternalVPNActive {
                 return L10n.t("Нажмите переключатель для Tor", "Toggle to connect Tor")
             }
-            return L10n.t("Анонимная маршрутизация", "Onion routing")
+            return settings.torMode.title
         }()
         let menuShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         let selectedBridgesCount = bridgeStore.bridges.filter(\.isSelected).count
+        let totalBlocked = settings.totalBlockedTrackers + settings.totalBlockedRedirects
 
         return VStack(alignment: .leading, spacing: 10) {
-            // Header: Status + Compact iOS Power Toggle
+            // Header: Tor Status + Compact iOS Power Toggle (shown both on Home and on Websites)
             HStack(spacing: 11) {
                 ZStack {
                     Circle()
@@ -463,64 +495,135 @@ struct RootBrowserView: View {
             .padding(.horizontal, 14)
             .padding(.top, 12)
 
-            // Compact 4-Mode Strip
-            HStack(spacing: 5) {
-                torQuickModeChip(L10n.t("Авто", "Auto"), active: settings.torMode == .auto && !tor.isUsingSnowflake, isLight: isLight, fg: fg) {
-                    selectTorModeFromShield(.auto)
+            if !hasWebPage {
+                // HOME PAGE: Compact Tor-Only controls (select mode only — no auto-connect!)
+                HStack(spacing: 5) {
+                    torQuickModeChip(L10n.t("Авто", "Auto"), active: settings.torMode == .auto, isLight: isLight, fg: fg) {
+                        selectTorModeFromShield(.auto)
+                    }
+                    torQuickModeChip("VPN", active: settings.torMode == .vpnDirect, isLight: isLight, fg: fg) {
+                        selectTorModeFromShield(.vpnDirect)
+                    }
+                    torQuickModeChip(L10n.t("Мосты", "Bridges"), active: settings.torMode == .bridges, isLight: isLight, fg: fg) {
+                        selectTorModeFromShield(.bridges)
+                    }
+                    torQuickModeChip("Snow", active: settings.torMode == .snowflake, isLight: isLight, fg: fg) {
+                        selectTorModeFromShield(.snowflake)
+                    }
                 }
-                torQuickModeChip("VPN", active: settings.torMode == .vpnDirect && !tor.isUsingSnowflake, isLight: isLight, fg: fg) {
-                    selectTorModeFromShield(.vpnDirect)
-                }
-                torQuickModeChip(L10n.t("Мосты", "Bridges"), active: settings.torMode == .bridges && !tor.isUsingSnowflake, isLight: isLight, fg: fg) {
-                    selectTorModeFromShield(.bridges)
-                }
-                torQuickModeChip("Snow", active: tor.isUsingSnowflake, isLight: isLight, fg: fg) {
-                    Haptics.medium()
-                    tor.connectWithSnowflake()
-                }
-            }
-            .padding(.horizontal, 12)
+                .padding(.horizontal, 12)
 
-            Divider().background(divColor).padding(.horizontal, 14)
+                Divider().background(divColor).padding(.horizontal, 14)
 
-            // Compact Tor-only actions
-            VStack(spacing: 0) {
-                if tor.phase.isConnected {
+                VStack(spacing: 0) {
                     shieldMenuRow(
-                        symbol: "arrow.triangle.2.circlepath",
-                        title: L10n.t("Новая цепочка (IP)", "New Circuit (IP)"),
+                        symbol: "antenna.radiowaves.left.and.right",
+                        title: L10n.t("Мосты Tor", "Tor Bridges"),
+                        trailingText: "\(selectedBridgesCount)/\(bridgeStore.bridges.count)",
                         fg: fg
                     ) {
                         closeShieldMenu()
-                        tor.requestNewCircuit()
+                        store.showBridgesSheet = true
+                    }
+                    shieldMenuRow(
+                        symbol: "slider.horizontal.3",
+                        title: L10n.t("Настройки Tor…", "Tor Settings…"),
+                        fg: fg
+                    ) {
+                        closeShieldMenu()
+                        store.showTorSheet = true
                     }
                 }
-                shieldMenuRow(
-                    symbol: "antenna.radiowaves.left.and.right",
-                    title: L10n.t("Мосты Tor", "Tor Bridges"),
-                    trailingText: "\(selectedBridgesCount)/\(bridgeStore.bridges.count)",
-                    fg: fg
-                ) {
-                    closeShieldMenu()
-                    store.showBridgesSheet = true
+                .padding(.bottom, 6)
+            } else {
+                // WEBSITE: Safari-style Shield (Translate, Aura Block, Cookie Hider, Site Settings, Site Security, Tor)
+                Divider().background(divColor).padding(.horizontal, 14)
+
+                VStack(spacing: 0) {
+                    shieldMenuRow(
+                        symbol: "translate",
+                        title: store.isPageTranslated
+                            ? L10n.t("Показать оригинал", "Show Original")
+                            : settings.translationTarget.translateActionTitle,
+                        trailingDot: store.isPageTranslated ? ThemePalette.online : nil,
+                        fg: fg
+                    ) {
+                        closeShieldMenu()
+                        store.translatePageCommand?(settings.translationTarget.rawValue)
+                    }
+
+                    shieldMenuRow(
+                        symbol: settings.adBlockMode == .off ? "shield.slash" : "shield.fill",
+                        title: "Aura Block",
+                        trailingText: totalBlocked > 0 ? "\(totalBlocked)" : nil,
+                        trailingToggleOn: settings.adBlockMode != .off,
+                        fg: fg
+                    ) {
+                        settings.adBlockMode = (settings.adBlockMode == .off) ? .premium : .off
+                        closeShieldMenu()
+                        store.reloadCommand?()
+                    }
+
+                    shieldMenuRow(
+                        symbol: settings.cookieBannerMode == .off ? "eye" : "eye.slash",
+                        title: L10n.t("Скрывать cookie-окна", "Hide Cookie Popups"),
+                        trailingToggleOn: settings.cookieBannerMode != .off,
+                        fg: fg
+                    ) {
+                        settings.cookieBannerMode = (settings.cookieBannerMode == .off) ? .strict : .off
+                        closeShieldMenu()
+                        store.reloadCommand?()
+                    }
+
+                    if tor.phase.isConnected {
+                        shieldMenuRow(
+                            symbol: "arrow.triangle.2.circlepath",
+                            title: L10n.t("Новая цепочка (IP)", "New Circuit (IP)"),
+                            fg: fg
+                        ) {
+                            closeShieldMenu()
+                            tor.requestNewCircuit()
+                        }
+                    }
                 }
-                shieldMenuRow(
-                    symbol: "slider.horizontal.3",
-                    title: L10n.t("Настройки Tor…", "Tor Settings…"),
-                    fg: fg
-                ) {
-                    closeShieldMenu()
-                    store.showTorSheet = true
+
+                Divider().background(divColor).padding(.horizontal, 14)
+
+                VStack(spacing: 0) {
+                    shieldMenuRow(
+                        symbol: "slider.horizontal.3",
+                        title: L10n.t("Настройки сайта…", "Website Settings…"),
+                        fg: fg
+                    ) {
+                        closeShieldMenu()
+                        store.showPerSiteSheet = true
+                    }
+                    shieldMenuRow(
+                        symbol: "lock.shield",
+                        title: L10n.t("Безопасность сайта…", "Site Security…"),
+                        fg: fg
+                    ) {
+                        closeShieldMenu()
+                        store.showSiteSecurity = true
+                    }
+                    shieldMenuRow(
+                        symbol: "network",
+                        title: L10n.t("Настройки Tor…", "Tor Settings…"),
+                        fg: fg
+                    ) {
+                        closeShieldMenu()
+                        store.showTorSheet = true
+                    }
                 }
+                .padding(.bottom, 6)
             }
-            .padding(.bottom, 6)
         }
-        .frame(width: min(268, metrics.width - 48))
+        .frame(width: min(272, metrics.width - 44))
         .fixedSize(horizontal: false, vertical: true)
         .background {
             LiquidGlassBackground(
                 shape: menuShape,
-                tintOpacity: max(0.50, settings.glassOpacity * 0.84),
+                tintOpacity: max(0.54, settings.glassOpacity * 0.86),
                 interactive: false,
                 specularStrength: 1.05
             )
@@ -528,8 +631,8 @@ struct RootBrowserView: View {
                 menuShape.fill(
                     LinearGradient(
                         colors: isLight
-                            ? [Color.white.opacity(0.36), Color.white.opacity(0.10)]
-                            : [Color.white.opacity(0.12), Color.black.opacity(0.12)],
+                            ? [Color.white.opacity(0.40), Color.white.opacity(0.14)]
+                            : [Color.white.opacity(0.12), Color.black.opacity(0.16)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -537,7 +640,7 @@ struct RootBrowserView: View {
             }
             .clipShape(menuShape)
         }
-        .shadow(color: .black.opacity(isLight ? 0.16 : 0.48), radius: 24, y: 10)
+        .shadow(color: .black.opacity(isLight ? 0.16 : 0.50), radius: 24, y: 10)
     }
 
     private func torQuickModeChip(_ title: String, active: Bool, isLight: Bool, fg: Color, action: @escaping () -> Void) -> some View {
@@ -560,15 +663,14 @@ struct RootBrowserView: View {
     private func selectTorModeFromShield(_ mode: TorMode) {
         Haptics.selection()
         settings.torMode = mode
-        if tor.phase.isConnected || tor.phase.isConnecting || tor.isUsingSnowflake {
-            tor.connect(resetFailover: true)
-        }
     }
 
     private func shieldMenuRow(
         symbol: String,
         title: String,
         trailingText: String? = nil,
+        trailingDot: Color? = nil,
+        trailingToggleOn: Bool? = nil,
         fg: Color,
         action: @escaping () -> Void
     ) -> some View {
@@ -585,15 +687,26 @@ struct RootBrowserView: View {
                     .font(ThemePalette.uiFont(14, weight: .regular))
                     .foregroundStyle(fg)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.86)
                 Spacer(minLength: 6)
                 if let trailingText {
                     Text(trailingText)
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(fg.opacity(0.5))
                 }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(fg.opacity(0.32))
+                if let trailingToggleOn {
+                    Image(systemName: trailingToggleOn ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(trailingToggleOn ? ThemePalette.online : fg.opacity(0.28))
+                } else if let trailingDot {
+                    Circle()
+                        .fill(trailingDot)
+                        .frame(width: 8, height: 8)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(fg.opacity(0.32))
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8.5)
@@ -603,7 +716,7 @@ struct RootBrowserView: View {
     }
 
     private func closeShieldMenu() {
-        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.20)) {
+        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.18)) {
             store.showShieldMenu = false
         }
     }

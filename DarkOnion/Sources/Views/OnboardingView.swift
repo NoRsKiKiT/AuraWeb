@@ -1,823 +1,585 @@
 import SwiftUI
-import PhotosUI
 
 struct OnboardingView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var tor: TorManager
     @ObservedObject var browser: BrowserStore
 
-    private let totalSteps = 5
+    private let totalSteps = 4
     @State private var step: Int = 0
     @State private var movingForward: Bool = true
-    @State private var selectedPhotoItem: PhotosPickerItem?
-    @State private var heroPulse: Bool = false
+    @State private var orbBreath: Bool = false
+    @Namespace private var langPillNS
 
     private var isLight: Bool { settings.themeMode == .light }
+    private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
+    private var cardBg: Color { ThemePalette.surface(mode: settings.themeMode) }
     private var primary: Color { ThemePalette.primaryText(highContrast: true) }
     private var secondary: Color { ThemePalette.secondaryText(highContrast: true) }
-    private var cardBg: Color { ThemePalette.surface(mode: settings.themeMode) }
     private var accent: Color { settings.accentPalette.color }
 
     private var slideTransition: AnyTransition {
-        let insertionEdge: Edge = movingForward ? .trailing : .leading
-        let removalEdge: Edge = movingForward ? .leading : .trailing
-        return .asymmetric(
-            insertion: .move(edge: insertionEdge).combined(with: .opacity),
-            removal: .move(edge: removalEdge).combined(with: .opacity)
+        .asymmetric(
+            insertion: .move(edge: movingForward ? .trailing : .leading).combined(with: .opacity),
+            removal: .move(edge: movingForward ? .leading : .trailing).combined(with: .opacity)
         )
     }
 
     var body: some View {
         GeometryReader { geo in
-            let h = geo.size.height
-            let isShort = h < 700
-            let isCompactH = h < 790
-            let contentMaxW: CGFloat = geo.size.width >= 700 ? 520 : .infinity
+            let isShort = geo.size.height < 700
+            let maxW: CGFloat = geo.size.width >= 700 ? 500 : .infinity
 
-            VStack(spacing: 0) {
-                // Tappable Progress Bar + Skip
-                HStack(spacing: 12) {
-                    HStack(spacing: 6) {
-                        ForEach(0..<totalSteps, id: \.self) { idx in
-                            Button {
-                                guard idx != step else { return }
-                                Haptics.selection()
-                                go(to: idx)
-                            } label: {
+            ZStack {
+                // Clean Ambient Aura Glow Background (Zero jank, 120 Hz pure GPU gradient)
+                bg.ignoresSafeArea()
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [stepGlowColor.opacity(isLight ? 0.20 : 0.28), .clear],
+                            center: .center,
+                            startRadius: 20,
+                            endRadius: 260
+                        )
+                    )
+                    .frame(width: 480, height: 480)
+                    .offset(y: -geo.size.height * 0.22)
+                    .scaleEffect(orbBreath ? 1.06 : 0.96)
+                    .animation(.easeInOut(duration: 3.2).repeatForever(autoreverses: true), value: orbBreath)
+                    .ignoresSafeArea()
+
+                VStack(spacing: 0) {
+                    // Top Progress Strip
+                    HStack(spacing: 10) {
+                        HStack(spacing: 6) {
+                            ForEach(0..<totalSteps, id: \.self) { idx in
                                 Capsule()
-                                    .fill(idx == step ? (isLight ? Color.black : Color.white) : (idx < step ? accent.opacity(0.85) : primary.opacity(0.20)))
-                                    .frame(width: idx == step ? 26 : 8, height: 7)
-                                    .padding(.vertical, 6)
-                                    .contentShape(Rectangle())
+                                    .fill(idx == step ? primary : primary.opacity(idx < step ? 0.48 : 0.16))
+                                    .frame(width: idx == step ? 28 : 8, height: 6)
+                                    .onTapGesture {
+                                        guard idx != step else { return }
+                                        Haptics.selection()
+                                        go(to: idx)
+                                    }
                             }
-                            .buttonStyle(.plain)
                         }
-                    }
-                    Spacer()
-                    if step < totalSteps - 1 {
-                        Button(L10n.t("Пропустить", "Skip")) {
-                            finishOnboarding()
-                        }
-                        .font(ThemePalette.uiFont(13.5, weight: .medium))
-                        .foregroundStyle(secondary)
-                    } else {
-                        Text("\(step + 1) / \(totalSteps)")
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .animation(Motion.spring(reduced: settings.reducedMotionOverride), value: step)
+
+                        Spacer()
+
+                        if step < totalSteps - 1 {
+                            Button(L10n.t("Пропустить", "Skip")) {
+                                finish()
+                            }
+                            .font(ThemePalette.uiFont(14, weight: .medium))
                             .foregroundStyle(secondary)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, isShort ? 6 : 12)
-                .frame(maxWidth: contentMaxW)
-
-                // Non-scrolling fixed-viewport step container with smooth back-and-forth transitions
-                ZStack {
-                    Group {
-                        switch step {
-                        case 0:
-                            stepWelcome(isShort: isShort, isCompactH: isCompactH)
-                        case 1:
-                            stepTorAndVPN(isShort: isShort, isCompactH: isCompactH)
-                        case 2:
-                            stepCapabilities(isShort: isShort, isCompactH: isCompactH)
-                        case 3:
-                            stepAppearance(isShort: isShort, isCompactH: isCompactH)
-                        default:
-                            stepReady(isShort: isShort, isCompactH: isCompactH)
                         }
                     }
-                    .id(step)
-                    .transition(slideTransition)
-                }
-                .frame(maxWidth: contentMaxW, maxHeight: .infinity)
-                .clipped()
+                    .padding(.horizontal, 22)
+                    .padding(.top, isShort ? 8 : 14)
+                    .frame(maxWidth: maxW)
 
-                // Bottom Navigation Action Bar
-                HStack(spacing: 12) {
-                    if step > 0 {
+                    // Fixed-viewport Content (No Scrolling Needed on Any iPhone 12–17!)
+                    ZStack {
+                        Group {
+                            switch step {
+                            case 0: welcomeSlide(isShort: isShort)
+                            case 1: shieldAndTorSlide(isShort: isShort)
+                            case 2: appearanceSlide(isShort: isShort)
+                            default: readySlide(isShort: isShort)
+                            }
+                        }
+                        .id(step)
+                        .transition(slideTransition)
+                    }
+                    .frame(maxWidth: maxW, maxHeight: .infinity)
+                    .clipped()
+
+                    // Bottom Action Dock
+                    HStack(spacing: 12) {
+                        if step > 0 {
+                            Button {
+                                Haptics.light()
+                                go(to: step - 1)
+                            } label: {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(primary)
+                                    .frame(width: isShort ? 48 : 54, height: isShort ? 48 : 54)
+                                    .background(Circle().fill(cardBg))
+                                    .overlay(Circle().strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
+                            }
+                            .buttonStyle(LiquidPressStyle())
+                        }
+
                         Button {
-                            Haptics.light()
-                            go(to: step - 1)
+                            Haptics.medium()
+                            if step < totalSteps - 1 {
+                                go(to: step + 1)
+                            } else {
+                                finish()
+                            }
                         } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(primary)
-                                .frame(width: isShort ? 46 : 52, height: isShort ? 46 : 52)
-                                .background(LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: true))
+                            HStack(spacing: 8) {
+                                Text(step < totalSteps - 1
+                                     ? L10n.t("Продолжить", "Continue")
+                                     : L10n.t("Открыть Aura Web", "Start Aura Web"))
+                                    .font(ThemePalette.uiFont(isShort ? 15.5 : 16.5, weight: .bold))
+                                Image(systemName: step < totalSteps - 1 ? "arrow.right" : "checkmark")
+                                    .font(.system(size: 14.5, weight: .bold))
+                            }
+                            .foregroundStyle(isLight ? .white : .black)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: isShort ? 48 : 54)
+                            .background(Capsule().fill(isLight ? Color.black : Color.white))
                         }
                         .buttonStyle(LiquidPressStyle())
-                        .transition(.scale(scale: 0.85).combined(with: .opacity))
                     }
-
-                    Button {
-                        Haptics.medium()
-                        if step < totalSteps - 1 {
-                            go(to: step + 1)
-                        } else {
-                            finishOnboarding()
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Text(step < totalSteps - 1
-                                 ? L10n.t("Далее", "Continue")
-                                 : L10n.t("Начать пользоваться", "Start Browsing"))
-                                .font(ThemePalette.uiFont(isShort ? 15 : 16, weight: .bold))
-                            Image(systemName: step < totalSteps - 1 ? "arrow.right" : "checkmark")
-                                .font(.system(size: 14, weight: .bold))
-                        }
-                        .foregroundStyle(isLight ? .white : .black)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: isShort ? 46 : 52)
-                        .background(Capsule().fill(isLight ? Color.black : Color.white))
-                    }
-                    .buttonStyle(LiquidPressStyle())
+                    .padding(.horizontal, 22)
+                    .padding(.top, 8)
+                    .padding(.bottom, isShort ? 14 : 22)
+                    .frame(maxWidth: maxW)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-                .padding(.bottom, isShort ? 10 : 16)
-                .frame(maxWidth: contentMaxW)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background { WallpaperBackdrop(settings: settings) }
         .preferredColorScheme(ThemePalette.colorScheme)
         .onAppear {
             tor.refreshVPNStatus()
-            withAnimation(.easeInOut(duration: 2.6).repeatForever(autoreverses: true)) {
-                heroPulse = true
-            }
+            orbBreath = true
+        }
+    }
+
+    private var stepGlowColor: Color {
+        switch step {
+        case 0: return Color(hex: "0A84FF")
+        case 1: return Color(hex: "34C759")
+        case 2: return accent
+        default: return Color(hex: "5856D6")
         }
     }
 
     private func go(to target: Int) {
-        let clamped = max(0, min(totalSteps - 1, target))
-        movingForward = clamped >= step
-        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.36)) {
-            step = clamped
+        movingForward = target >= step
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+            step = max(0, min(totalSteps - 1, target))
         }
     }
 
-    // MARK: - Slide 1: Welcome & Language
+    private func finish() {
+        Haptics.success()
+        if settings.autoConnectTor && tor.phase == .disconnected {
+            tor.connect()
+        }
+        withAnimation(.easeOut(duration: 0.25)) {
+            settings.hasCompletedOnboarding = true
+        }
+    }
 
-    private func stepWelcome(isShort: Bool, isCompactH: Bool) -> some View {
-        VStack(spacing: isShort ? 12 : (isCompactH ? 16 : 20)) {
-            Spacer(minLength: 4)
+    // MARK: - Slide 1: Aura Web Hero + Smooth Language Switcher
+
+    private func welcomeSlide(isShort: Bool) -> some View {
+        VStack(spacing: isShort ? 14 : 22) {
+            Spacer(minLength: 8)
 
             ZStack {
-                Circle()
-                    .fill(RadialGradient(colors: [ThemePalette.online.opacity(heroPulse ? 0.30 : 0.16), .clear], center: .center, startRadius: 6, endRadius: isShort ? 54 : 74))
-                    .frame(width: isShort ? 86 : 118, height: isShort ? 86 : 118)
-                OnionShieldGlyph(statusColor: ThemePalette.online, size: isShort ? 46 : 60, isLight: isLight, pulsing: true)
+                RoundedRectangle(cornerRadius: isShort ? 22 : 26, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(hex: "1B1D29"), Color(hex: "0E0F14")],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: isShort ? 82 : 98, height: isShort ? 82 : 98)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: isShort ? 22 : 26, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
+                    )
+                    .shadow(color: Color(hex: "0A84FF").opacity(0.32), radius: 22, y: 10)
+
+                Image(systemName: "shield.lefthalf.filled")
+                    .font(.system(size: isShort ? 38 : 46, weight: .semibold))
+                    .foregroundStyle(
+                        LinearGradient(colors: [.white, Color(hex: "93C5FD")], startPoint: .top, endPoint: .bottom)
+                    )
             }
 
-            VStack(spacing: 6) {
-                Text(L10n.t("DarkOnion V 1.0", "DarkOnion V 1.0"))
-                    .font(ThemePalette.uiFont(isShort ? 25 : 29, weight: .bold))
+            VStack(spacing: 8) {
+                Text("Aura Web")
+                    .font(ThemePalette.uiFont(isShort ? 30 : 35, weight: .bold))
                     .foregroundStyle(primary)
-                    .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.85)
+                    .tracking(-0.8)
                 Text(L10n.t(
-                    "Личный приватный браузер для iPhone: Tor с мостами РФ, AdBlock Premium, видео без ограничений и вкладки за Face ID.",
-                    "Personal privacy browser for iPhone: Tor with bridges, AdBlock Premium, direct video downloads, and Face ID tabs."
+                    "Быстрый мобильный браузер для iPhone с защитой Aura Block, сетью Tor и приватными вкладками.",
+                    "Fast mobile iPhone browser with Aura Block protection, built-in Tor, and Face ID private tabs."
                 ))
-                .font(ThemePalette.uiFont(isShort ? 12.8 : 14))
+                .font(ThemePalette.uiFont(isShort ? 14 : 15.5))
                 .foregroundStyle(secondary)
                 .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .minimumScaleFactor(0.88)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 12)
             }
 
-            // Silky-smooth zero-jitter sliding language switcher
-            GeometryReader { barGeo in
-                let langs = AppLanguage.allCases
-                let segW = (barGeo.size.width - 8) / CGFloat(max(1, langs.count))
-                let activeIdx = langs.firstIndex(of: settings.language) ?? 0
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(isLight ? Color.white : Color.white.opacity(0.22))
-                        .shadow(color: Color.black.opacity(isLight ? 0.10 : 0.25), radius: 5, y: 2)
-                        .frame(width: max(0, segW), height: isShort ? 34 : 38)
-                        .offset(x: CGFloat(activeIdx) * segW)
-                        .animation(.spring(response: 0.36, dampingFraction: 0.84), value: settings.language)
+            // 3 Compact Feature Pills
+            VStack(spacing: 8) {
+                featureRow("checkmark.shield.fill", Color(hex: "34C759"),
+                           L10n.t("Aura Block", "Aura Block"),
+                           L10n.t("Блокирует рекламу, окна, баннеры и трекеры", "Blocks ads, popups, banners & trackers"))
+                featureRow("network", Color(hex: "0A84FF"),
+                           L10n.t("Tor и умные мосты", "Tor & Smart Bridges"),
+                           L10n.t("Работает напрямую, поверх VPN или через Snowflake", "Works direct, over VPN, or via Snowflake"))
+                featureRow("translate", Color(hex: "5856D6"),
+                           L10n.t("Живой перевод страниц и фото", "Live Page & Photo Translate"),
+                           L10n.t("Подстраивается под текст в реальном времени", "Real-time overlays sized to original text"))
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
 
-                    HStack(spacing: 0) {
-                        ForEach(langs) { lang in
-                            let isSelected = settings.language == lang
-                            Button {
-                                guard settings.language != lang else { return }
-                                Haptics.selection()
-                                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
-                                    settings.language = lang
-                                }
-                            } label: {
-                                Text(lang.title)
-                                    .font(ThemePalette.uiFont(13.5, weight: isSelected ? .semibold : .medium))
-                                    .foregroundStyle(isSelected ? primary : secondary)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
+            // Smooth Sliding Language Selector
+            HStack(spacing: 4) {
+                ForEach(AppLanguage.allCases) { lang in
+                    let active = settings.language == lang
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                            settings.language = lang
                         }
+                    } label: {
+                        Text(lang.title)
+                            .font(ThemePalette.uiFont(14, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? (isLight ? .white : .black) : primary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background {
+                                if active {
+                                    Capsule()
+                                        .fill(isLight ? Color.black : Color.white)
+                                        .matchedGeometryEffect(id: "onboardLang", in: langPillNS)
+                                }
+                            }
                     }
+                    .buttonStyle(.plain)
                 }
-                .padding(4)
             }
-            .frame(height: isShort ? 42 : 46)
-            .background(Capsule().fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.10)))
-            .padding(.horizontal, 28)
-
-            // 4 Concise Pillars
-            VStack(spacing: isShort ? 7 : 10) {
-                compactFeatureCard(
-                    symbol: "shield.lefthalf.filled", color: Color(hex: "30B866"),
-                    title: L10n.t("Встроенный Tor + мосты РФ", "Built-in Tor + Bridges"),
-                    subtitle: L10n.t("Авто-выбор маршрута, VPN и обход блокировок.", "Smart routing, VPN support, auto-failover."),
-                    isShort: isShort
-                )
-                compactFeatureCard(
-                    symbol: "hand.raised.fill", color: Color(hex: "E5484D"),
-                    title: L10n.t("AdBlock Premium и Cookies", "AdBlock Premium & Cookies"),
-                    subtitle: L10n.t("Режет рекламу, попапы, редиректы и заглушки.", "Stops ads, popups, redirects, consent walls."),
-                    isShort: isShort
-                )
-                compactFeatureCard(
-                    symbol: "arrow.down.circle.fill", color: Color(hex: "0A84FF"),
-                    title: L10n.t("Видео и фото в оригинале", "Original Video & Photo Saves"),
-                    subtitle: L10n.t("Загрузка из плеера и перевод текста с картинок.", "In-player download + Live Text image translate."),
-                    isShort: isShort
-                )
-                compactFeatureCard(
-                    symbol: "faceid", color: Color(hex: "FF9500"),
-                    title: L10n.t("Приватная папка + Пароли", "Private Folder + Vault"),
-                    subtitle: L10n.t("Изоляция вкладок и AES-256 пароли за Face ID.", "Auto-locking tab group and encrypted logins."),
-                    isShort: isShort
-                )
-            }
+            .padding(4)
+            .background(Capsule().fill(cardBg))
+            .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
 
             Spacer(minLength: 4)
         }
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 22)
     }
 
-    // MARK: - Slide 2: Tor Network, Live VPN Detection & Shield
+    // MARK: - Slide 2: Aura Block & Tor Mode
 
-    private func stepTorAndVPN(isShort: Bool, isCompactH: Bool) -> some View {
-        VStack(spacing: isShort ? 10 : (isCompactH ? 14 : 18)) {
-            Spacer(minLength: 2)
+    private func shieldAndTorSlide(isShort: Bool) -> some View {
+        VStack(spacing: isShort ? 12 : 18) {
+            Spacer(minLength: 6)
 
-            slideHeader(
-                title: L10n.t("Сеть Tor и защита", "Tor Network & Shield"),
-                subtitle: L10n.t("Три слоя шифрования и умный выбор маршрута", "Three encrypted hops with smart route selection"),
+            slideTitle(
+                symbol: "checkmark.shield.fill",
+                color: Color(hex: "34C759"),
+                title: L10n.t("Защита и Tor", "Protection & Tor"),
+                subtitle: L10n.t("Настройте как удобно — всё можно менять в щите снизу", "Configure defaults — switch anytime via the shield button"),
                 isShort: isShort
             )
 
-            // Visual 3-hop diagram + Live VPN status
-            VStack(spacing: isShort ? 8 : 12) {
-                HStack(spacing: 4) {
-                    hopNode(icon: "iphone", label: "iPhone", tint: primary)
-                    hopArrow()
-                    hopNode(icon: "shield.fill", label: L10n.t("Вход", "Guard"), tint: Color(hex: "0A84FF"))
-                    hopArrow()
-                    hopNode(icon: "point.3.connected.trianglepath.dotted", label: L10n.t("Узел", "Relay"), tint: Color(hex: "9B51E0"))
-                    hopArrow()
-                    hopNode(icon: "globe", label: ".onion", tint: ThemePalette.online)
+            // Aura Block Card
+            VStack(spacing: 10) {
+                Toggle(isOn: Binding(
+                    get: { settings.adBlockMode != .off },
+                    set: { settings.adBlockMode = $0 ? .premium : .off }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Aura Block")
+                            .font(ThemePalette.uiFont(15.5, weight: .semibold))
+                            .foregroundStyle(primary)
+                        Text(L10n.t("Режет рекламу, попандеры и баннеры", "Blocks ads, popunders & banners"))
+                            .font(ThemePalette.uiFont(12))
+                            .foregroundStyle(secondary)
+                    }
                 }
+                .tint(Color(hex: "34C759"))
 
                 Divider().overlay(ThemePalette.hairline())
 
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(tor.isExternalVPNActive ? ThemePalette.online : secondary.opacity(0.45))
-                        .frame(width: 8, height: 8)
-                    Text(tor.isExternalVPNActive
-                         ? L10n.t("Внешний VPN обнаружен", "External VPN detected")
-                         : L10n.t("Внешний VPN не активен", "No external VPN active"))
-                        .font(ThemePalette.uiFont(isShort ? 12 : 12.8, weight: .semibold))
-                        .foregroundStyle(primary)
-                    Spacer()
-                    Text(tor.isExternalVPNActive
-                         ? (tor.detectedVPNInterface.isEmpty ? "VPN + Tor" : tor.detectedVPNInterface)
-                         : L10n.t("Мосты РФ", "Bridges"))
-                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(tor.isExternalVPNActive ? ThemePalette.online : accent)
+                Toggle(isOn: $settings.autoConnectTor) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.t("Запускать Tor при открытии", "Auto-connect Tor on launch"))
+                            .font(ThemePalette.uiFont(15, weight: .semibold))
+                            .foregroundStyle(primary)
+                        Text(tor.isExternalVPNActive
+                             ? L10n.t("Внешний VPN обнаружен", "External VPN detected")
+                             : L10n.t("Можно включать вручную когда нужно", "Or turn on manually anytime"))
+                            .font(ThemePalette.uiFont(12))
+                            .foregroundStyle(tor.isExternalVPNActive ? Color(hex: "0A84FF") : secondary)
+                    }
                 }
+                .tint(Color(hex: "34C759"))
             }
-            .padding(isShort ? 11 : 14)
-            .background(cardSurface)
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
 
-            // Tor mode summary pills
-            HStack(spacing: 6) {
-                ForEach(TorMode.allCases) { mode in
+            // 4 Tor Modes 2x2 Grid
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
+                ForEach([TorMode.auto, .vpnDirect, .bridges, .snowflake]) { mode in
                     let active = settings.torMode == mode
                     Button {
                         Haptics.selection()
-                        settings.torMode = mode
+                        withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
+                            settings.torMode = mode
+                        }
                     } label: {
-                        Text(mode.shortLabel)
-                            .font(ThemePalette.uiFont(isShort ? 10.8 : 11.5, weight: .semibold))
-                            .foregroundStyle(active ? (isLight ? .white : .black) : primary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, isShort ? 7 : 8.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(active ? (isLight ? Color.black : Color.white) : cardBg)
-                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
-                            )
+                        VStack(alignment: .leading, spacing: 6) {
+                            Image(systemName: mode.systemImage)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(active ? .white : Color(hex: "0A84FF"))
+                            Text(mode.shortLabel)
+                                .font(ThemePalette.uiFont(14, weight: .semibold))
+                                .foregroundStyle(active ? .white : primary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .fill(active ? Color(hex: "0A84FF") : cardBg)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .strokeBorder(active ? .clear : ThemePalette.hairline(), lineWidth: 0.6)
+                        )
                     }
                     .buttonStyle(LiquidPressStyle())
                 }
             }
 
-            // Tor Startup Selector
-            HStack(spacing: 8) {
-                torStartupChip(
-                    autoConnect: false,
-                    title: L10n.t("Вручную", "Manual"),
-                    subtitle: L10n.t("Через щит снизу", "Tap bottom shield"),
-                    isShort: isShort
-                )
-                torStartupChip(
-                    autoConnect: true,
-                    title: L10n.t("Сразу при входе", "On Launch"),
-                    subtitle: L10n.t("Автоподключение", "Auto-connect Tor"),
-                    isShort: isShort
-                )
-            }
-
-            // AdBlock & Cookies toggles
-            VStack(spacing: isShort ? 8 : 11) {
-                Toggle(isOn: Binding(
-                    get: { settings.adBlockMode == .premium },
-                    set: { settings.adBlockMode = $0 ? .premium : .off }
-                )) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("AdBlock Premium")
-                            .font(ThemePalette.uiFont(isShort ? 13.5 : 14.5, weight: .semibold)).foregroundStyle(primary)
-                        Text(L10n.t("Блокировка рекламы, баннеров и редиректов", "Blocks ads, banners & redirect hijacks"))
-                            .font(ThemePalette.uiFont(isShort ? 11 : 11.8)).foregroundStyle(secondary).lineLimit(1)
-                    }
-                }
-                Divider().overlay(ThemePalette.hairline())
-                Toggle(isOn: Binding(
-                    get: { settings.cookieBannerMode == .strict },
-                    set: { settings.cookieBannerMode = $0 ? .strict : .off }
-                )) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(L10n.t("Скрывать cookie-баннеры", "Hide Cookie Banners"))
-                            .font(ThemePalette.uiFont(isShort ? 13.5 : 14.5, weight: .semibold)).foregroundStyle(primary)
-                        Text(L10n.t("Как в Safari + скрытие окон 18+", "Safari-style consent & overlay hider"))
-                            .font(ThemePalette.uiFont(isShort ? 11 : 11.8)).foregroundStyle(secondary).lineLimit(1)
-                    }
-                }
-            }
-            .padding(isShort ? 11 : 14)
-            .tint(ThemePalette.online)
-            .background(cardSurface)
-
-            Spacer(minLength: 2)
+            Spacer(minLength: 4)
         }
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 22)
     }
 
-    // MARK: - Slide 3: Standout Capabilities
+    // MARK: - Slide 3: Theme (Light / Dark / OLED) & Accent
 
-    private func stepCapabilities(isShort: Bool, isCompactH: Bool) -> some View {
-        VStack(spacing: isShort ? 10 : (isCompactH ? 14 : 18)) {
-            Spacer(minLength: 2)
+    private func appearanceSlide(isShort: Bool) -> some View {
+        VStack(spacing: isShort ? 12 : 18) {
+            Spacer(minLength: 6)
 
-            slideHeader(
-                title: L10n.t("Всё под рукой", "Built for Daily Use"),
-                subtitle: L10n.t("Инструменты, которых нет в обычном браузере", "Power tools designed for Safari-smooth speed"),
+            slideTitle(
+                symbol: "paintbrush.fill",
+                color: accent,
+                title: L10n.t("Оформление", "Appearance"),
+                subtitle: L10n.t("Выберите тему и цвет акцента. Обои и иконки — в Персонализации", "Pick theme and accent. Wallpapers & icons live in Personalization"),
                 isShort: isShort
             )
 
-            VStack(spacing: isShort ? 8 : 11) {
-                capabilityRow(
-                    symbol: "play.rectangle.fill", color: Color(hex: "0A84FF"),
-                    title: L10n.t("Скачивание видео отовсюду", "Download Video Anywhere"),
-                    subtitle: L10n.t("Кнопка ↓ прямо в плеере в исходном качестве, выбор разрешения и ручной скан всех потоков страницы.", "In-player ↓ button in original quality, resolution picker, and full-page stream scanner."),
-                    isShort: isShort
-                )
-                capabilityRow(
-                    symbol: "text.viewfinder", color: Color(hex: "32ADE6"),
-                    title: L10n.t("Фото и Live-перевод на картинке", "Photos & Live Image Translation"),
-                    subtitle: L10n.t("Быстрое удержание (0.25с): сохранить в Фото в оригинале или перевести текст прямо поверх картинки.", "Fast 0.25s hold: save full-res image to Photos or translate comic/page text inline."),
-                    isShort: isShort
-                )
-                capabilityRow(
-                    symbol: "book.pages.fill", color: Color(hex: "9B51E0"),
-                    title: L10n.t("Режим комиксов и вкладки с тегами", "Comic Reader & Tagged Tabs"),
-                    subtitle: L10n.t("Свайпы в обе стороны закрывают вкладку, лента без отступов, тап по краям экрана и теги над ссылками.", "Smooth two-way swipe close, seamless strip mode, edge tap scroll, and tab tags."),
-                    isShort: isShort
-                )
-                capabilityRow(
-                    symbol: "key.fill", color: Color(hex: "FF9500"),
-                    title: L10n.t("Пароли AES-256 и оффлайн-архив", "AES-256 Passwords & Archive"),
-                    subtitle: L10n.t("Автозаполнение за Face ID, сохранение сайтов целиком и проверка обновлений прямо из GitHub.", "Face ID autofill, offline full-page archives, and GitHub release checker."),
-                    isShort: isShort
-                )
-            }
-
-            HStack(spacing: 8) {
-                Image(systemName: "hand.tap.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(accent)
-                Text(L10n.t("Совет: нажмите на щит слева снизу, чтобы быстро управлять Tor и защитой", "Tip: tap the bottom-left shield for quick Tor & protection controls"))
-                    .font(ThemePalette.uiFont(isShort ? 11.2 : 12, weight: .medium))
-                    .foregroundStyle(secondary)
-                    .lineLimit(2)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, isShort ? 7 : 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(cardBg.opacity(0.85)))
-
-            Spacer(minLength: 2)
-        }
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    // MARK: - Slide 4: Appearance (Live Preview, ZERO vertical scroll!)
-
-    private func stepAppearance(isShort: Bool, isCompactH: Bool) -> some View {
-        let previewScale: CGFloat = isShort ? 0.68 : (isCompactH ? 0.86 : 1.0)
-        let previewH: CGFloat = 214 * previewScale
-
-        return VStack(spacing: isShort ? 8 : (isCompactH ? 11 : 14)) {
-            Spacer(minLength: 2)
-
-            slideHeader(
-                title: L10n.t("Твой стиль и обои", "Style & Wallpapers"),
-                subtitle: L10n.t("Меняй тему, акцент и шрифт — превью живое", "Live preview updates as you customize"),
-                isShort: isShort
-            )
-
-            LiveThemeMiniPreview(settings: settings)
-                .scaleEffect(previewScale)
-                .frame(height: previewH)
-
-            Picker(L10n.t("Тема", "Theme"), selection: $settings.themeMode) {
+            // 3 Large Visual Theme Cards
+            HStack(spacing: 10) {
                 ForEach(AppThemeMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            // Compact 8-swatch accent row
-            HStack(spacing: 0) {
-                ForEach(AppAccentPalette.allCases) { pal in
-                    let active = settings.accentPalette == pal
+                    let active = settings.themeMode == mode
+                    let fillCol: Color = mode == .light ? Color(hex: "F5F5F7") : (mode == .dark ? Color(hex: "1C1C22") : .black)
+                    let fgCol: Color = mode == .light ? Color(hex: "1C1C1E") : .white
                     Button {
                         Haptics.selection()
-                        withAnimation(.easeInOut(duration: 0.2)) { settings.accentPalette = pal }
+                        withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
+                            settings.themeMode = mode
+                        }
                     } label: {
-                        Circle()
-                            .fill(pal.color)
-                            .frame(width: isShort ? 23 : 27, height: isShort ? 23 : 27)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(active ? primary : Color.clear, lineWidth: 2)
-                                    .padding(-3)
-                            )
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            // Compact side-by-side Font Weight & Scale Card
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack {
-                        Text(L10n.t("Шрифт", "Weight")).font(ThemePalette.uiFont(11.5, weight: .medium)).foregroundStyle(secondary)
-                        Spacer()
-                        Text(settings.uiFontWeightTitle).font(ThemePalette.uiFont(11, weight: .semibold)).foregroundStyle(accent).lineLimit(1)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(settings.uiFontWeightLevel) },
-                            set: { settings.uiFontWeightLevel = Int($0.rounded()) }
-                        ),
-                        in: 0...2,
-                        step: 1
-                    )
-                    .tint(accent)
-                }
-
-                Divider().frame(height: 36).overlay(ThemePalette.hairline())
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack {
-                        Text(L10n.t("Масштаб", "Scale")).font(ThemePalette.uiFont(11.5, weight: .medium)).foregroundStyle(secondary)
-                        Spacer()
-                        Text("\(Int((settings.uiFontScale * 100).rounded()))%").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(accent)
-                    }
-                    Slider(value: $settings.uiFontScale, in: 0.90...1.20, step: 0.05)
-                        .tint(accent)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, isShort ? 7 : 10)
-            .background(cardSurface)
-
-            // Horizontal wallpaper strip (horizontal scroll only!)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(L10n.t("ОБОИ", "WALLPAPERS"))
-                        .font(ThemePalette.uiFont(10.8, weight: .semibold)).foregroundStyle(secondary)
-                    Spacer()
-                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                        Label(L10n.t("Из Фото", "Photos"), systemImage: "plus")
-                            .font(ThemePalette.uiFont(12, weight: .semibold))
-                            .foregroundStyle(accent)
-                    }
-                }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(WallpaperOption.allCases.filter { $0 != .customPhoto && $0 != .pureBlack }) { wp in
-                            let active = settings.wallpaper == wp
-                            Button {
-                                Haptics.selection()
-                                settings.wallpaper = wp
-                            } label: {
-                                Image(wp.rawValue)
-                                    .resizable().scaledToFill()
-                                    .frame(width: isShort ? 46 : 54, height: isShort ? 68 : 84)
-                                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        VStack(spacing: 8) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(fillCol)
+                                    .frame(height: isShort ? 86 : 108)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                            .strokeBorder(active ? accent : ThemePalette.hairline(), lineWidth: active ? 2.2 : 0.8)
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .strokeBorder(active ? accent : ThemePalette.hairline(), lineWidth: active ? 2.4 : 0.8)
                                     )
+                                VStack(spacing: 6) {
+                                    HStack(spacing: 4) {
+                                        RoundedRectangle(cornerRadius: 3).fill(fgCol.opacity(0.22)).frame(width: 24, height: 12)
+                                        RoundedRectangle(cornerRadius: 3).fill(fgCol.opacity(0.12)).frame(width: 24, height: 12)
+                                    }
+                                    Capsule().fill(accent.opacity(0.8)).frame(width: 48, height: 8)
+                                    Image(systemName: mode.systemImage)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(active ? accent : fgCol.opacity(0.55))
+                                }
                             }
-                            .buttonStyle(.plain)
+                            Text(mode.title)
+                                .font(ThemePalette.uiFont(13, weight: active ? .semibold : .medium))
+                                .foregroundStyle(primary)
                         }
+                        .frame(maxWidth: .infinity)
                     }
+                    .buttonStyle(LiquidPressStyle())
                 }
             }
-            .onChange(of: selectedPhotoItem) { _, item in
-                guard let item else { return }
-                Task {
-                    if let data = try? await item.loadTransferable(type: Data.self),
-                       let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
-                        let dest = docs.appendingPathComponent("custom_wallpaper.jpg")
-                        try? data.write(to: dest)
-                        await MainActor.run {
-                            settings.customWallpaperPath = dest.path
-                            settings.wallpaper = .customPhoto
-                            Haptics.success()
-                        }
-                    }
-                }
-            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
 
-            Spacer(minLength: 2)
+            // Accent Color Strip
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L10n.t("ЦВЕТ АКЦЕНТА", "ACCENT"))
+                    .font(ThemePalette.uiFont(11, weight: .semibold))
+                    .foregroundStyle(secondary)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 12) {
+                    ForEach(AppAccentPalette.allCases) { pal in
+                        let active = settings.accentPalette == pal
+                        Button {
+                            Haptics.selection()
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                settings.accentPalette = pal
+                            }
+                        } label: {
+                            Circle()
+                                .fill(pal.color)
+                                .frame(width: 32, height: 32)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(active ? primary : .clear, lineWidth: 2.4)
+                                        .padding(-3.5)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+
+            Spacer(minLength: 4)
         }
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 22)
     }
 
-    // MARK: - Slide 5: Search Engine, Privacy Defaults & Ready Summary
+    // MARK: - Slide 4: Search Engine (Google Default) & Privacy Ready
 
-    private func stepReady(isShort: Bool, isCompactH: Bool) -> some View {
-        VStack(spacing: isShort ? 10 : (isCompactH ? 14 : 18)) {
-            Spacer(minLength: 2)
+    private func readySlide(isShort: Bool) -> some View {
+        VStack(spacing: isShort ? 12 : 18) {
+            Spacer(minLength: 6)
 
-            slideHeader(
-                title: L10n.t("Поиск и готовность", "Search & Final Touch"),
-                subtitle: L10n.t("Всё можно поменять позже в Настройках", "Everything stays editable in Settings"),
+            slideTitle(
+                symbol: "sparkles",
+                color: Color(hex: "5856D6"),
+                title: L10n.t("Всё готово", "All Set"),
+                subtitle: L10n.t("Поисковик по умолчанию и быстрая защита", "Default search engine and privacy toggles"),
                 isShort: isShort
             )
 
-            // Search Engine 2x2 Grid
-            VStack(alignment: .leading, spacing: 7) {
-                Text(L10n.t("ПОИСКОВИК ПО УМОЛЧАНИЮ", "DEFAULT SEARCH ENGINE"))
-                    .font(ThemePalette.uiFont(10.8, weight: .semibold)).foregroundStyle(secondary)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    ForEach([SearchEngine.google, .duckDuckGoOnion, .torch, .brave]) { engine in
-                        let active = settings.defaultSearchEngine == engine
-                        Button {
-                            Haptics.selection()
-                            settings.defaultSearchEngine = engine
-                        } label: {
-                            HStack(spacing: 6) {
-                                if engine.isOnion {
-                                    Circle().fill(ThemePalette.online).frame(width: 6, height: 6)
-                                }
-                                Text(engine.title)
-                                    .font(ThemePalette.uiFont(isShort ? 12.8 : 13.5, weight: .semibold))
-                                    .foregroundStyle(active ? (isLight ? .white : .black) : primary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                ForEach([SearchEngine.google, .duckDuckGoOnion, .torch, .brave]) { engine in
+                    let active = settings.defaultSearchEngine == engine
+                    Button {
+                        Haptics.selection()
+                        settings.defaultSearchEngine = engine
+                    } label: {
+                        HStack(spacing: 6) {
+                            if engine.isOnion {
+                                Circle().fill(ThemePalette.online).frame(width: 6, height: 6)
                             }
-                            .padding(.horizontal, 12).padding(.vertical, isShort ? 8 : 10)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(active ? (isLight ? Color.black : Color.white) : cardBg)
-                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
-                            )
+                            Text(engine.title)
+                                .font(ThemePalette.uiFont(14, weight: .semibold))
+                                .foregroundStyle(active ? (isLight ? .white : .black) : primary)
+                            Spacer(minLength: 0)
+                            if active {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(isLight ? .white : .black)
+                            }
                         }
-                        .buttonStyle(LiquidPressStyle())
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, isShort ? 10 : 12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .fill(active ? (isLight ? Color.black : Color.white) : cardBg)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .strokeBorder(active ? .clear : ThemePalette.hairline(), lineWidth: 0.6)
+                        )
                     }
+                    .buttonStyle(LiquidPressStyle())
                 }
             }
 
-            // 3 Quick Privacy Toggles
-            VStack(spacing: isShort ? 8 : 11) {
-                Toggle(isOn: $settings.vaultFaceIDEnabled) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(L10n.t("Face ID для приватной папки", "Face ID for Private Folder"))
-                            .font(ThemePalette.uiFont(isShort ? 13.5 : 14.5, weight: .semibold)).foregroundStyle(primary)
-                        Text(L10n.t("Авто-блокировка сразу при выходе", "Locks automatically on exit"))
-                            .font(ThemePalette.uiFont(isShort ? 11 : 11.8)).foregroundStyle(secondary).lineLimit(1)
-                    }
-                }
+            VStack(spacing: 10) {
+                Toggle(L10n.t("Face ID для приватной папки", "Face ID for Private Folder"), isOn: $settings.vaultFaceIDEnabled)
+                    .font(ThemePalette.uiFont(14.5, weight: .medium))
+                    .foregroundStyle(primary)
                 Divider().overlay(ThemePalette.hairline())
-                Toggle(isOn: $settings.appSwitcherPrivacyBlur) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(L10n.t("Скрывать экран в списке приложений", "Blur in App Switcher"))
-                            .font(ThemePalette.uiFont(isShort ? 13.5 : 14.5, weight: .semibold)).foregroundStyle(primary)
-                        Text(L10n.t("Чёрный экран с логотипом при сворачивании", "Covers preview when backgrounded"))
-                            .font(ThemePalette.uiFont(isShort ? 11 : 11.8)).foregroundStyle(secondary).lineLimit(1)
-                    }
-                }
+                Toggle(L10n.t("Скрывать экран при сворачивании", "Blur in App Switcher"), isOn: $settings.appSwitcherPrivacyBlur)
+                    .font(ThemePalette.uiFont(14.5, weight: .medium))
+                    .foregroundStyle(primary)
                 Divider().overlay(ThemePalette.hairline())
-                Toggle(isOn: $settings.panicShakeEnabled) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(L10n.t("Жест паники встряхиванием", "Shake Panic Gesture"))
-                            .font(ThemePalette.uiFont(isShort ? 13.5 : 14.5, weight: .semibold)).foregroundStyle(primary)
-                        Text(L10n.t("Мгновенно прячет вкладки и блокирует папку", "Hides tabs and locks vault instantly"))
-                            .font(ThemePalette.uiFont(isShort ? 11 : 11.8)).foregroundStyle(secondary).lineLimit(1)
-                    }
-                }
+                Toggle(L10n.t("Жест паники встряхиванием", "Shake panic gesture"), isOn: $settings.panicShakeEnabled)
+                    .font(ThemePalette.uiFont(14.5, weight: .medium))
+                    .foregroundStyle(primary)
             }
-            .padding(isShort ? 11 : 14)
-            .tint(ThemePalette.online)
-            .background(cardSurface)
+            .padding(14)
+            .tint(Color(hex: "34C759"))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
 
-            // Setup Summary Card
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.seal.fill").foregroundStyle(ThemePalette.online)
-                    Text(L10n.t("Твоя конфигурация готова", "Your setup is ready"))
-                        .font(ThemePalette.uiFont(isShort ? 12.8 : 13.5, weight: .semibold))
-                        .foregroundStyle(primary)
-                }
-                HStack(spacing: 6) {
-                    summaryPill(settings.themeMode.title)
-                    summaryPill(settings.defaultSearchEngine.title)
-                    summaryPill(settings.autoConnectTor ? L10n.t("Авто-Tor", "Auto Tor") : L10n.t("Tor вручную", "Manual Tor"))
-                    summaryPill(settings.adBlockMode == .premium ? "AdBlock" : L10n.t("Без AdBlock", "No AdBlock"))
-                }
+            HStack(spacing: 6) {
+                summaryChip(settings.themeMode.title)
+                summaryChip(settings.defaultSearchEngine.title)
+                summaryChip(settings.adBlockMode == .off ? L10n.t("Щит выкл", "Shield off") : "Aura Block")
             }
-            .padding(isShort ? 10 : 13)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(cardSurface)
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 4)
         }
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 22)
     }
 
-    // MARK: - Helpers
+    // MARK: - Helper Subviews
 
-    private var cardSurface: some View {
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .fill(cardBg)
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
-    }
-
-    private func slideHeader(title: String, subtitle: String, isShort: Bool) -> some View {
-        VStack(spacing: 4) {
+    private func slideTitle(symbol: String, color: Color, title: String, subtitle: String, isShort: Bool) -> some View {
+        VStack(spacing: 7) {
+            ZStack {
+                Circle()
+                    .fill(color.opacity(isLight ? 0.14 : 0.18))
+                    .frame(width: isShort ? 50 : 60, height: isShort ? 50 : 60)
+                Image(systemName: symbol)
+                    .font(.system(size: isShort ? 23 : 27, weight: .semibold))
+                    .foregroundStyle(color)
+            }
             Text(title)
-                .font(ThemePalette.uiFont(isShort ? 21 : 25, weight: .bold))
+                .font(ThemePalette.uiFont(isShort ? 24 : 28, weight: .bold))
                 .foregroundStyle(primary)
-                .multilineTextAlignment(.center)
-                .minimumScaleFactor(0.85)
+                .tracking(-0.5)
             Text(subtitle)
-                .font(ThemePalette.uiFont(isShort ? 12 : 13.2))
+                .font(ThemePalette.uiFont(isShort ? 12.5 : 13.5))
                 .foregroundStyle(secondary)
                 .multilineTextAlignment(.center)
-                .lineLimit(2)
+                .padding(.horizontal, 10)
         }
-        .frame(maxWidth: .infinity)
     }
 
-    private func hopNode(icon: String, label: String, tint: Color) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(tint.opacity(0.14)))
-            Text(label)
-                .font(ThemePalette.uiFont(10.2, weight: .semibold))
-                .foregroundStyle(primary)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func hopArrow() -> some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: 10, weight: .bold))
-            .foregroundStyle(secondary.opacity(0.55))
-            .padding(.bottom, 14)
-    }
-
-    private func summaryPill(_ text: String) -> some View {
-        Text(text)
-            .font(ThemePalette.uiFont(10.5, weight: .semibold))
-            .foregroundStyle(primary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.10)))
-    }
-
-    private func torStartupChip(autoConnect: Bool, title: String, subtitle: String, isShort: Bool) -> some View {
-        let active = settings.autoConnectTor == autoConnect
-        return Button {
-            Haptics.selection()
-            settings.autoConnectTor = autoConnect
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(ThemePalette.uiFont(isShort ? 13 : 13.8, weight: .bold))
-                    .foregroundStyle(active ? (isLight ? .white : .black) : primary)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(ThemePalette.uiFont(isShort ? 10.6 : 11.4))
-                    .foregroundStyle(active ? (isLight ? Color.white.opacity(0.75) : Color.black.opacity(0.65)) : secondary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(isShort ? 10 : 12)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(active ? (isLight ? Color.black : Color.white) : cardBg)
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
-            )
-        }
-        .buttonStyle(LiquidPressStyle())
-    }
-
-    private func compactFeatureCard(symbol: String, color: Color, title: String, subtitle: String, isShort: Bool) -> some View {
-        HStack(spacing: 11) {
-            TelegramSquircleIcon(symbol: symbol, colors: [color], size: isShort ? 30 : 35)
+    private func featureRow(_ symbol: String, _ color: Color, _ title: String, _ subtitle: String) -> some View {
+        HStack(spacing: 12) {
+            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 32)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(ThemePalette.uiFont(isShort ? 13.2 : 14.5, weight: .semibold))
+                    .font(ThemePalette.uiFont(14, weight: .semibold))
                     .foregroundStyle(primary)
-                    .lineLimit(1)
                 Text(subtitle)
-                    .font(ThemePalette.uiFont(isShort ? 11.2 : 12))
+                    .font(ThemePalette.uiFont(11.8))
                     .foregroundStyle(secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, isShort ? 10 : 13)
-        .padding(.vertical, isShort ? 7.5 : 10.5)
-        .background(cardSurface)
     }
 
-    private func capabilityRow(symbol: String, color: Color, title: String, subtitle: String, isShort: Bool) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            TelegramSquircleIcon(symbol: symbol, colors: [color], size: isShort ? 32 : 38)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(ThemePalette.uiFont(isShort ? 13.5 : 14.8, weight: .semibold))
-                    .foregroundStyle(primary)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(ThemePalette.uiFont(isShort ? 11.2 : 12.2))
-                    .foregroundStyle(secondary)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.84)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(isShort ? 10 : 13)
-        .background(cardSurface)
-    }
-
-    private func finishOnboarding() {
-        Haptics.success()
-        withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
-            settings.hasCompletedOnboarding = true
-        }
-        if settings.autoConnectTor && tor.phase == .disconnected {
-            tor.connect()
-        }
+    private func summaryChip(_ text: String) -> some View {
+        Text(text)
+            .font(ThemePalette.uiFont(11.5, weight: .semibold))
+            .foregroundStyle(primary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(cardBg))
+            .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
     }
 }

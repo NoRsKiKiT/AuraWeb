@@ -68,7 +68,7 @@ struct BottomLiquidBar: View {
             ZStack(alignment: .bottom) {
                 LiquidGlassBackground(shape: Capsule(), tintOpacity: settings.glassOpacity, interactive: true)
 
-                if settings.showLoadingBarOnCapsule && store.isLoading && store.loadProgress > 0 && store.loadProgress < 1 {
+                if !isOnHomePage && settings.showLoadingBarOnCapsule && store.isLoading && store.loadProgress > 0.02 && store.loadProgress < 0.99 {
                     GeometryReader { geo in
                         Capsule()
                             .fill(settings.accentPalette.color.opacity(0.9))
@@ -78,17 +78,18 @@ struct BottomLiquidBar: View {
                     .frame(height: 2.2)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 1.5)
+                    .allowsHitTesting(false)
                 }
 
-                HStack(spacing: 8) {
+                HStack(spacing: 4) {
                     Button {
                         Haptics.light()
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                             store.showShieldMenu.toggle()
                         }
                     } label: {
                         OnionShieldGlyph(statusColor: statusDotColor, size: collapsed ? 18 : 21, isLight: isLight, pulsing: tor.phase.isConnecting)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 38, height: 42)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(LiquidPressStyle())
@@ -104,7 +105,7 @@ struct BottomLiquidBar: View {
                     Button {
                         Haptics.selection()
                         store.addressInput = store.activeTab?.urlString ?? ""
-                        withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
+                        withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
                             store.isEditingAddress = true
                         }
                     } label: {
@@ -122,40 +123,66 @@ struct BottomLiquidBar: View {
                     .buttonStyle(.plain)
 
                     if isOnHomePage {
-                        Button { Haptics.light(); onVoiceTap() } label: {
-                            Image(systemName: "mic").font(.system(size: metrics.isCompact ? 16 : 17.5, weight: .medium)).foregroundStyle(iconTint.opacity(0.86)).frame(width: 30, height: 30)
+                        Button {
+                            Haptics.light()
+                            onVoiceTap()
+                        } label: {
+                            Image(systemName: "mic")
+                                .font(.system(size: metrics.isCompact ? 16 : 17.5, weight: .medium))
+                                .foregroundStyle(iconTint.opacity(0.86))
+                                .frame(width: 40, height: 42)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(LiquidPressStyle())
                     } else if store.isLoading {
-                        Button { Haptics.light(); store.stopCommand?() } label: {
-                            Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(iconTint.opacity(0.85)).frame(width: 30, height: 30)
+                        Button {
+                            Haptics.light()
+                            store.stopCommand?()
+                            store.isLoading = false
+                            store.loadProgress = 0
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(iconTint.opacity(0.85))
+                                .frame(width: 40, height: 42)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(LiquidPressStyle())
                     } else {
-                        Button { Haptics.light(); store.showPageMenu = true } label: {
-                            Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold)).foregroundStyle(iconTint.opacity(0.88)).frame(width: 30, height: 30)
+                        Button {
+                            Haptics.light()
+                            store.showShieldMenu = false
+                            store.showPageMenu = true
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(iconTint.opacity(0.90))
+                                .frame(width: 42, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(LiquidPressStyle())
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 6)
             }
             .frame(height: collapsed ? 38 : metrics.bottomBarCapsuleHeight)
             .offset(x: capsuleDragX * 0.25, y: capsuleDragY * 0.16)
             .simultaneousGesture(
-                DragGesture(minimumDistance: 22)
+                DragGesture(minimumDistance: 32)
                     .onChanged { v in
                         guard settings.swipeBarSwitchesTabs else { return }
-                        capsuleDragX = v.translation.width; capsuleDragY = v.translation.height
+                        if abs(v.translation.width) > 12 || abs(v.translation.height) > 12 {
+                            capsuleDragX = v.translation.width; capsuleDragY = v.translation.height
+                        }
                     }
                     .onEnded { v in
                         let dx = v.translation.width, dy = v.translation.height
                         withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) { capsuleDragX = 0; capsuleDragY = 0 }
-                        if dy < -52 && abs(dy) > abs(dx) {
+                        if dy < -56 && abs(dy) > abs(dx) {
                             Haptics.medium(); store.showTabsOverview = true
-                        } else if dy > 48 && abs(dy) > abs(dx) {
+                        } else if dy > 52 && abs(dy) > abs(dx) {
                             Haptics.light(); store.showTabSearch = true
-                        } else if settings.swipeBarSwitchesTabs && abs(dx) > 58 && abs(dx) > abs(dy) {
+                        } else if settings.swipeBarSwitchesTabs && abs(dx) > 64 && abs(dx) > abs(dy) {
                             store.switchTabByOffset(dx < 0 ? 1 : -1)
                         }
                     }

@@ -97,7 +97,7 @@ final class UpdateCheckerService: ObservableObject {
             }
             var relReq = URLRequest(url: releaseURL)
             relReq.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            relReq.setValue("DarkOnion-iOS/1.0", forHTTPHeaderField: "User-Agent")
+            relReq.setValue("AuraWeb-iOS/1.0", forHTTPHeaderField: "User-Agent")
             let (relData, relResp) = try await session.data(for: relReq)
             guard let http = relResp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 state = .failed(L10n.t("GitHub недоступен. Попробуйте с VPN или Tor.", "GitHub unreachable. Try with VPN or Tor."))
@@ -105,7 +105,7 @@ final class UpdateCheckerService: ObservableObject {
             }
 
             let relObj = (try? JSONSerialization.jsonObject(with: relData) as? [String: Any]) ?? [:]
-            let relTitle = (relObj["name"] as? String) ?? "DarkOnion V 1.0"
+            let relTitle = (relObj["name"] as? String) ?? "Aura Web V 1.0"
             let rawNotes = (relObj["body"] as? String) ?? ""
             let releaseCommit = Self.extractBuildCommit(from: rawNotes)
             let cleanNotes = rawNotes
@@ -130,7 +130,7 @@ final class UpdateCheckerService: ObservableObject {
             if let commitURL = URL(string: "https://api.github.com/repos/\(ownerRepo)/commits/main") {
                 var cReq = URLRequest(url: commitURL)
                 cReq.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-                cReq.setValue("DarkOnion-iOS/1.0", forHTTPHeaderField: "User-Agent")
+                cReq.setValue("AuraWeb-iOS/1.0", forHTTPHeaderField: "User-Agent")
                 if let (cData, cResp) = try? await session.data(for: cReq),
                    let cHTTP = cResp as? HTTPURLResponse, (200...299).contains(cHTTP.statusCode),
                    let cObj = try? JSONSerialization.jsonObject(with: cData) as? [String: Any] {

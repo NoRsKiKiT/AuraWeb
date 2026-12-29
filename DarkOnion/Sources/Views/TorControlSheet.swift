@@ -9,6 +9,9 @@ struct TorControlSheet: View {
 
     @State private var showLogs = false
     @State private var showSocksEditor = false
+    @State private var showBridgesSheetLocal = false
+    @State private var showNeedTorForTestAlert = false
+    @State private var pendingTestActionName = ""
     @State private var isRotatingCircuit = false
     @State private var orbitSpin = false
     @State private var selectedHopID: String?
@@ -108,10 +111,7 @@ struct TorControlSheet: View {
                 Section {
                     Button {
                         Haptics.light()
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
-                            browser.showBridgesSheet = true
-                        }
+                        showBridgesSheetLocal = true
                     } label: {
                         HStack(spacing: 12) {
                             TelegramSquircleIcon(symbol: "antenna.radiowaves.left.and.right", colors: [Color(hex: "30B0C7")], size: 28)
@@ -131,13 +131,7 @@ struct TorControlSheet: View {
 
                     HStack(spacing: 12) {
                         TelegramSquircleIcon(symbol: "globe", colors: [Color(hex: "5856D6")], size: 28)
-                        Picker(L10n.t("Страна выхода", "Exit Country"), selection: Binding(
-                            get: { settings.exitCountryCode },
-                            set: { newCode in
-                                settings.exitCountryCode = newCode
-                                if tor.phase.isConnected { tor.connect() }
-                            }
-                        )) {
+                        Picker(L10n.t("Страна выхода", "Exit Country"), selection: $settings.exitCountryCode) {
                             ForEach(TorCountryOption.presets) { opt in
                                 Text("\(opt.flag) \(opt.code.isEmpty ? L10n.t("Авто", "Auto") : opt.name)").tag(opt.code)
                             }
@@ -192,7 +186,12 @@ struct TorControlSheet: View {
                     HStack(spacing: 10) {
                         Button {
                             Haptics.light()
-                            Task { await tor.verifyTorExit(autoRotateIfDead: false) }
+                            if tor.phase.isConnected {
+                                Task { await tor.verifyTorExit(autoRotateIfDead: false) }
+                            } else {
+                                pendingTestActionName = L10n.t("Тест выхода", "Exit Check")
+                                showNeedTorForTestAlert = true
+                            }
                         } label: {
                             Label(
                                 tor.isVerifyingExit ? L10n.t("Проверка…", "Checking…") : L10n.t("Тест выхода", "Check Exit"),
@@ -208,7 +207,12 @@ struct TorControlSheet: View {
 
                         Button {
                             Haptics.light()
-                            Task { await tor.runSpeedTest() }
+                            if tor.phase.isConnected {
+                                Task { await tor.runSpeedTest() }
+                            } else {
+                                pendingTestActionName = L10n.t("Спидтест", "Speed Test")
+                                showNeedTorForTestAlert = true
+                            }
                         } label: {
                             Label(
                                 tor.isSpeedTesting ? L10n.t("Замер…", "Testing…") : (tor.lastSpeedTest?.formattedSpeed ?? L10n.t("Спидтест", "Speed")),
@@ -306,6 +310,23 @@ struct TorControlSheet: View {
                     withAnimation(Motion.snappy()) { showLogs = true }
                 }
                 syncOrbitAnimation()
+            }
+            .sheet(isPresented: $showBridgesSheetLocal) {
+                BridgesView(bridgeStore: bridgeStore, tor: tor, settings: settings)
+                    .presentationDetents([.fraction(0.62), .large])
+                    .presentationDragIndicator(.visible)
+                    .presentationCornerRadius(28)
+            }
+            .alert(
+                pendingTestActionName.isEmpty ? L10n.t("Нужен Tor", "Tor Required") : pendingTestActionName,
+                isPresented: $showNeedTorForTestAlert
+            ) {
+                Button(L10n.t("Включить Tor", "Connect Tor")) {
+                    tor.connect()
+                }
+                Button(L10n.t("Закрыть", "Close"), role: .cancel) {}
+            } message: {
+                Text(L10n.t("Эта проверка работает только при включённом Tor.", "This check works only when Tor is connected."))
             }
         }
         .preferredColorScheme(ThemePalette.colorScheme)
@@ -461,18 +482,17 @@ struct TorControlSheet: View {
 
     private var compactModeStrip: some View {
         HStack(spacing: 6) {
-            modeChip(L10n.t("Авто", "Auto"), active: settings.torMode == .auto && !tor.isUsingSnowflake) {
+            modeChip(L10n.t("Авто", "Auto"), active: settings.torMode == .auto) {
                 selectMode(.auto)
             }
-            modeChip("VPN+Tor", active: settings.torMode == .vpnDirect && !tor.isUsingSnowflake) {
+            modeChip("VPN", active: settings.torMode == .vpnDirect) {
                 selectMode(.vpnDirect)
             }
-            modeChip(L10n.t("Мосты", "Bridges"), active: settings.torMode == .bridges && !tor.isUsingSnowflake) {
+            modeChip(L10n.t("Мосты", "Bridges"), active: settings.torMode == .bridges) {
                 selectMode(.bridges)
             }
-            modeChip("Snow", active: tor.isUsingSnowflake) {
-                Haptics.medium()
-                tor.connectWithSnowflake()
+            modeChip("Snow", active: settings.torMode == .snowflake) {
+                selectMode(.snowflake)
             }
         }
     }
@@ -497,8 +517,8 @@ struct TorControlSheet: View {
     private func selectMode(_ mode: TorMode) {
         Haptics.selection()
         settings.torMode = mode
-        if tor.phase.isConnected || tor.phase.isConnecting || tor.isUsingSnowflake {
-            tor.connect(resetFailover: true)
+        if mode != .customSocks5 {
+            showSocksEditor = false
         }
     }
 

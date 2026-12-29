@@ -64,7 +64,7 @@ final class MediaNowPlayingService {
 
     func update(title: String, host: String, duration: Double, currentTime: Double, isPlaying: Bool) {
         installCommandsIfNeeded()
-        lastTitle = title.isEmpty ? "DarkOnion Media" : title
+        lastTitle = title.isEmpty ? "Aura Web Media" : title
         lastHost = host
         lastDuration = max(0, duration.isFinite ? duration : 0)
         lastCurrentTime = max(0, currentTime.isFinite ? currentTime : 0)
@@ -72,7 +72,7 @@ final class MediaNowPlayingService {
 
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: lastTitle,
-            MPMediaItemPropertyArtist: host.isEmpty ? "DarkOnion" : host,
+            MPMediaItemPropertyArtist: host.isEmpty ? "Aura Web" : host,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: lastCurrentTime,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
         ]

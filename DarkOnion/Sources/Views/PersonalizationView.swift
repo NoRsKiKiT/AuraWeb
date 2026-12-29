@@ -491,7 +491,7 @@ struct PersonalizationView: View {
                 Text(L10n.t("НАЗВАНИЕ НА ГЛАВНОЙ", "HOME TITLE"))
                     .font(ThemePalette.uiFont(11, weight: .semibold))
                     .foregroundStyle(textSecondary)
-                TextField(L10n.t("Например: DarkOnion или Заметки", "e.g. DarkOnion or Notes"), text: $settings.disguiseLabel)
+                TextField(L10n.t("Например: Aura Web или Заметки", "e.g. Aura Web or Notes"), text: $settings.disguiseLabel)
                     .font(ThemePalette.uiFont(15))
                     .foregroundStyle(textPrimary)
                     .padding(.horizontal, 12)

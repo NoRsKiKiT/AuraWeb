@@ -103,6 +103,7 @@ enum TorMode: String, CaseIterable, Codable, Identifiable {
     case auto = "auto"
     case vpnDirect = "vpn_direct"
     case bridges = "bridges"
+    case snowflake = "snowflake"
     case customSocks5 = "custom_socks5"
 
     var id: String { rawValue }
@@ -112,6 +113,7 @@ enum TorMode: String, CaseIterable, Codable, Identifiable {
         case .auto: return "Авто (Умный)"
         case .vpnDirect: return "Поверх VPN"
         case .bridges: return "Мосты (РФ)"
+        case .snowflake: return "Snowflake"
         case .customSocks5: return "Свой SOCKS5"
         }
     }
@@ -119,8 +121,9 @@ enum TorMode: String, CaseIterable, Codable, Identifiable {
     var shortLabel: String {
         switch self {
         case .auto: return "Авто"
-        case .vpnDirect: return "VPN + Tor"
+        case .vpnDirect: return "VPN"
         case .bridges: return "Мосты"
+        case .snowflake: return "Snow"
         case .customSocks5: return "SOCKS5"
         }
     }
@@ -128,8 +131,9 @@ enum TorMode: String, CaseIterable, Codable, Identifiable {
     var description: String {
         switch self {
         case .auto: return "Определяет VPN и выбирает быстрый путь: прямой Tor или лучшие мосты."
-        case .vpnDirect: return "Для режима «VPN → DarkOnion»: максимум скорости без лишнего слоя мостов."
-        case .bridges: return "obfs4 / WebTunnel / Snowflake для обхода блокировок в РФ с авто-переключением."
+        case .vpnDirect: return "Для режима «VPN → Aura Web»: максимум скорости без лишнего слоя мостов."
+        case .bridges: return "obfs4 / WebTunnel для обхода блокировок в РФ с авто-переключением."
+        case .snowflake: return "WebRTC-прокси через волонтёров — резервный обход строгих блокировок."
         case .customSocks5: return "Свой локальный SOCKS5-прокси (Orbot, Sing-box, Clash)."
         }
     }
@@ -139,6 +143,7 @@ enum TorMode: String, CaseIterable, Codable, Identifiable {
         case .auto: return "sparkles"
         case .vpnDirect: return "shield.lefthalf.filled"
         case .bridges: return "point.3.connected.trianglepath.dotted"
+        case .snowflake: return "snowflake"
         case .customSocks5: return "network"
         }
     }
@@ -339,14 +344,14 @@ enum AdBlockMode: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .off: return "Выкл"
         case .standard: return "Стандарт"
-        case .premium: return "Premium (Агрессивный)"
+        case .premium: return "Aura Block"
         }
     }
     var description: String {
         switch self {
         case .off: return "Реклама и попапы не блокируются."
-        case .standard: return "Блокирует трекеры, аналитику и известные рекламные сети."
-        case .premium: return "Как AdBlock Premium: режет баннеры, скрытые оверлеи Play, попандеры и авто-переходы."
+        case .standard: return "Базовая защита от трекеров, аналитики и рекламных сетей."
+        case .premium: return "Максимальный щит: режет рекламу, баннеры, скрытые оверлеи, попандеры и авто-переходы."
         }
     }
 }

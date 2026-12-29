@@ -11,11 +11,10 @@ struct SettingsView: View {
     @State private var showBridgesModal = false
     @State private var showUpdatesSheet = false
     @State private var showDiagnosticsSheet = false
-    @State private var showWipeConfirm = false
-    @State private var showFullWipeConfirm = false
     @ObservedObject private var updateChecker = UpdateCheckerService.shared
     @ObservedObject private var archive = OfflineArchiveManager.shared
 
+    private var isLight: Bool { settings.themeMode == .light }
     private var rowBg: Color { ThemePalette.surface(mode: settings.themeMode) }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
@@ -35,79 +34,83 @@ struct SettingsView: View {
         case .connected: return Color(hex: "34C759")
         case .connecting: return Color(hex: "FF9500")
         case .error: return Color(hex: "FF3B30")
-        case .disconnected: return tor.isExternalVPNActive ? Color(hex: "007AFF") : textSecondary.opacity(0.45)
+        case .disconnected: return tor.isExternalVPNActive ? Color(hex: "0A84FF") : textSecondary.opacity(0.45)
         }
     }
 
     var body: some View {
         NavigationStack {
             List {
-                // Compact iOS Profile-style Header
+                // Telegram-style Centered Profile Header + 3 Quick Action Tiles
                 Section {
-                    HStack(spacing: 13) {
-                        Image(settings.selectedAppIcon.previewAsset)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 50, height: 50)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
+                    VStack(spacing: 12) {
+                        ZStack(alignment: .bottomTrailing) {
+                            Image(settings.selectedAppIcon.previewAsset)
+                                .resizable()
+                                .interpolation(.medium)
+                                .scaledToFill()
+                                .frame(width: 72, height: 72)
+                                .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                        .strokeBorder(ThemePalette.hairline(), lineWidth: 0.7)
+                                )
+                            Circle()
+                                .fill(torStatusDotColor)
+                                .frame(width: 14, height: 14)
+                                .overlay(Circle().stroke(bg, lineWidth: 2.5))
+                                .offset(x: 3, y: 3)
+                        }
+
+                        VStack(spacing: 2) {
                             Text(settings.effectiveDisguiseLabel)
-                                .font(ThemePalette.uiFont(18, weight: .semibold))
+                                .font(ThemePalette.uiFont(21, weight: .bold))
                                 .foregroundStyle(textPrimary)
-                            Text("DarkOnion • V 1.0")
+                            Text("V 1.0 • WebKit • Aura Block")
                                 .font(ThemePalette.uiFont(12.5))
                                 .foregroundStyle(textSecondary)
                         }
-                        Spacer()
-                    }
-                    .padding(.vertical, 2)
-                    .listRowBackground(rowBg)
-                }
 
-                // 1. Tor & Network
-                Section {
-                    Button {
-                        Haptics.light()
-                        showTorModal = true
-                    } label: {
-                        HStack(spacing: 12) {
-                            iosIcon("shield.lefthalf.filled", Color(hex: "5856D6"))
-                            Text(L10n.t("Tor и маршрут", "Tor & Route"))
-                                .font(ThemePalette.uiFont(15.5))
-                                .foregroundStyle(textPrimary)
-                            Spacer()
-                            HStack(spacing: 6) {
-                                Circle().fill(torStatusDotColor).frame(width: 7, height: 7)
-                                Text(torStatusBadgeText)
-                                    .font(ThemePalette.uiFont(14.5))
-                                    .foregroundStyle(textSecondary)
+                        HStack(spacing: 9) {
+                            telegramActionTile(
+                                symbol: "shield.lefthalf.filled",
+                                title: "Tor",
+                                subtitle: torStatusBadgeText,
+                                accent: torStatusDotColor
+                            ) {
+                                Haptics.light()
+                                showTorModal = true
                             }
-                            chevron
+                            telegramActionTile(
+                                symbol: "antenna.radiowaves.left.and.right",
+                                title: L10n.t("Мосты", "Bridges"),
+                                subtitle: "\(bridgeStore.bridges.filter(\.isSelected).count)/\(bridgeStore.bridges.count)",
+                                accent: Color(hex: "30B0C7")
+                            ) {
+                                Haptics.light()
+                                showBridgesModal = true
+                            }
+                            telegramActionTile(
+                                symbol: "arrow.down.app.fill",
+                                title: L10n.t("Обновл.", "Updates"),
+                                subtitle: updateChecker.hasUpdateBadge ? L10n.t("Новое!", "New!") : "V 1.0",
+                                accent: updateChecker.hasUpdateBadge ? Color(hex: "34C759") : Color(hex: "8E8E93"),
+                                badge: updateChecker.hasUpdateBadge
+                            ) {
+                                Haptics.light()
+                                showUpdatesSheet = true
+                            }
                         }
-                        .contentShape(Rectangle())
+                        .padding(.top, 2)
                     }
-                    .listRowBackground(rowBg)
-
-                    Button {
-                        Haptics.light()
-                        showBridgesModal = true
-                    } label: {
-                        safariNavRow("antenna.radiowaves.left.and.right", Color(hex: "30B0C7"),
-                                     L10n.t("Мосты", "Bridges"),
-                                     "\(bridgeStore.bridges.filter(\.isSelected).count)/\(bridgeStore.bridges.count)")
-                    }
-                    .listRowBackground(rowBg)
-
-                    HStack(spacing: 12) {
-                        iosIcon("bolt.fill", Color(hex: "34C759"))
-                        Toggle(L10n.t("Автоподключение Tor", "Auto-connect Tor"), isOn: $settings.autoConnectTor)
-                            .font(ThemePalette.uiFont(15.5))
-                    }
-                    .listRowBackground(rowBg)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
                 }
 
-                // 2. Browser Core (Compact Safari-style)
-                Section(L10n.t("БРАУЗЕР", "BROWSER")) {
+                // 1. Browser Core (Telegram grouped rows, same flat iOS squircle icons!)
+                Section {
                     NavigationLink { generalSettingsSubmenu } label: {
                         compactRow("gear", Color(hex: "8E8E93"),
                                    L10n.t("Основные", "General"),
@@ -136,61 +139,27 @@ struct SettingsView: View {
                         .tint(textSecondary)
                     }
                     .listRowBackground(rowBg)
-                }
 
-                // 3. Appearance (OLED & themes strictly inside Personalization) & Library
-                Section {
-                    NavigationLink { PersonalizationView(settings: settings) } label: {
-                        compactRow("paintbrush.fill", Color(hex: "FF2D55"),
-                                   L10n.t("Персонализация", "Personalization"),
-                                   settings.themeMode.title, showChevron: false)
-                    }
-                    .listRowBackground(rowBg)
-
-                    Button {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showDownloadsSheet = true }
-                    } label: {
-                        safariNavRow("arrow.down.circle.fill", Color(hex: "007AFF"),
-                                     L10n.t("Загрузки", "Downloads"), nil)
-                    }
-                    .listRowBackground(rowBg)
-
-                    Button {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showHistorySheet = true }
-                    } label: {
-                        safariNavRow("clock.fill", Color(hex: "8E8E93"),
-                                     L10n.t("История", "History"), nil)
-                    }
-                    .listRowBackground(rowBg)
-
-                    Button {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showOfflineArchive = true }
-                    } label: {
-                        safariNavRow("tray.full.fill", Color(hex: "30B0C7"),
-                                     L10n.t("Оффлайн-архив", "Offline Archive"),
-                                     "\(archive.items.count)")
+                    HStack(spacing: 12) {
+                        iosIcon("bolt.fill", Color(hex: "34C759"))
+                        Toggle(L10n.t("Автоподключение Tor", "Auto-connect Tor"), isOn: $settings.autoConnectTor)
+                            .font(ThemePalette.uiFont(15.5))
                     }
                     .listRowBackground(rowBg)
                 }
 
-                // 4. Privacy & Security
+                // 2. Privacy & Security (Safari + Brave style, Aura Block!)
                 Section {
-                    NavigationLink { privacySettingsSubmenu } label: {
+                    NavigationLink { PrivacySettingsView(settings: settings, browser: browser) } label: {
                         compactRow("hand.raised.fill", Color(hex: "007AFF"),
-                                   L10n.t("Конфиденциальность", "Privacy"),
-                                   settings.adBlockMode.title, showChevron: false)
+                                   L10n.t("Конфиденциальность", "Privacy & Security"),
+                                   settings.adBlockMode == .off ? L10n.t("Выкл", "Off") : settings.adBlockMode.title, showChevron: false)
                     }
                     .listRowBackground(rowBg)
 
-                    Button {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { browser.showPasswordManager = true }
-                    } label: {
-                        safariNavRow("key.fill", Color(hex: "8E8E93"),
-                                     L10n.t("Пароли", "Passwords"), "Face ID")
+                    NavigationLink { PasswordManagerView(settings: settings, isEmbedded: true) } label: {
+                        compactRow("key.fill", Color(hex: "8E8E93"),
+                                   L10n.t("Пароли", "Passwords"), "Face ID", showChevron: false)
                     }
                     .listRowBackground(rowBg)
 
@@ -200,25 +169,51 @@ struct SettingsView: View {
                                    settings.vaultFaceIDEnabled ? "Face ID" : L10n.t("Открыто", "Open"), showChevron: false)
                     }
                     .listRowBackground(rowBg)
-                } header: {
-                    Text(L10n.t("ЗАЩИТА", "PRIVACY"))
-                } footer: {
-                    Text(L10n.t("Заблокировано трекеров и редиректов: \(settings.totalBlockedTrackers + settings.totalBlockedRedirects).", "Blocked trackers & redirects: \(settings.totalBlockedTrackers + settings.totalBlockedRedirects)."))
                 }
 
-                // 5. About & Diagnostics
+                // 3. Appearance & Library (Direct NavigationLink pushes — zero close/home flash!)
+                Section {
+                    NavigationLink { PersonalizationView(settings: settings) } label: {
+                        compactRow("paintbrush.fill", Color(hex: "FF2D55"),
+                                   L10n.t("Персонализация", "Personalization"),
+                                   settings.themeMode.title, showChevron: false)
+                    }
+                    .listRowBackground(rowBg)
+
+                    NavigationLink { DownloadsView(settings: settings, isEmbedded: true) } label: {
+                        compactRow("arrow.down.circle.fill", Color(hex: "007AFF"),
+                                   L10n.t("Загрузки", "Downloads"), nil, showChevron: false)
+                    }
+                    .listRowBackground(rowBg)
+
+                    NavigationLink { HistoryView(store: browser, settings: settings, isEmbedded: true) } label: {
+                        compactRow("clock.fill", Color(hex: "8E8E93"),
+                                   L10n.t("История", "History"),
+                                   browser.history.isEmpty ? nil : "\(browser.history.count)", showChevron: false)
+                    }
+                    .listRowBackground(rowBg)
+
+                    NavigationLink { OfflineArchiveView(store: browser, settings: settings, isEmbedded: true) } label: {
+                        compactRow("tray.full.fill", Color(hex: "30B0C7"),
+                                   L10n.t("Оффлайн-архив", "Offline Archive"),
+                                   "\(archive.items.count)", showChevron: false)
+                    }
+                    .listRowBackground(rowBg)
+                }
+
+                // 4. Updates, About & Diagnostics
                 Section {
                     Button { showUpdatesSheet = true } label: {
                         compactRow("arrow.down.app.fill", Color(hex: "34C759"),
                                    L10n.t("Обновления", "Updates"),
-                                   updateChecker.hasUpdateBadge ? L10n.t("Новое", "New") : "V 1.0",
+                                   updateChecker.hasUpdateBadge ? L10n.t("Новая версия", "New Version") : "V 1.0",
                                    valueAccent: updateChecker.hasUpdateBadge)
                     }
                     .listRowBackground(rowBg)
 
                     NavigationLink { aboutAppSubmenu } label: {
                         compactRow("info.circle.fill", Color(hex: "5856D6"),
-                                   L10n.t("О приложении", "About"),
+                                   L10n.t("О приложении", "About Aura Web"),
                                    nil, showChevron: false)
                     }
                     .listRowBackground(rowBg)
@@ -228,6 +223,10 @@ struct SettingsView: View {
                                      L10n.t("Диагностика", "Diagnostics"), nil)
                     }
                     .listRowBackground(rowBg)
+                } footer: {
+                    Text(L10n.t("Aura Block заблокировал: \(settings.totalBlockedTrackers + settings.totalBlockedRedirects) трекеров и окон.", "Aura Block stopped \(settings.totalBlockedTrackers + settings.totalBlockedRedirects) trackers & popups."))
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 4)
                 }
             }
             .listStyle(.insetGrouped)
@@ -244,7 +243,12 @@ struct SettingsView: View {
                 }
             }
             .sheet(isPresented: $showTorModal) { TorControlSheet(tor: tor, bridgeStore: bridgeStore, settings: settings, browser: browser) }
-            .sheet(isPresented: $showBridgesModal) { BridgesView(bridgeStore: bridgeStore, tor: tor, settings: settings) }
+            .sheet(isPresented: $showBridgesModal) {
+                BridgesView(bridgeStore: bridgeStore, tor: tor, settings: settings)
+                    .presentationDetents([.fraction(0.62), .large])
+                    .presentationDragIndicator(.visible)
+                    .presentationCornerRadius(28)
+            }
             .sheet(isPresented: $showUpdatesSheet) { GitHubUpdatesSheet(settings: settings, tor: tor, checker: updateChecker) }
             .sheet(isPresented: $showDiagnosticsSheet) {
                 NavigationStack {
@@ -257,8 +261,50 @@ struct SettingsView: View {
                 }
                 .preferredColorScheme(ThemePalette.colorScheme)
             }
+            .task {
+                // Non-blocking check so Settings opens instantaneously and badge lights up automatically
+                let shouldCheck: Bool = {
+                    guard let last = updateChecker.lastCheckedAt else { return true }
+                    return Date().timeIntervalSince(last) > 60
+                }()
+                if shouldCheck && updateChecker.state != .checking {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    await updateChecker.checkForUpdates(useTorProxy: settings.updateCheckViaTor)
+                }
+            }
         }
         .preferredColorScheme(ThemePalette.colorScheme)
+    }
+
+    private func telegramActionTile(symbol: String, title: String, subtitle: String, accent: Color, badge: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 28, height: 24)
+                    if badge {
+                        Circle()
+                            .fill(Color(hex: "34C759"))
+                            .frame(width: 8, height: 8)
+                            .offset(x: 4, y: -2)
+                    }
+                }
+                Text(title)
+                    .font(ThemePalette.uiFont(12, weight: .semibold))
+                    .foregroundStyle(textPrimary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(ThemePalette.uiFont(10.5))
+                    .foregroundStyle(badge ? Color(hex: "34C759") : textSecondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(rowBg))
+        }
+        .buttonStyle(LiquidPressStyle())
     }
 
     private var chevron: some View {
@@ -305,7 +351,7 @@ struct SettingsView: View {
         .contentShape(Rectangle())
     }
 
-    // MARK: - Streamlined General Submenu (No Clutter, No Duplicates!)
+    // MARK: - Streamlined General Submenu
 
     private var generalSettingsSubmenu: some View {
         Form {
@@ -413,146 +459,6 @@ struct SettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    // MARK: - Privacy Submenu (Compact & Clear)
-
-    private var privacySettingsSubmenu: some View {
-        Form {
-            Section("AdBlock Premium") {
-                Picker(L10n.t("Режим", "Mode"), selection: $settings.adBlockMode) {
-                    ForEach(AdBlockMode.allCases) { m in Text(m.title).tag(m) }
-                }
-                .listRowBackground(rowBg)
-                Toggle(L10n.t("Анти-редирект и попапы", "Anti-redirect & popups"), isOn: $settings.antiRedirectEnabled)
-                    .listRowBackground(rowBg)
-                Picker(L10n.t("Cookie-баннеры", "Cookie banners"), selection: $settings.cookieBannerMode) {
-                    ForEach(CookieBannerMode.allCases) { c in Text(c.title).tag(c) }
-                }
-                .listRowBackground(rowBg)
-                BlockedStatsSparklineCard(settings: settings)
-                    .listRowBackground(rowBg)
-            }
-
-            Section(L10n.t("Защита", "Protection")) {
-                Picker(L10n.t("Уровень безопасности", "Security level"), selection: $settings.securityLevel) {
-                    ForEach(SecurityLevel.allCases) { lvl in Text(lvl.title).tag(lvl) }
-                }
-                .listRowBackground(rowBg)
-                Toggle(L10n.t("Блокировка WebRTC", "Block WebRTC"), isOn: $settings.blockWebRTC)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("HTTPS-Only (кроме .onion)", "HTTPS-Only (except .onion)"), isOn: $settings.httpsOnlyClearnet)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Не писать .onion в историю", "Skip .onion history"), isOn: $settings.skipHistoryForOnion)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Предлагать сохранять пароли", "Offer to save passwords"), isOn: $settings.offerSavePasswords)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Очищать данные при выходе", "Clear data on exit"), isOn: $settings.clearDataOnExit)
-                    .listRowBackground(rowBg)
-
-                if !browser.activeLiveTranslateHosts.isEmpty {
-                    Button {
-                        browser.activeLiveTranslateHosts.removeAll()
-                        browser.isPageTranslated = false
-                        Haptics.light()
-                    } label: {
-                        HStack {
-                            Text(L10n.t("Сбросить сайты с переводом", "Reset live-translated sites"))
-                                .foregroundStyle(textPrimary)
-                            Spacer()
-                            Text("\(browser.activeLiveTranslateHosts.count)")
-                                .font(.system(size: 13, design: .monospaced))
-                                .foregroundStyle(textSecondary)
-                        }
-                    }
-                    .listRowBackground(rowBg)
-                }
-
-                NavigationLink { siteRulesSubmenu } label: {
-                    HStack {
-                        Text(L10n.t("Правила для сайтов", "Site rules"))
-                        Spacer()
-                        Text("\(settings.sitePreferences.count)")
-                            .font(.system(size: 13, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .listRowBackground(rowBg)
-            }
-
-            Section(L10n.t("Очистка", "Clear Data")) {
-                Button(L10n.t("Очистить кэш, cookies и историю", "Clear cache, cookies & history"), role: .destructive) {
-                    showWipeConfirm = true
-                }
-                .listRowBackground(rowBg)
-                Button(L10n.t("Полный сброс (с папкой)", "Full wipe (with folder)"), role: .destructive) {
-                    showFullWipeConfirm = true
-                }
-                .listRowBackground(rowBg)
-            }
-        }
-        .listSectionSpacing(.compact)
-        .scrollContentBackground(.hidden)
-        .background(bg.ignoresSafeArea())
-        .navigationTitle(L10n.t("Конфиденциальность", "Privacy"))
-        .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(L10n.t("Очистить cookies, кэш и историю?", "Clear cookies, cache & history?"), isPresented: $showWipeConfirm, titleVisibility: .visible) {
-            Button(L10n.t("Очистить", "Clear"), role: .destructive) { Task { await browser.wipeAllBrowsingData(includeVault: false) } }
-            Button(L10n.t("Отмена", "Cancel"), role: .cancel) {}
-        }
-        .confirmationDialog(L10n.t("Удалить ВСЕ данные?", "Delete ALL data?"), isPresented: $showFullWipeConfirm, titleVisibility: .visible) {
-            Button(L10n.t("Удалить всё", "Delete all"), role: .destructive) { Task { await browser.wipeAllBrowsingData(includeVault: true) } }
-            Button(L10n.t("Отмена", "Cancel"), role: .cancel) {}
-        }
-    }
-
-    private var siteRulesSubmenu: some View {
-        let hosts = settings.sitePreferences.keys.sorted()
-        return List {
-            if hosts.isEmpty {
-                Text(L10n.t("Нет сохранённых правил для сайтов.", "No saved per-site rules."))
-                    .foregroundStyle(.secondary)
-                    .listRowBackground(rowBg)
-            } else {
-                ForEach(hosts, id: \.self) { host in
-                    let pref = settings.sitePreferences[host]
-                    let summaryParts: [String] = [
-                        pref?.allowJavaScript == false ? "JS выкл" : nil,
-                        pref?.desktopMode == true ? "ПК-версия" : nil,
-                        pref?.pageZoom.map { "Масштаб \(Int(($0 * 100).rounded()))%" },
-                        pref?.autoTranslateRU == true ? "Авто-перевод" : nil,
-                        pref?.autoReaderMode == true ? "Чтение" : nil,
-                        pref?.blockAutoplay == true ? "Без автовоспроизв." : nil,
-                        pref?.adBlockOverride.map { "AdBlock: \($0.title)" },
-                        pref?.cookieModeOverride.map { "Cookies: \($0.title)" },
-                        pref?.antiRedirectEnabled == false ? "Редирект вкл" : nil
-                    ].compactMap { $0 }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(host).font(ThemePalette.uiFont(14.5, weight: .semibold)).foregroundStyle(textPrimary)
-                        Text(summaryParts.isEmpty ? L10n.t("Индивидуальные правила", "Custom overrides") : summaryParts.joined(separator: " • "))
-                            .font(ThemePalette.uiFont(12))
-                            .foregroundStyle(textSecondary)
-                    }
-                    .listRowBackground(rowBg)
-                    .swipeActions {
-                        Button(L10n.t("Удалить", "Delete"), role: .destructive) {
-                            settings.sitePreferences.removeValue(forKey: host)
-                        }
-                    }
-                }
-                Section {
-                    Button(L10n.t("Сбросить все правила", "Clear all rules"), role: .destructive) {
-                        settings.sitePreferences.removeAll()
-                    }
-                    .listRowBackground(rowBg)
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(bg.ignoresSafeArea())
-        .navigationTitle(L10n.t("Правила для сайтов", "Site Rules"))
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
     // MARK: - About Submenu
 
     private var aboutAppSubmenu: some View {
@@ -573,8 +479,8 @@ struct SettingsView: View {
                     } else {
                         OnionShieldGlyph(statusColor: settings.accentPalette.color, size: 58, isLight: ThemePalette.isLight, pulsing: false)
                     }
-                    Text("DarkOnion")
-                        .font(ThemePalette.uiFont(20, weight: .bold))
+                    Text("Aura Web")
+                        .font(ThemePalette.uiFont(21, weight: .bold))
                         .foregroundStyle(textPrimary)
                     Text("V 1.0 • iOS")
                         .font(.system(size: 12.5, weight: .medium, design: .monospaced))
@@ -587,8 +493,8 @@ struct SettingsView: View {
 
             Section(L10n.t("О ПРОЕКТЕ", "ABOUT")) {
                 Text(L10n.t(
-                    "Сделал Костя, студент. Захотелось нормальный быстрый браузер на iPhone с Tor, блокировщиком рекламы и без лишнего мусора.",
-                    "Made by Kostya, a student. Wanted a fast, clean iPhone browser with built-in Tor, ad blocking, and no extra clutter."
+                    "Сделал Костя, студент. Захотелось нормальный быстрый браузер на iPhone с Tor, щитом Aura Block и без лишнего мусора.",
+                    "Made by Kostya, a student. Wanted a fast, clean iPhone browser with built-in Tor, Aura Block, and no extra clutter."
                 ))
                 .font(ThemePalette.uiFont(14.5))
                 .foregroundStyle(textPrimary)
@@ -649,7 +555,7 @@ private struct DiagnosticsView: View {
     var body: some View {
         List {
             Section(L10n.t("Компоненты", "Components")) {
-                infoRow("DarkOnion", "V 1.0 (build 1)")
+                infoRow("Aura Web", "V 1.0 (build 1)")
                 infoRow("Tor", "0.4.9.18 (CTor)")
                 infoRow("Transports", "Lyrebird 0.10.1 / Snowflake 2.15.4")
                 infoRow(L10n.t("Сеть", "Network"), tor.currentNetworkKind.title)
@@ -670,7 +576,7 @@ private struct DiagnosticsView: View {
                         Image(systemName: "arrow.clockwise").foregroundStyle(settings.accentPalette.color)
                     }
                 }.listRowBackground(ThemePalette.surface(mode: settings.themeMode))
-                infoRow("AdBlock", settings.adBlockMode.title)
+                infoRow("Aura Block", settings.adBlockMode.title)
                 infoRow(L10n.t("Трекеров блок.", "Trackers blocked"), "\(settings.totalBlockedTrackers)")
                 infoRow(L10n.t("Редиректов блок.", "Redirects blocked"), "\(settings.totalBlockedRedirects)")
                 infoRow(L10n.t("Мостов в базе", "Bridges"), "\(bridgeStore.bridges.count)")
@@ -709,10 +615,10 @@ private struct GitHubUpdatesSheet: View {
             List {
                 Section {
                     HStack(spacing: 14) {
-                        TelegramSquircleIcon(symbol: statusSymbol, colors: [statusColor], size: 40)
+                        TelegramSquircleIcon(symbol: statusSymbol, colors: [statusColor], size: 42)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(statusTitle)
-                                .font(ThemePalette.uiFont(15.5, weight: .semibold))
+                                .font(ThemePalette.uiFont(16, weight: .semibold))
                                 .foregroundStyle(textPrimary)
                             Text(statusSubtitle)
                                 .font(ThemePalette.uiFont(12.5))
@@ -727,14 +633,14 @@ private struct GitHubUpdatesSheet: View {
                 }
 
                 Section(L10n.t("УСТАНОВЛЕННАЯ СБОРКА", "INSTALLED BUILD")) {
-                    row(L10n.t("Версия", "Version"), "V 1.0")
+                    row(L10n.t("Приложение", "App"), "Aura Web V 1.0")
                     row(L10n.t("Коммит", "Commit"), checker.installedCommitSHA)
                     row(L10n.t("Дата сборки", "Build Date"), checker.formattedInstalledBuildDate)
                 }
 
                 if let info = currentInfo {
-                    Section(L10n.t("ПОСЛЕДНИЙ РЕЛИЗ GITHUB", "LATEST GITHUB RELEASE")) {
-                        row(L10n.t("Коммит релиза", "Release Commit"), info.releaseCommitSHA)
+                    Section(info.isNewerBuild ? L10n.t("ДОСТУПНА НОВАЯ ВЕРСИЯ", "NEW VERSION AVAILABLE") : L10n.t("ПОСЛЕДНИЙ РЕЛИЗ GITHUB", "LATEST GITHUB RELEASE")) {
+                        row(L10n.t("Новая сборка", "Latest Commit"), info.releaseCommitSHA)
                         row(L10n.t("Размер IPA", "IPA Size"), info.formattedSize)
                         if !info.releaseNotes.isEmpty {
                             Text(info.releaseNotes)
@@ -749,8 +655,8 @@ private struct GitHubUpdatesSheet: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     TelegramSquircleIcon(symbol: "arrow.down.circle.fill", colors: [Color(hex: "30B866")], size: 28)
-                                    Text(L10n.t("Скачать DarkOnion.ipa", "Download DarkOnion.ipa"))
-                                        .font(ThemePalette.uiFont(15, weight: .medium))
+                                    Text(info.isNewerBuild ? L10n.t("Скачать новую версию", "Download New Version") : L10n.t("Скачать DarkOnion.ipa", "Download IPA"))
+                                        .font(ThemePalette.uiFont(15, weight: .semibold))
                                         .foregroundStyle(textPrimary)
                                     Spacer()
                                     Text(info.formattedSize)
@@ -825,7 +731,7 @@ private struct GitHubUpdatesSheet: View {
 
     private var statusColor: Color {
         switch checker.state {
-        case .updateAvailable: return Color(hex: "30B866")
+        case .updateAvailable: return Color(hex: "34C759")
         case .upToDate: return Color(hex: "0A84FF")
         case .failed: return Color(hex: "E5484D")
         default: return Color(hex: "636366")
@@ -845,8 +751,8 @@ private struct GitHubUpdatesSheet: View {
         switch checker.state {
         case .idle: return L10n.t("Проверка GitHub", "GitHub Check")
         case .checking: return L10n.t("Проверяю…", "Checking…")
-        case .upToDate: return L10n.t("Свежая сборка", "Up to date")
-        case .updateAvailable: return L10n.t("Доступно обновление V 1.0", "New V 1.0 build")
+        case .upToDate: return L10n.t("Установлена последняя сборка", "Up to date")
+        case .updateAvailable: return L10n.t("Доступна новая версия!", "New Version Available!")
         case .failed: return L10n.t("Ошибка проверки", "Check failed")
         }
     }
@@ -868,79 +774,5 @@ private struct GitHubUpdatesSheet: View {
             Text(val).font(.system(size: 13.5, design: .monospaced)).foregroundStyle(textSecondary).lineLimit(1)
         }
         .listRowBackground(rowBg)
-    }
-}
-
-private struct BlockedStatsSparklineCard: View {
-    @ObservedObject var settings: AppSettings
-
-    var body: some View {
-        let series = settings.last7DaysBlockedSeries()
-        let todayCount = series.last?.count ?? 0
-        let weekTotal = series.reduce(0) { $0 + $1.count }
-        let maxVal = max(1, series.map(\.count).max() ?? 1)
-        let accent = ThemePalette.online
-        let secondary = ThemePalette.secondaryText(highContrast: true)
-
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(L10n.t("Заблокировано за 7 дней", "Blocked (Last 7 Days)"))
-                    .font(ThemePalette.uiFont(12.5, weight: .semibold))
-                    .foregroundStyle(secondary)
-                Spacer()
-                Text(L10n.t("Сегодня: \(todayCount) • Неделя: \(weekTotal)", "Today: \(todayCount) • 7d: \(weekTotal)"))
-                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(accent)
-            }
-
-            GeometryReader { geo in
-                let w = geo.size.width
-                let h = geo.size.height - 14
-                let stepX = series.count > 1 ? w / CGFloat(series.count - 1) : w
-                let points: [CGPoint] = series.enumerated().map { idx, item in
-                    let x = CGFloat(idx) * stepX
-                    let ratio = CGFloat(item.count) / CGFloat(maxVal)
-                    let y = h - ratio * (h - 6) - 3
-                    return CGPoint(x: x, y: y)
-                }
-
-                ZStack(alignment: .bottomLeading) {
-                    if points.count >= 2 {
-                        Path { p in
-                            p.move(to: CGPoint(x: points[0].x, y: h))
-                            for pt in points { p.addLine(to: pt) }
-                            p.addLine(to: CGPoint(x: points.last!.x, y: h))
-                            p.closeSubpath()
-                        }
-                        .fill(LinearGradient(colors: [accent.opacity(0.28), accent.opacity(0.02)], startPoint: .top, endPoint: .bottom))
-
-                        Path { p in
-                            p.move(to: points[0])
-                            for pt in points.dropFirst() { p.addLine(to: pt) }
-                        }
-                        .stroke(accent, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-
-                        ForEach(Array(points.enumerated()), id: \.offset) { idx, pt in
-                            Circle()
-                                .fill(idx == points.count - 1 ? accent : accent.opacity(0.7))
-                                .frame(width: idx == points.count - 1 ? 6 : 4, height: idx == points.count - 1 ? 6 : 4)
-                                .position(pt)
-                        }
-                    }
-
-                    HStack(spacing: 0) {
-                        ForEach(Array(series.enumerated()), id: \.offset) { _, item in
-                            Text(item.label)
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(secondary.opacity(0.8))
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
-                    .frame(height: 12)
-                }
-            }
-            .frame(height: 62)
-        }
-        .padding(.vertical, 6)
     }
 }

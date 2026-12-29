@@ -60,6 +60,7 @@ final class BrowserStore: ObservableObject {
     @Published var showPasswordManager: Bool = false
     @Published var passwordFieldFocused: Bool = false
     @Published var pendingExternalURL: URL?
+    @Published var pendingOnionURL: URL?
 
     // Toast feedback & Video HUD auto-hide timer
     @Published var toast: ToastMessage?
@@ -136,7 +137,7 @@ final class BrowserStore: ObservableObject {
             }
         }
         if tabs(for: .regular).isEmpty {
-            let startTab = TabItem(scope: .regular, title: "DarkOnion", urlString: nil)
+            let startTab = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
             tabs.append(startTab)
             activeTabID = startTab.id
         } else if activeTabID == nil || !tabs.contains(where: { $0.id == activeTabID }) {
@@ -240,7 +241,7 @@ final class BrowserStore: ObservableObject {
         let targetScope = scope ?? activeScope
         let tab = TabItem(
             scope: targetScope,
-            title: url?.host ?? "DarkOnion",
+            title: url?.host ?? "Aura Web",
             urlString: url?.absoluteString,
             desktopMode: AppSettings.shared.defaultDesktopMode,
             mediaType: mediaType,
@@ -251,6 +252,8 @@ final class BrowserStore: ObservableObject {
             activeScope = targetScope
             activeTabID = tab.id
             isBarCollapsed = false
+            isLoading = false
+            loadProgress = 0
             syncActiveAddress()
         }
         saveTabs()
@@ -271,6 +274,8 @@ final class BrowserStore: ObservableObject {
         selectedVideoForDownload = nil
         selectedVideoVariants = []
         isBarCollapsed = false
+        isLoading = false
+        loadProgress = 0
         showTabsOverview = false
         syncActiveAddress()
         saveTabs()
@@ -344,10 +349,12 @@ final class BrowserStore: ObservableObject {
 
         if wasActive {
             MediaNowPlayingService.shared.clear()
+            isLoading = false
+            loadProgress = 0
             if let next = tabs.first(where: { $0.scope == tabScope }) {
                 activeTabID = next.id
             } else if tabScope == .regular {
-                let replacement = TabItem(scope: .regular, title: "DarkOnion", urlString: nil)
+                let replacement = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
                 tabs.append(replacement)
                 activeTabID = replacement.id
                 showTabsOverview = false
@@ -355,7 +362,7 @@ final class BrowserStore: ObservableObject {
                 activeScope = .regular
                 activeTabID = tabs(for: .regular).first?.id
                 if activeTabID == nil {
-                    let replacement = TabItem(scope: .regular, title: "DarkOnion", urlString: nil)
+                    let replacement = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
                     tabs.append(replacement)
                     activeTabID = replacement.id
                 }
@@ -363,10 +370,12 @@ final class BrowserStore: ObservableObject {
             }
             syncActiveAddress()
         } else if tabs.filter({ $0.scope == tabScope }).isEmpty && tabScope == .regular {
-            let replacement = TabItem(scope: .regular, title: "DarkOnion", urlString: nil)
+            let replacement = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
             tabs.append(replacement)
             activeScope = .regular
             activeTabID = replacement.id
+            isLoading = false
+            loadProgress = 0
             showTabsOverview = false
             syncActiveAddress()
         }
@@ -379,8 +388,10 @@ final class BrowserStore: ObservableObject {
         for id in ids { tabSnapshots.removeValue(forKey: id) }
         tabs.removeAll { $0.scope == scope }
         MediaNowPlayingService.shared.clear()
+        isLoading = false
+        loadProgress = 0
         if scope == .regular {
-            let fresh = TabItem(scope: .regular, title: "DarkOnion", urlString: nil)
+            let fresh = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
             tabs.append(fresh)
             activeScope = .regular
             activeTabID = fresh.id
@@ -389,7 +400,7 @@ final class BrowserStore: ObservableObject {
             activeScope = .regular
             activeTabID = tabs(for: .regular).first?.id
             if activeTabID == nil {
-                let fresh = TabItem(scope: .regular, title: "DarkOnion", urlString: nil)
+                let fresh = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
                 tabs.append(fresh)
                 activeTabID = fresh.id
             }
@@ -417,12 +428,29 @@ final class BrowserStore: ObservableObject {
         isEditingAddress = false
         isBarCollapsed = false
 
+        // Prompt user to connect Tor if opening a .onion URL while Tor is off
+        let isOnionTarget = targetURL.host?.lowercased().hasSuffix(".onion") == true
+        if isOnionTarget && !TorManager.shared.phase.isConnected && AppSettings.shared.torMode != .customSocks5 {
+            pendingOnionURL = targetURL
+            Haptics.warning()
+            return
+        }
+
+        openResolvedURL(targetURL, rawTitle: trimmed, inNewTab: inNewTab)
+    }
+
+    func openResolvedURL(_ targetURL: URL, rawTitle: String? = nil, inNewTab: Bool = false) {
+        isEditingAddress = false
+        isBarCollapsed = false
+        isLoading = true
+        loadProgress = 0.08
+
         if inNewTab || activeTab == nil {
             newTab(scope: activeScope, url: targetURL, makeActive: true)
         } else if let idx = tabs.firstIndex(where: { $0.id == activeTabID }) {
             let hadURL = tabs[idx].urlString != nil
             tabs[idx].urlString = targetURL.absoluteString
-            tabs[idx].title = targetURL.host ?? trimmed
+            tabs[idx].title = targetURL.host ?? rawTitle ?? "Aura Web"
             tabs[idx].lastAccessedAt = Date()
             addressInput = targetURL.absoluteString
             saveTabs()
@@ -436,7 +464,7 @@ final class BrowserStore: ObservableObject {
     func openHomePage() {
         guard let idx = tabs.firstIndex(where: { $0.id == activeTabID }) else { return }
         tabs[idx].urlString = nil
-        tabs[idx].title = "DarkOnion"
+        tabs[idx].title = "Aura Web"
         canGoBack = false
         canGoForward = false
         isLoading = false
@@ -777,7 +805,7 @@ final class BrowserStore: ObservableObject {
         if let clean = tabs(for: .regular).first(where: { $0.urlString == nil }) {
             activeTabID = clean.id
         } else {
-            let fresh = TabItem(scope: .regular, title: "DarkOnion", urlString: nil)
+            let fresh = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
             tabs.insert(fresh, at: 0)
             activeTabID = fresh.id
         }

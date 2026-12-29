@@ -228,73 +228,85 @@ struct OfflineArchiveView: View {
     @ObservedObject var manager = OfflineArchiveManager.shared
     @ObservedObject var store: BrowserStore
     @ObservedObject var settings: AppSettings
+    var isEmbedded: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var previewURL: URL?
 
     var body: some View {
-        NavigationStack {
-            List {
-                if manager.items.isEmpty {
-                    Text(L10n.t("Архив пуст. В меню страницы нажмите «Сохранить оффлайн» или зажмите любое фото.", "Archive is empty. Use Save Offline in Page Menu or long-press any photo."))
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(.secondary)
-                        .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
-                } else {
-                    ForEach(manager.items) { item in
-                        Button {
-                            let url = manager.fileURL(for: item)
-                            if item.kind == .webArchive {
-                                store.newTab(scope: store.activeScope, url: url, makeActive: true)
-                                dismiss()
-                            } else {
-                                previewURL = url
-                            }
-                        } label: {
-                            HStack(spacing: 12) {
-                                TelegramSquircleIcon(
-                                    symbol: item.kind == .image ? "photo.fill" : "doc.richtext.fill",
-                                    colors: item.kind == .image
-                                        ? [Color(hex: "0EA5A4")]
-                                        : [Color(hex: "5E5CE6")],
-                                    size: 32
-                                )
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title).foregroundStyle(ThemePalette.primaryText(highContrast: true)).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
-                                    Text("\(item.kind == .image ? "Фото" : "Страница") • \(item.formattedSize)")
-                                        .font(.system(size: 12)).foregroundStyle(.secondary)
-                                }
+        if isEmbedded {
+            archiveContent
+        } else {
+            NavigationStack {
+                archiveContent
+            }
+            .preferredColorScheme(ThemePalette.colorScheme)
+        }
+    }
+
+    private var archiveContent: some View {
+        List {
+            if manager.items.isEmpty {
+                Text(L10n.t("Архив пуст. В меню «…» нажмите «Сохранить оффлайн» или зажмите любое фото.", "Archive is empty. Use Save Offline in Page Menu or long-press any photo."))
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
+            } else {
+                ForEach(manager.items) { item in
+                    Button {
+                        let url = manager.fileURL(for: item)
+                        if item.kind == .webArchive {
+                            store.newTab(scope: store.activeScope, url: url, makeActive: true)
+                            if isEmbedded { store.showSettings = false }
+                            dismiss()
+                        } else {
+                            previewURL = url
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            TelegramSquircleIcon(
+                                symbol: item.kind == .image ? "photo.fill" : "doc.richtext.fill",
+                                colors: item.kind == .image
+                                    ? [Color(hex: "0EA5A4")]
+                                    : [Color(hex: "5E5CE6")],
+                                size: 32
+                            )
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title).foregroundStyle(ThemePalette.primaryText(highContrast: true)).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
+                                Text("\(item.kind == .image ? "Фото" : "Страница") • \(item.formattedSize)")
+                                    .font(.system(size: 12)).foregroundStyle(.secondary)
                             }
                         }
-                        .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
-                        .swipeActions {
-                            Button(L10n.t("Удалить", "Delete"), role: .destructive) { manager.delete(item) }
-                        }
+                    }
+                    .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
+                    .swipeActions {
+                        Button(L10n.t("Удалить", "Delete"), role: .destructive) { manager.delete(item) }
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
-            .navigationTitle(L10n.t("Оффлайн-архив", "Offline Archive"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if !manager.items.isEmpty {
-                        Button(L10n.t("Очистить", "Clear"), role: .destructive) { manager.clearAll() }
-                    }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+        .navigationTitle(L10n.t("Оффлайн-архив", "Offline Archive"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !manager.items.isEmpty {
+                ToolbarItem(placement: isEmbedded ? .topBarTrailing : .topBarLeading) {
+                    Button(L10n.t("Очистить", "Clear"), role: .destructive) { manager.clearAll() }
                 }
+            }
+            if !isEmbedded {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }
                 }
             }
-            .sheet(item: Binding(
-                get: { previewURL.map { URLItem(url: $0) } },
-                set: { previewURL = $0?.url }
-            )) { w in
-                QuickLookPreview(url: w.url)
-            }
         }
-        .preferredColorScheme(ThemePalette.colorScheme)
+        .sheet(item: Binding(
+            get: { previewURL.map { URLItem(url: $0) } },
+            set: { previewURL = $0?.url }
+        )) { w in
+            QuickLookPreview(url: w.url)
+        }
     }
 }
 

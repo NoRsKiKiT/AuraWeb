@@ -479,7 +479,7 @@ final class ContentBlockerService {
       function emitMediaState(el) {
         try {
           if (!el) return;
-          var t = (document.title || location.hostname || 'DarkOnion').trim();
+          var t = (document.title || location.hostname || 'Aura Web').trim();
           var host = location.hostname || '';
           var dur = isFinite(el.duration) ? el.duration : 0;
           var cur = isFinite(el.currentTime) ? el.currentTime : 0;
@@ -790,23 +790,35 @@ final class ContentBlockerService {
               for (var j = 0; j < blocks.length; j++) {
                 var b = blocks[j];
                 if (!b || !b.t) continue;
-                var padX = Math.max(0.010, b.w * 0.06);
-                var padY = Math.max(0.008, b.h * 0.08);
+                var padX = Math.max(0.008, b.w * 0.05);
+                var padY = Math.max(0.006, b.h * 0.06);
                 var lx = Math.max(0, (b.x - padX)) * 100;
                 var ty = Math.max(0, (b.y - padY)) * 100;
                 var bw = Math.min(100 - lx, (b.w + padX * 2) * 100);
                 var bh = Math.min(100 - ty, (b.h + padY * 2) * 100);
-                var boxPxW = (bw / 100) * w;
-                var boxPxH = (bh / 100) * h;
-                var area = Math.max(100, boxPxW * boxPxH);
-                var estFont = Math.sqrt(area / Math.max(1, b.t.length * 0.62));
-                var pxH = Math.max(8.5, Math.min(17.5, estFont));
+                var boxPxW = Math.max(20, (bw / 100) * w);
+                var boxPxH = Math.max(16, (bh / 100) * h);
+                var lineHNorm = (typeof b.lh === 'number' && b.lh > 0.005) ? b.lh : (b.h / Math.max(1, b.lc || 1));
+                var targetFont = Math.max(8.5, Math.min(34, lineHNorm * h * 0.78));
                 var bgCol = b.bg || '#FFFFFF';
                 var fgCol = b.fg || '#111111';
                 var box = document.createElement('div');
                 box.textContent = b.t;
-                box.style.cssText = 'position:absolute;left:' + lx + '%;top:' + ty + '%;width:' + bw + '%;min-height:' + bh + '%;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:6px;padding:2px 3px;box-sizing:border-box;font:700 ' + pxH.toFixed(1) + 'px/1.12 -apple-system,sans-serif;overflow-wrap:break-word;box-shadow:0 0 3px ' + bgCol + ';';
+                box.style.cssText = 'position:absolute;left:' + lx + '%;top:' + ty + '%;width:' + bw + '%;height:' + bh + '%;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:8px;padding:1px 3px;box-sizing:border-box;font:700 ' + targetFont.toFixed(1) + 'px/1.08 ui-rounded,-apple-system,sans-serif;overflow:hidden;overflow-wrap:break-word;word-break:break-word;box-shadow:0 0 4px ' + bgCol + ';';
                 layer.appendChild(box);
+                // Match original text size first, shrinking slightly only if translation overflows original bubble
+                var curF = targetFont;
+                var guard = 0;
+                while ((box.scrollHeight > boxPxH + 2 || box.scrollWidth > boxPxW + 2) && curF > 7.5 && guard < 18) {
+                  curF -= 1.0;
+                  box.style.fontSize = curF.toFixed(1) + 'px';
+                  guard++;
+                }
+                if (box.scrollHeight > boxPxH + 4) {
+                  box.style.height = 'auto';
+                  box.style.minHeight = bh + '%';
+                  box.style.overflow = 'visible';
+                }
               }
               host.appendChild(layer);
               if (window.__doOverlayByImg) window.__doOverlayByImg.set(img, layer);
@@ -906,13 +918,13 @@ final class ContentBlockerService {
               }
             }
             var ordered = visibleItems.concat(offscreenItems);
-            dispatchBatches(ordered, useViewportPriority ? 22 : 44, 48);
+            dispatchBatches(ordered, useViewportPriority ? 12 : 64, 68);
           }
 
           function tryCanvasDataURL(img) {
             try {
-              if (!img.complete || img.naturalWidth < 130 || img.naturalHeight < 95) return null;
-              var maxW = 1400;
+              if (!img.complete || img.naturalWidth < 120 || img.naturalHeight < 85) return null;
+              var maxW = 1100;
               var scale = Math.min(1, maxW / img.naturalWidth);
               var cw = Math.max(1, Math.round(img.naturalWidth * scale));
               var ch = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -921,8 +933,8 @@ final class ContentBlockerService {
               var ctx = c.getContext('2d');
               if (!ctx) return null;
               ctx.drawImage(img, 0, 0, cw, ch);
-              var dataUrl = c.toDataURL('image/jpeg', 0.80);
-              if (dataUrl && dataUrl.length < 780000) return dataUrl;
+              var dataUrl = c.toDataURL('image/jpeg', 0.70);
+              if (dataUrl && dataUrl.length < 560000) return dataUrl;
             } catch(e) {}
             return null;
           }
@@ -988,7 +1000,7 @@ final class ContentBlockerService {
             scrollTimer = setTimeout(function() {
               scrollTimer = null;
               scanVisibleImages();
-            }, 120);
+            }, 60);
           };
           window.addEventListener('scroll', window.__doScrollHandler, { passive: true });
 
@@ -1276,7 +1288,7 @@ final class ContentBlockerService {
         for (var i = 0; i < domains.length; i++) {
           if (url.indexOf(domains[i]) !== -1) {
             try { window.webkit.messageHandlers.darkOnionStats.postMessage({ blocked: 1 }); } catch(e) {}
-            return Promise.reject(new Error('Blocked by DarkOnion'));
+            return Promise.reject(new Error('Blocked by Aura Block'));
           }
         }
         return origFetch.apply(this, arguments);

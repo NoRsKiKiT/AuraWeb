@@ -9,9 +9,9 @@ actor LiveTranslationService {
     private var cache: [String: String] = [:]
     private let directSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 6.0
-        cfg.timeoutIntervalForResource = 10.0
-        cfg.httpMaximumConnectionsPerHost = 6
+        cfg.timeoutIntervalForRequest = 4.5
+        cfg.timeoutIntervalForResource = 8.0
+        cfg.httpMaximumConnectionsPerHost = 8
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg)
     }()
@@ -46,10 +46,10 @@ actor LiveTranslationService {
         let chunks = Self.buildChunks(
             indices: Array(0..<uniqueOrder.count),
             texts: uniqueOrder,
-            maxItems: 48,
-            maxChars: 4800
+            maxItems: 72,
+            maxChars: 6400
         )
-        let maxConcurrent = useTor ? 2 : 6
+        let maxConcurrent = useTor ? 3 : 8
 
         await withTaskGroup(of: [(String, String)].self) { group in
             var iterator = chunks.makeIterator()

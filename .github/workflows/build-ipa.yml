@@ -141,17 +141,17 @@ jobs:
         run: |
           TAG="latest"
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          NOTES="DarkOnion V 1.0: исправлена ложная блокировка ссылок («рекламный редирект»), живой перевод картинок показывает только то, что сейчас на экране (старые страницы комиксов очищаются сразу), меню щита оставлено только для Tor (перевод и AdBlock перенесены в «…»), Google стал поиском по умолчанию, полностью удалён параллакс и кнопка мобильной версии (сайты всегда открываются как на мобильном), убран поиск и лишние пункты из Настроек, переработаны Персонализация (превью + 4 вкладки) и Мосты (компактные карточки). <!-- build-commit:${SHORT_SHA} -->"
+          NOTES="Aura Web V 1.0 (бывший DarkOnion): ребрендинг в Aura Web и Aura Block, чистая адресная строка без мусора и застрявшей полосы загрузки на главной, запрос подключения Tor для .onion, настройки в стиле Telegram с прямым переходом в Историю/Загрузки/Оффлайн/Пароли и проверкой новых версий, переработанный экран Конфиденциальность (Aura Block), контекстный щит (на главной только Tor; на сайте — Tor, Aura Block, перевод и настройки сайта без дублей с «…»), увеличенная область нажатия «…», выбор режима Tor без автоподключения, предупреждения для спидтеста/теста выхода без Tor, ускоренный перевод текста и комиксов с подбором размера шрифта под оригинал, компактная шторка Мосты и новый онбординг без прокрутки. <!-- build-commit:${SHORT_SHA} -->"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" build/DarkOnion.ipa --clobber
             gh release edit "$TAG" \
               --draft=false \
               --latest \
-              --title "DarkOnion V 1.0 iOS (Sideloadly IPA)" \
+              --title "Aura Web V 1.0 iOS (Sideloadly IPA)" \
               --notes "$NOTES"
           else
             gh release create "$TAG" build/DarkOnion.ipa \
-              --title "DarkOnion V 1.0 iOS (Sideloadly IPA)" \
+              --title "Aura Web V 1.0 iOS (Sideloadly IPA)" \
               --notes "$NOTES" \
               --latest
           fi

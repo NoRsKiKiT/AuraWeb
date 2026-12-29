@@ -389,6 +389,9 @@ final class TorManager: ObservableObject {
             }
         case .bridges:
             useBridges = true
+        case .snowflake:
+            forceSnowflakeMode = true
+            useBridges = true
         case .auto:
             let cached = cachedBestAutoRoute()
             if forceSnowflakeMode || (cached == "snowflake" && failoverAttempts == 0 && !forceBridgesFallback) {

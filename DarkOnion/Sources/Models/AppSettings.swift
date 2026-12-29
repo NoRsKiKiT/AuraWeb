@@ -121,7 +121,7 @@ final class AppSettings: ObservableObject {
         defaults.register(defaults: [
             "hasCompletedOnboarding": false,
             "language": AppLanguage.ru.rawValue,
-            "disguiseLabel": "DarkOnion",
+            "disguiseLabel": "Aura Web",
             "torMode": TorMode.auto.rawValue,
             "autoConnectTor": false,
             "autoFailoverBridges": true,
@@ -199,7 +199,8 @@ final class AppSettings: ObservableObject {
 
         hasCompletedOnboarding = defaults.bool(forKey: "hasCompletedOnboarding")
         language = AppLanguage(rawValue: defaults.string(forKey: "language") ?? "") ?? .ru
-        disguiseLabel = defaults.string(forKey: "disguiseLabel") ?? "DarkOnion"
+        let loadedDisguise = defaults.string(forKey: "disguiseLabel") ?? "Aura Web"
+        disguiseLabel = (loadedDisguise == "DarkOnion") ? "Aura Web" : loadedDisguise
         torMode = TorMode(rawValue: defaults.string(forKey: "torMode") ?? "") ?? .auto
         autoConnectTor = defaults.bool(forKey: "autoConnectTor")
         autoFailoverBridges = defaults.bool(forKey: "autoFailoverBridges")
@@ -366,7 +367,7 @@ final class AppSettings: ObservableObject {
 
     var effectiveDisguiseLabel: String {
         let trimmed = disguiseLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "DarkOnion" : trimmed
+        return trimmed.isEmpty ? "Aura Web" : trimmed
     }
 
     func preference(for host: String?) -> SitePreference {
@@ -398,7 +399,7 @@ final class AppSettings: ObservableObject {
         selectedAppIcon = choice
         if choice == .calculator { disguiseLabel = "Калькулятор" }
         else if choice == .notes { disguiseLabel = "Заметки" }
-        else if disguiseLabel == "Калькулятор" || disguiseLabel == "Заметки" { disguiseLabel = "DarkOnion" }
+        else if disguiseLabel == "Калькулятор" || disguiseLabel == "Заметки" { disguiseLabel = "Aura Web" }
         guard UIApplication.shared.supportsAlternateIcons else {
             completion?(nil)
             return
