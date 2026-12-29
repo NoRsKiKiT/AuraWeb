@@ -3,7 +3,7 @@ import UIKit
 import PhotosUI
 import QuickLook
 
-// MARK: - Swipe-Down Instant Tab & History Search (Safari-style)
+// MARK: - Swipe-Down Instant Tab & History Search
 
 struct TabSearchOverlay: View {
     @ObservedObject var store: BrowserStore
@@ -39,7 +39,7 @@ struct TabSearchOverlay: View {
                             store.showTabSearch = false
                         } label: {
                             HStack(spacing: 11) {
-                                Image(systemName: tab.scope == .vault ? "lock.fill" : (tab.scope == .incognito ? "eyeglasses" : "safari"))
+                                Image(systemName: tab.scope == .vault ? "lock.fill" : (tab.scope == .incognito ? "eyeglasses" : "globe"))
                                     .foregroundStyle(tab.scope == .vault ? Color(hex: "FBBF24") : .secondary)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(tab.title).foregroundStyle(ThemePalette.primaryText(highContrast: true)).lineLimit(1)
@@ -114,7 +114,7 @@ struct PerSiteSettingsSheet: View {
                             let z = pref.pageZoom ?? settings.defaultPageZoom
                             Text("\(Int((z * 100).rounded()))%")
                                 .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(settings.accentPalette.color)
+                                .foregroundStyle(ThemePalette.accent)
                         }
                         Slider(
                             value: Binding(
@@ -124,7 +124,7 @@ struct PerSiteSettingsSheet: View {
                             in: 0.85...1.50,
                             step: 0.05
                         )
-                        .tint(settings.accentPalette.color)
+                        .tint(ThemePalette.accent)
                     }.listRowBackground(rowBg)
                 }
 
@@ -154,7 +154,7 @@ struct PerSiteSettingsSheet: View {
                         .listRowBackground(rowBg)
                 }
 
-                Section(L10n.t("Разрешения (как в Safari)", "Permissions (Safari-style)")) {
+                Section(L10n.t("Разрешения", "Permissions")) {
                     Picker(L10n.t("Камера", "Camera"), selection: $pref.cameraPermission) {
                         ForEach(SitePermissionPolicy.allCases) { p in Text(p.title).tag(p) }
                     }.listRowBackground(rowBg)
@@ -467,7 +467,7 @@ struct VideoDownloaderSheet: View {
             HStack(spacing: 12) {
                 TelegramSquircleIcon(
                     symbol: item.format == .hls ? "antenna.radiowaves.left.and.right" : "film.fill",
-                    colors: item.format == .hls ? [Color(hex: "7C5CBF")] : [Color(hex: "0A84FF")],
+                    colors: item.format == .hls ? [Color(hex: "7C5CBF")] : [ThemePalette.accent],
                     size: 30
                 )
                 VStack(alignment: .leading, spacing: 2) {
@@ -479,8 +479,8 @@ struct VideoDownloaderSheet: View {
                         Text(item.format.rawValue)
                             .font(.system(size: 10, weight: .bold))
                             .padding(.horizontal, 6).padding(.vertical, 1.5)
-                            .background(Capsule().fill(Color(hex: "0A84FF").opacity(0.16)))
-                            .foregroundStyle(Color(hex: "0A84FF"))
+                            .background(Capsule().fill(ThemePalette.accent.opacity(0.16)))
+                            .foregroundStyle(ThemePalette.accent)
                         Text(item.qualityHint.isEmpty ? L10n.t("Оригинал", "Original") : item.qualityHint)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
@@ -516,7 +516,7 @@ struct VideoDownloaderSheet: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
-                            .background(Capsule().fill(Color(hex: "0A84FF")))
+                            .background(Capsule().fill(ThemePalette.accent))
                     }
                 } else if sourceVariants.count > 1 {
                     Menu {
@@ -536,7 +536,7 @@ struct VideoDownloaderSheet: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
-                            .background(Capsule().fill(Color(hex: "0A84FF")))
+                            .background(Capsule().fill(ThemePalette.accent))
                     }
                 } else {
                     Button { startDownload(item, variantURL: nil) } label: {
@@ -545,7 +545,7 @@ struct VideoDownloaderSheet: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
-                            .background(Capsule().fill(Color(hex: "0A84FF")))
+                            .background(Capsule().fill(ThemePalette.accent))
                     }
                     .buttonStyle(.plain)
                 }
@@ -557,7 +557,7 @@ struct VideoDownloaderSheet: View {
             }
             if isActive || (status != nil && pct > 0) {
                 VStack(alignment: .leading, spacing: 3) {
-                    ProgressView(value: min(1.0, max(0.02, pct))).tint(Color(hex: "0A84FF"))
+                    ProgressView(value: min(1.0, max(0.02, pct))).tint(ThemePalette.accent)
                     if let status {
                         Text(status).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                     }

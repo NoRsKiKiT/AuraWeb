@@ -85,7 +85,6 @@ targets:
       - sdk: CoreImage.framework
       - sdk: AudioToolbox.framework
       - sdk: ActivityKit.framework
-      - sdk: WidgetKit.framework
 
   DarkOnionWidgets:
     type: app-extension

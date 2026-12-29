@@ -4,6 +4,7 @@ struct BridgesView: View {
     @ObservedObject var bridgeStore: BridgeStore
     @ObservedObject var tor: TorManager
     @ObservedObject var settings: AppSettings
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedFilter: BridgeTransport = .all
@@ -18,13 +19,13 @@ struct BridgesView: View {
     @State private var customFeedDraft = ""
     @State private var showExportSheet = false
 
-    // Exact Aura Web / TorControlSheet palette (zero mismatch!)
+    // Exact Aura Web adaptive palette (harmonizes with active wallpaper!)
     private var isLight: Bool { settings.themeMode == .light }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var cardBg: Color { ThemePalette.surface(mode: settings.themeMode) }
     private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
     private var textSecondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
-    private var blueAccent: Color { Color(hex: "0A84FF") }
+    private var blueAccent: Color { wpTheme.activeAccent }
     private var greenOnline: Color { Color(hex: "34C759") }
     private var cyanAccent: Color { Color(hex: "30B0C7") }
     private var amberWarn: Color { Color(hex: "FF9500") }
@@ -556,7 +557,10 @@ struct BridgesView: View {
                 bridgeStore.selectOnly(bridge)
             }
             Button(L10n.t("Копировать строку", "Copy bridge line"), systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = bridge.rawLine
+                UIPasteboard.general.setItems(
+                    [["public.utf8-plain-text": bridge.rawLine]],
+                    options: [.localOnly: true]
+                )
                 Haptics.light()
             }
             Divider()

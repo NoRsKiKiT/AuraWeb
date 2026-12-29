@@ -91,7 +91,7 @@ struct PasswordManagerView: View {
     private var lockView: some View {
         VStack(spacing: 18) {
             Spacer()
-            TelegramSquircleIcon(symbol: "key.fill", colors: [Color(hex: "0A84FF")], size: 58)
+            TelegramSquircleIcon(symbol: "key.fill", colors: [ThemePalette.accent], size: 58)
             VStack(spacing: 6) {
                 Text(L10n.t("Пароли защищены", "Passwords Locked"))
                     .font(ThemePalette.uiFont(21, weight: .bold))
@@ -117,7 +117,7 @@ struct PasswordManagerView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 24)
                     .padding(.vertical, 12)
-                    .background(Capsule().fill(Color(hex: "0A84FF")))
+                    .background(Capsule().fill(ThemePalette.accent))
             }
             .buttonStyle(LiquidPressStyle())
             Spacer()
@@ -165,7 +165,7 @@ struct PasswordManagerView: View {
                             showEditor = true
                         }
                         .font(ThemePalette.uiFont(14, weight: .semibold))
-                        .foregroundStyle(Color(hex: "0A84FF"))
+                        .foregroundStyle(ThemePalette.accent)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 20)
@@ -255,7 +255,7 @@ struct PasswordManagerView: View {
                     BrowserStore.shared.showToast(L10n.t("Логин скопирован (30с)", "Username copied (30s)"), symbol: "doc.on.doc", style: .info)
                 }
                 .font(ThemePalette.uiFont(11.5, weight: .medium))
-                .foregroundStyle(Color(hex: "0A84FF"))
+                .foregroundStyle(ThemePalette.accent)
                 .buttonStyle(.plain)
                 Button(L10n.t("Пароль", "Pass")) {
                     ClipboardGuard.copySensitive(cred.password, expiresIn: 30)
@@ -314,7 +314,7 @@ private struct PasswordEditorSheet: View {
                         Haptics.selection()
                     } label: {
                         Label(L10n.t("Сгенерировать надёжный пароль", "Generate Strong Password"), systemImage: "wand.and.stars")
-                            .foregroundStyle(Color(hex: "0A84FF"))
+                            .foregroundStyle(ThemePalette.accent)
                     }.listRowBackground(ThemePalette.surface(mode: settings.themeMode))
                 }
                 Section(L10n.t("ЗАМЕТКА", "NOTES")) {

@@ -44,7 +44,7 @@ final class UpdateCheckerService: ObservableObject {
     @Published var state: CheckState = .idle
     @Published var lastCheckedAt: Date?
 
-    let ownerRepo = "NoRsKiKiT/DarkOnion"
+    let ownerRepo = "NoRsKiKiT/AuraWeb"
 
     var installedCommitSHA: String {
         (Bundle.main.object(forInfoDictionaryKey: "DarkOnionBuildCommit") as? String)?

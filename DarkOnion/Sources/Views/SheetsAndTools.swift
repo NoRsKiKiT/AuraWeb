@@ -421,7 +421,7 @@ struct DownloadsView: View {
                                 HStack(spacing: 12) {
                                     TelegramSquircleIcon(
                                         symbol: isVid ? "film.fill" : "doc.fill",
-                                        colors: isVid ? [Color(hex: "0A84FF")] : [Color(hex: "5E5CE6")],
+                                        colors: isVid ? [ThemePalette.accent] : [Color(hex: "5E5CE6")],
                                         size: 30
                                     )
                                     VStack(alignment: .leading, spacing: 2) {
@@ -447,9 +447,9 @@ struct DownloadsView: View {
                                     } label: {
                                         Image(systemName: "play.fill")
                                             .font(.system(size: 13, weight: .bold))
-                                            .foregroundStyle(Color(hex: "0A84FF"))
+                                            .foregroundStyle(ThemePalette.accent)
                                             .frame(width: 32, height: 32)
-                                            .background(Circle().fill(Color(hex: "0A84FF").opacity(0.15)))
+                                            .background(Circle().fill(ThemePalette.accent.opacity(0.15)))
                                     }
                                     .buttonStyle(.plain)
                                 } else if manager.canPause(id: item.id) {
@@ -470,7 +470,7 @@ struct DownloadsView: View {
 
                         if !item.isCompleted && item.errorMessage == nil {
                             ProgressView(value: min(1.0, max(0.02, item.progress)))
-                                .tint(item.isPaused ? ThemePalette.warning : Color(hex: "0A84FF"))
+                                .tint(item.isPaused ? ThemePalette.warning : ThemePalette.accent)
                         }
                     }
                     .listRowBackground(ThemePalette.surface(mode: settings.themeMode))

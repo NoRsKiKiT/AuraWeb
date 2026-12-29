@@ -5,6 +5,7 @@ struct BottomLiquidBar: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var tor: TorManager
     @ObservedObject var settings: AppSettings
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
     let onVoiceTap: () -> Void
     let onOpenTorSheet: () -> Void
 
@@ -22,7 +23,7 @@ struct BottomLiquidBar: View {
         case .connected: return ThemePalette.online
         case .connecting: return ThemePalette.warning
         case .error: return ThemePalette.danger
-        case .disconnected: return tor.isExternalVPNActive ? Color(hex: "60A5FA") : iconTint.opacity(0.35)
+        case .disconnected: return tor.isExternalVPNActive ? wpTheme.activeAccent : iconTint.opacity(0.35)
         }
     }
 
@@ -84,7 +85,7 @@ struct BottomLiquidBar: View {
             HStack(spacing: 7) {
                 Image(systemName: "eye.slash.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color(hex: "0A84FF"))
+                    .foregroundStyle(wpTheme.activeAccent)
                 Text(
                     store.hideElementsHiddenCount > 0
                         ? L10n.t("Скрыто: \(store.hideElementsHiddenCount)", "Hidden: \(store.hideElementsHiddenCount)")
@@ -102,7 +103,7 @@ struct BottomLiquidBar: View {
                 LiquidGlassBackground(shape: Capsule(), tintOpacity: settings.glassOpacity, interactive: false)
                     .overlay(
                         Capsule()
-                            .strokeBorder(Color(hex: "0A84FF").opacity(0.55), lineWidth: 1.0)
+                            .strokeBorder(wpTheme.activeAccent.opacity(0.55), lineWidth: 1.0)
                     )
             )
 
@@ -122,12 +123,12 @@ struct BottomLiquidBar: View {
                     Circle()
                         .fill(
                             LinearGradient(
-                                colors: [Color(hex: "2E9CFF"), Color(hex: "0A84FF")],
+                                colors: [wpTheme.activeAccent.opacity(0.88), wpTheme.activeAccent],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
                         )
-                        .shadow(color: Color(hex: "0A84FF").opacity(0.45), radius: 10, y: 4)
+                        .shadow(color: wpTheme.activeAccent.opacity(0.45), radius: 10, y: 4)
                     Image(systemName: "checkmark")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(.white)
@@ -142,8 +143,8 @@ struct BottomLiquidBar: View {
         if tor.phase.isConnected { return ThemePalette.online.opacity(0.58) }
         if tor.phase.isConnecting { return ThemePalette.warning.opacity(0.55) }
         if case .error = tor.phase { return ThemePalette.danger.opacity(0.58) }
-        if tor.isExternalVPNActive { return Color(hex: "60A5FA").opacity(0.44) }
-        return Color.white.opacity(isLight ? 0.0 : 0.14)
+        if tor.isExternalVPNActive { return wpTheme.activeAccent.opacity(0.52) }
+        return wpTheme.hasWallpaperTint ? wpTheme.activeAccent.opacity(0.32) : Color.white.opacity(isLight ? 0.0 : 0.14)
     }
 
     private func normalBar(collapsed: Bool) -> some View {

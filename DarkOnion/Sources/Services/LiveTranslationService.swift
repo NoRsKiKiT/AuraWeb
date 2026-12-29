@@ -2,7 +2,7 @@ import Foundation
 
 /// High-speed Chrome-protocol batch translator (`translate_a/t?client=dict-chrome-ex`):
 /// maps every input string 1-to-1 as a JSON array with zero delimiter mangling,
-/// keep-alive HTTP/2 sessions, and parallel chunk workers for instant Safari-like translation.
+/// keep-alive HTTP/2 sessions, and parallel chunk workers for fast translation.
 actor LiveTranslationService {
     static let shared = LiveTranslationService()
 

@@ -368,7 +368,7 @@ final class AppSettings: ObservableObject {
         updated = updated.filter { $0.key >= cutoffKey }
         dailyBlockedStats = updated
         Task { @MainActor in
-            TorManager.shared.notifyTelemetryChanged()
+            TorManager.shared.refreshLiveActivityThrottled()
         }
     }
 

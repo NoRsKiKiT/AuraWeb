@@ -83,7 +83,8 @@ final class VaultMediaStore: ObservableObject {
 
     private let indexKey = "DarkOnion.VaultMedia.Index.v1"
     private let tagsKey = "DarkOnion.VaultMedia.Tags.v1"
-    private let defaultTags = ["Любимое", "Коллекция", "Важное"]
+    private let clearedPresetsKey = "DarkOnion.VaultMedia.ClearedPresetTags.v1"
+    private let legacyPresetTags: Set<String> = ["Любимое", "Коллекция", "Важное"]
 
     let directory: URL = {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -131,11 +132,15 @@ final class VaultMediaStore: ObservableObject {
             let fm = FileManager.default
             items = decoded.filter { fm.fileExists(atPath: fileURL(for: $0).path) }
         }
-        if let savedTags = SecureCryptoBox.loadEncrypted([String].self, forKey: tagsKey), !savedTags.isEmpty {
-            availableTags = savedTags
-        } else {
-            availableTags = defaultTags
+        var loadedTags = SecureCryptoBox.loadEncrypted([String].self, forKey: tagsKey) ?? []
+        if !UserDefaults.standard.bool(forKey: clearedPresetsKey) {
+            // One-time cleanup: remove old pre-created default tags while preserving any user-created tags
+            let usedOnItems = Set(items.flatMap(\.tags))
+            loadedTags.removeAll { legacyPresetTags.contains($0) && !usedOnItems.contains($0) }
+            UserDefaults.standard.set(true, forKey: clearedPresetsKey)
+            SecureCryptoBox.saveEncrypted(loadedTags, forKey: tagsKey)
         }
+        availableTags = loadedTags
     }
 
     private func save() {
@@ -400,6 +405,7 @@ final class PageSpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDe
 struct VaultMediaStorageView: View {
     @ObservedObject var mediaStore: VaultMediaStore
     @ObservedObject var settings: AppSettings
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
     @ObservedObject private var vaultAuth = VaultAuthManager.shared
 
     @State private var selectedGroup: VaultMediaKind = .photo
@@ -527,7 +533,7 @@ struct VaultMediaStorageView: View {
             VStack(spacing: 12) {
                 // 1. Two Distinct Group Cards: Фото & Видео
                 HStack(spacing: 10) {
-                    groupCard(.photo, count: mediaStore.photoCount, size: mediaStore.formattedTotalSize(for: .photo), tint: Color(hex: "0A84FF"))
+                    groupCard(.photo, count: mediaStore.photoCount, size: mediaStore.formattedTotalSize(for: .photo), tint: wpTheme.activeAccent)
                     groupCard(.video, count: mediaStore.videoCount, size: mediaStore.formattedTotalSize(for: .video), tint: Color(hex: "AF52DE"))
                 }
                 .padding(.horizontal, 16)
@@ -560,10 +566,10 @@ struct VaultMediaStorageView: View {
                                 Image(systemName: "plus").font(.system(size: 11, weight: .bold))
                                 Text(L10n.t("Тег", "Tag")).font(ThemePalette.uiFont(12, weight: .semibold))
                             }
-                            .foregroundStyle(Color(hex: "0A84FF"))
+                            .foregroundStyle(wpTheme.activeAccent)
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
-                            .background(Capsule().fill(Color(hex: "0A84FF").opacity(isLight ? 0.10 : 0.16)))
+                            .background(Capsule().fill(wpTheme.activeAccent.opacity(isLight ? 0.10 : 0.16)))
                         }
                         .buttonStyle(.plain)
                     }
@@ -587,7 +593,7 @@ struct VaultMediaStorageView: View {
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10.5)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selectedGroup == .video ? Color(hex: "AF52DE") : Color(hex: "0A84FF")))
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selectedGroup == .video ? Color(hex: "AF52DE") : wpTheme.activeAccent))
                     }
                     .onChange(of: pickerItems) { _, newItems in
                         guard !newItems.isEmpty else { return }

@@ -6,6 +6,7 @@ struct RootBrowserView: View {
     @ObservedObject var bridgeStore: BridgeStore
     @ObservedObject var settings: AppSettings
     @ObservedObject var vaultAuth: VaultAuthManager
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
     @ObservedObject private var passwordManager = PasswordManagerService.shared
 
     @StateObject private var voiceService = VoiceSearchService()
@@ -65,36 +66,6 @@ struct RootBrowserView: View {
                         Spacer()
                     }
                     .transition(.move(edge: .top).combined(with: .opacity))
-                } else if store.isHideElementMode && store.activeTab?.url != nil {
-                    VStack {
-                        HStack(spacing: 10) {
-                            Image(systemName: "eye.slash.circle.fill")
-                                .foregroundStyle(Color(hex: "0A84FF"))
-                            Text(L10n.t("Тапните по элементу", "Tap element to hide"))
-                                .font(ThemePalette.uiFont(13.5, weight: .semibold))
-                                .foregroundStyle(ThemePalette.primaryText(highContrast: true))
-                            Spacer()
-                            Button(L10n.t("Готово", "Done")) {
-                                Haptics.selection()
-                                store.isHideElementMode = false
-                                store.setHideElementModeCommand?(false)
-                            }
-                            .font(ThemePalette.uiFont(13.5, weight: .bold))
-                            .foregroundStyle(Color(hex: "0A84FF"))
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(
-                            Capsule()
-                                .fill(ThemePalette.surface(mode: settings.themeMode))
-                                .overlay(Capsule().strokeBorder(ThemePalette.cardBorder(mode: settings.themeMode), lineWidth: 0.9))
-                        )
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        Spacer()
-                    }
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .zIndex(24)
                 }
 
                 // Floating Three-Piece Liquid Glass Bottom Bar
@@ -411,7 +382,7 @@ struct RootBrowserView: View {
         let primary = ThemePalette.primaryText(highContrast: true)
         let secondary = ThemePalette.secondaryText(highContrast: true)
         return HStack(spacing: 10) {
-            TelegramSquircleIcon(symbol: "key.fill", colors: [Color(hex: "0A84FF")], size: 30)
+            TelegramSquircleIcon(symbol: "key.fill", colors: [wpTheme.activeAccent], size: 30)
             VStack(alignment: .leading, spacing: 1) {
                 Text(L10n.t("Сохранить пароль?", "Save password?"))
                     .font(ThemePalette.uiFont(13.5, weight: .semibold))
@@ -444,7 +415,7 @@ struct RootBrowserView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Capsule().fill(Color(hex: "0A84FF")))
+                    .background(Capsule().fill(wpTheme.activeAccent))
             }
             .buttonStyle(LiquidPressStyle())
         }
@@ -484,7 +455,7 @@ struct RootBrowserView: View {
             HStack(spacing: 7) {
                 Image(systemName: "key.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color(hex: "0A84FF"))
+                    .foregroundStyle(wpTheme.activeAccent)
                 Text(L10n.t("Заполнить пароль (Face ID)", "Autofill Password (Face ID)"))
                     .font(ThemePalette.uiFont(12.5, weight: .semibold))
                     .foregroundStyle(primary)
@@ -498,7 +469,7 @@ struct RootBrowserView: View {
         .buttonStyle(LiquidPressStyle())
     }
 
-    // MARK: - Context-Aware Liquid Glass Shield Menu (Home: Tor-only | Website: Tor + Aura Block + Translate + Safari Privacy)
+    // MARK: - Context-Aware Liquid Glass Shield Menu (Home: Tor-only | Website: Tor + Aura Block + Translate + Privacy)
 
     private func shieldGlassPopoverMenu(metrics: DeviceMetrics) -> some View {
         let isLight = settings.themeMode == .light
@@ -598,7 +569,7 @@ struct RootBrowserView: View {
                             .padding(.bottom, 6)
 
                         if tor.phase.isConnected {
-                            safariShieldRow("arrow.triangle.2.circlepath", L10n.t("Новая цепочка (IP)", "New Circuit (IP)"), fg: fg) {
+                            shieldMenuRow("arrow.triangle.2.circlepath", L10n.t("Новая цепочка (IP)", "New Circuit (IP)"), fg: fg) {
                                 closeShieldMenu()
                                 tor.requestNewCircuit()
                             }
@@ -607,7 +578,7 @@ struct RootBrowserView: View {
                         Divider().background(divColor).padding(.horizontal, 16).padding(.vertical, 3)
 
                         // Reader & Translation (Safari photo-7 style)
-                        safariShieldRow("doc.text", L10n.t("Показать «Для чтения»", "Show Reader"), fg: fg) {
+                        shieldMenuRow("doc.text", L10n.t("Показать «Для чтения»", "Show Reader"), fg: fg) {
                             closeShieldMenu()
                             store.extractReaderCommand? { title, blocks in
                                 store.readerTitle = title
@@ -615,7 +586,7 @@ struct RootBrowserView: View {
                                 store.showReaderMode = true
                             }
                         }
-                        safariShieldRow(
+                        shieldMenuRow(
                             "translate",
                             store.isPageTranslated
                                 ? L10n.t("Показать оригинал", "Show Original")
@@ -650,7 +621,7 @@ struct RootBrowserView: View {
                                     .foregroundStyle(!settings.ocrQualityAccurate ? .white : fg.opacity(0.75))
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 4)
-                                    .background(Capsule().fill(!settings.ocrQualityAccurate ? Color(hex: "0A84FF") : fg.opacity(0.10)))
+                                    .background(Capsule().fill(!settings.ocrQualityAccurate ? wpTheme.activeAccent : fg.opacity(0.10)))
                             }
                             .buttonStyle(.plain)
                             Button {
@@ -671,14 +642,14 @@ struct RootBrowserView: View {
                                     .foregroundStyle(settings.ocrQualityAccurate ? .white : fg.opacity(0.75))
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 4)
-                                    .background(Capsule().fill(settings.ocrQualityAccurate ? Color(hex: "0A84FF") : fg.opacity(0.10)))
+                                    .background(Capsule().fill(settings.ocrQualityAccurate ? wpTheme.activeAccent : fg.opacity(0.10)))
                             }
                             .buttonStyle(.plain)
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 5)
                         // Temporary Safari-style Hide Elements (restores on reload or X cancel)
-                        safariShieldRow(
+                        shieldMenuRow(
                             "eye.slash.circle",
                             store.isHideElementMode
                                 ? L10n.t("Завершить скрытие элементов", "Done Hiding Elements")
@@ -705,18 +676,18 @@ struct RootBrowserView: View {
                         Divider().background(divColor).padding(.horizontal, 16).padding(.vertical, 3)
 
                         // Share, Bookmark, Read Later, Find
-                        safariShieldRow("square.and.arrow.up", L10n.t("Поделиться", "Share"), fg: fg) {
+                        shieldMenuRow("square.and.arrow.up", L10n.t("Поделиться", "Share"), fg: fg) {
                             let u = store.activeTab?.url
                             closeShieldMenu()
                             shieldShareURL = u
                         }
-                        safariShieldRow("bookmark", L10n.t("Добавить в: Закладки", "Add Bookmark"), fg: fg) {
+                        shieldMenuRow("bookmark", L10n.t("Добавить в: Закладки", "Add Bookmark"), fg: fg) {
                             if let tab = store.activeTab, let url = tab.url {
                                 store.addFavorite(title: tab.title, urlString: url.absoluteString)
                             }
                             closeShieldMenu()
                         }
-                        safariShieldRow(
+                        shieldMenuRow(
                             store.isCurrentPageInReadingList ? "bookmark.fill" : "book",
                             store.isCurrentPageInReadingList
                                 ? L10n.t("Убрать из «Дочитать»", "Remove Read Later")
@@ -726,7 +697,7 @@ struct RootBrowserView: View {
                             store.toggleCurrentPageInReadingList()
                             closeShieldMenu()
                         }
-                        safariShieldRow("doc.text.magnifyingglass", L10n.t("Найти на странице", "Find on Page"), fg: fg) {
+                        shieldMenuRow("doc.text.magnifyingglass", L10n.t("Найти на странице", "Find on Page"), fg: fg) {
                             closeShieldMenu()
                             withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
                                 store.showFindInPage = true
@@ -736,7 +707,7 @@ struct RootBrowserView: View {
                         Divider().background(divColor).padding(.horizontal, 16).padding(.vertical, 3)
 
                         // Aura Block & Desktop Mode (Safari photo-7/8)
-                        safariShieldRow(
+                        shieldMenuRow(
                             settings.adBlockMode == .off ? "shield.slash" : "checkmark.shield.fill",
                             settings.adBlockMode == .off
                                 ? L10n.t("Включить Aura Block", "Enable Aura Block")
@@ -750,7 +721,7 @@ struct RootBrowserView: View {
                             closeShieldMenu()
                             store.reloadCommand?()
                         }
-                        safariShieldRow(
+                        shieldMenuRow(
                             (store.activeTab?.desktopMode ?? false) ? "iphone" : "desktopcomputer",
                             (store.activeTab?.desktopMode ?? false)
                                 ? L10n.t("Мобильная версия сайта", "Request Mobile Website")
@@ -784,7 +755,7 @@ struct RootBrowserView: View {
                         Divider().background(divColor).padding(.horizontal, 16).padding(.vertical, 3)
 
                         // Listen, PDF, Offline, Private Vault (Safari photo-8/9)
-                        safariShieldRow(
+                        shieldMenuRow(
                             store.isSpeakingPage ? "stop.circle.fill" : "waveform",
                             store.isSpeakingPage
                                 ? L10n.t("Остановить чтение", "Stop Listening")
@@ -802,7 +773,7 @@ struct RootBrowserView: View {
                                 }
                             }
                         }
-                        safariShieldRow(
+                        shieldMenuRow(
                             "doc.richtext",
                             isExportingPDF
                                 ? L10n.t("Создание PDF…", "Creating PDF…")
@@ -818,11 +789,11 @@ struct RootBrowserView: View {
                                 else { store.showToast(L10n.t("Ошибка PDF", "PDF failed"), symbol: "exclamationmark.triangle", style: .warning) }
                             }
                         }
-                        safariShieldRow("arrow.down.doc", L10n.t("Сохранить оффлайн", "Save Offline"), fg: fg) {
+                        shieldMenuRow("arrow.down.doc", L10n.t("Сохранить оффлайн", "Save Offline"), fg: fg) {
                             closeShieldMenu()
                             store.saveOfflineArchiveCommand?()
                         }
-                        safariShieldRow("lock.fill", L10n.t("В приватную папку", "Send to Private Folder"), fg: fg) {
+                        shieldMenuRow("lock.fill", L10n.t("В приватную папку", "Send to Private Folder"), fg: fg) {
                             store.sendActiveTabToVault()
                             closeShieldMenu()
                         }
@@ -830,15 +801,15 @@ struct RootBrowserView: View {
                         Divider().background(divColor).padding(.horizontal, 16).padding(.vertical, 3)
 
                         // Deep Navigation Rows (Safari photo-9 bottom)
-                        safariShieldRow("antenna.radiowaves.left.and.right", L10n.t("Мосты и Tor…", "Tor & Bridges…"), trailingText: "\(selectedBridgesCount)/\(bridgeStore.bridges.count)", showChevron: true, fg: fg) {
+                        shieldMenuRow("antenna.radiowaves.left.and.right", L10n.t("Мосты и Tor…", "Tor & Bridges…"), trailingText: "\(selectedBridgesCount)/\(bridgeStore.bridges.count)", showChevron: true, fg: fg) {
                             closeShieldMenu()
                             store.showTorSheet = true
                         }
-                        safariShieldRow("lock.shield", L10n.t("Конфиденциальность и безопасность", "Privacy & Security"), showChevron: true, fg: fg) {
+                        shieldMenuRow("lock.shield", L10n.t("Конфиденциальность и безопасность", "Privacy & Security"), showChevron: true, fg: fg) {
                             closeShieldMenu()
                             store.showSiteSecurity = true
                         }
-                        safariShieldRow("gearshape", L10n.t("Настройки сайта…", "Website Settings…"), showChevron: true, fg: fg) {
+                        shieldMenuRow("gearshape", L10n.t("Настройки сайта…", "Website Settings…"), showChevron: true, fg: fg) {
                             closeShieldMenu()
                             store.showPerSiteSheet = true
                         }
@@ -912,7 +883,7 @@ struct RootBrowserView: View {
         }
     }
 
-    private func safariShieldRow(
+    private func shieldMenuRow(
         _ symbol: String,
         _ title: String,
         subtitle: String? = nil,
@@ -982,7 +953,7 @@ struct RootBrowserView: View {
                 .padding(.vertical, 6.5)
                 .background(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(active ? Color(hex: "0A84FF") : (isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.10)))
+                        .fill(active ? wpTheme.activeAccent : (isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.10)))
                 )
         }
         .buttonStyle(.plain)

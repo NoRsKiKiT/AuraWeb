@@ -18,53 +18,266 @@ extension Color {
     }
 }
 
-// MARK: - 3-Mode Theme Palette (Light / Dark / OLED Pure Black)
+// MARK: - Dynamic Wallpaper Adaptive Color Engine
+
+@MainActor
+final class WallpaperThemeEngine: ObservableObject {
+    static let shared = WallpaperThemeEngine()
+
+    @Published private(set) var adaptiveAccentDark: Color = Color(hex: "0A84FF")
+    @Published private(set) var adaptiveAccentLight: Color = Color(hex: "0A84FF")
+    @Published private(set) var adaptiveDarkBg: Color = Color(hex: "0A0F18")
+    @Published private(set) var adaptiveDarkSurface: Color = Color(hex: "111A29")
+    @Published private(set) var adaptiveDarkElevated: Color = Color(hex: "1A2538")
+    @Published private(set) var adaptiveOLEDSurface: Color = Color(hex: "0C131E")
+    @Published private(set) var adaptiveOLEDElevated: Color = Color(hex: "141D2D")
+    @Published private(set) var hasWallpaperTint: Bool = false
+
+    private var lastKey: String = ""
+    private var cachedTokens: [String: ExtractedPalette] = [:]
+
+    private struct ExtractedPalette {
+        let hasTint: Bool
+        let accentDark: Color
+        let accentLight: Color
+        let darkBg: Color
+        let darkSurface: Color
+        let darkElevated: Color
+        let oledSurface: Color
+        let oledElevated: Color
+    }
+
+    private init() {}
+
+    var activeAccent: Color {
+        if AppSettings.shared.themeMode == .light {
+            return hasWallpaperTint ? adaptiveAccentLight : AppSettings.shared.accentPalette.color
+        }
+        return hasWallpaperTint ? adaptiveAccentDark : AppSettings.shared.accentPalette.color
+    }
+
+    func refresh(for wallpaper: WallpaperOption, customPath: String, fallbackAccent: AppAccentPalette) {
+        let key: String
+        if wallpaper == .customPhoto {
+            key = "custom:\(customPath)|fb:\(fallbackAccent.rawValue)"
+        } else {
+            key = "wp:\(wallpaper.rawValue)|fb:\(fallbackAccent.rawValue)"
+        }
+        guard key != lastKey else { return }
+        lastKey = key
+
+        if wallpaper == .pureBlack {
+            applyDefault(fallback: fallbackAccent)
+            return
+        }
+        if let hit = cachedTokens[key] {
+            apply(hit)
+            return
+        }
+
+        let path = (wallpaper == .customPhoto) ? customPath : ""
+        let asset = (wallpaper == .customPhoto) ? "" : wallpaper.rawValue
+        let fbHex: String = {
+            switch fallbackAccent {
+            case .titanium: return "D1D5DB"
+            case .emerald: return "34D399"
+            case .amethyst: return "A78BFA"
+            case .iceBlue: return "60A5FA"
+            case .iosBlue: return "0A84FF"
+            case .cyan: return "32ADE6"
+            case .rose: return "FF375F"
+            case .amber: return "FBBF24"
+            }
+        }()
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let img: UIImage? = !path.isEmpty ? UIImage(contentsOfFile: path) : UIImage(named: asset)
+            let extracted = Self.extractPalette(from: img, fallbackHex: fbHex)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.cachedTokens[key] = extracted
+                if self.lastKey == key {
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        self.apply(extracted)
+                    }
+                }
+            }
+        }
+    }
+
+    private func applyDefault(fallback: AppAccentPalette) {
+        withAnimation(.easeInOut(duration: 0.3)) {
+            hasWallpaperTint = false
+            adaptiveAccentDark = fallback.color
+            adaptiveAccentLight = fallback.color
+            adaptiveDarkBg = Color(hex: "0A0F18")
+            adaptiveDarkSurface = Color(hex: "111A29")
+            adaptiveDarkElevated = Color(hex: "1A2538")
+            adaptiveOLEDSurface = Color(hex: "0C131E")
+            adaptiveOLEDElevated = Color(hex: "141D2D")
+        }
+    }
+
+    private func apply(_ p: ExtractedPalette) {
+        hasWallpaperTint = p.hasTint
+        adaptiveAccentDark = p.accentDark
+        adaptiveAccentLight = p.accentLight
+        adaptiveDarkBg = p.darkBg
+        adaptiveDarkSurface = p.darkSurface
+        adaptiveDarkElevated = p.darkElevated
+        adaptiveOLEDSurface = p.oledSurface
+        adaptiveOLEDElevated = p.oledElevated
+    }
+
+    private nonisolated static func extractPalette(from image: UIImage?, fallbackHex: String) -> ExtractedPalette {
+        let baseDarkBg = (10.0 / 255.0, 15.0 / 255.0, 24.0 / 255.0)
+        let baseDarkSurf = (17.0 / 255.0, 26.0 / 255.0, 41.0 / 255.0)
+        let baseDarkElev = (26.0 / 255.0, 37.0 / 255.0, 56.0 / 255.0)
+        let baseOledSurf = (12.0 / 255.0, 19.0 / 255.0, 30.0 / 255.0)
+        let baseOledElev = (20.0 / 255.0, 29.0 / 255.0, 45.0 / 255.0)
+
+        let neutral = ExtractedPalette(
+            hasTint: false,
+            accentDark: Color(hex: fallbackHex),
+            accentLight: Color(hex: fallbackHex),
+            darkBg: Color(.sRGB, red: baseDarkBg.0, green: baseDarkBg.1, blue: baseDarkBg.2, opacity: 1),
+            darkSurface: Color(.sRGB, red: baseDarkSurf.0, green: baseDarkSurf.1, blue: baseDarkSurf.2, opacity: 1),
+            darkElevated: Color(.sRGB, red: baseDarkElev.0, green: baseDarkElev.1, blue: baseDarkElev.2, opacity: 1),
+            oledSurface: Color(.sRGB, red: baseOledSurf.0, green: baseOledSurf.1, blue: baseOledSurf.2, opacity: 1),
+            oledElevated: Color(.sRGB, red: baseOledElev.0, green: baseOledElev.1, blue: baseOledElev.2, opacity: 1)
+        )
+
+        guard let cg = image?.cgImage else { return neutral }
+        let side = 24
+        var raw = [UInt8](repeating: 0, count: side * side * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &raw,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: side * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return neutral }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+
+        var sumCos = 0.0
+        var sumSin = 0.0
+        var sumSat = 0.0
+        var weight = 0.0
+
+        for i in stride(from: 0, to: raw.count, by: 4) {
+            let r = Double(raw[i]) / 255.0
+            let g = Double(raw[i + 1]) / 255.0
+            let b = Double(raw[i + 2]) / 255.0
+            let maxC = max(r, g, b)
+            let minC = min(r, g, b)
+            let delta = maxC - minC
+            let sat = maxC > 0 ? delta / maxC : 0
+            // Ignore grays, pure blacks, and blown-out highlights
+            guard sat > 0.16, maxC > 0.14, maxC < 0.96 else { continue }
+            var hue = 0.0
+            if maxC == r { hue = ((g - b) / delta).truncatingRemainder(dividingBy: 6) }
+            else if maxC == g { hue = ((b - r) / delta) + 2 }
+            else { hue = ((r - g) / delta) + 4 }
+            if hue < 0 { hue += 6 }
+            let rad = (hue / 6.0) * 2.0 * Double.pi
+            let w = sat * (0.4 + maxC * 0.6)
+            sumCos += cos(rad) * w
+            sumSin += sin(rad) * w
+            sumSat += sat * w
+            weight += w
+        }
+
+        let totalPixels = Double(side * side)
+        guard weight > totalPixels * 0.025 else { return neutral }
+        let vectorLen = hypot(sumCos, sumSin) / weight
+        // Must have a coherent dominant color direction
+        guard vectorLen >= 0.30 else { return neutral }
+
+        var avgHue = atan2(sumSin, sumCos) / (2.0 * Double.pi)
+        if avgHue < 0 { avgHue += 1.0 }
+        let avgSat = sumSat / weight
+
+        let darkAccentUIC = UIColor(hue: avgHue, saturation: min(0.84, max(0.56, avgSat * 1.15)), brightness: 0.95, alpha: 1.0)
+        let lightAccentUIC = UIColor(hue: avgHue, saturation: min(0.88, max(0.64, avgSat * 1.25)), brightness: 0.72, alpha: 1.0)
+        let tintUIC = UIColor(hue: avgHue, saturation: min(0.70, max(0.38, avgSat)), brightness: 0.24, alpha: 1.0)
+
+        var tr: CGFloat = 0, tg: CGFloat = 0, tb: CGFloat = 0, ta: CGFloat = 0
+        tintUIC.getRed(&tr, green: &tg, blue: &tb, alpha: &ta)
+
+        func blend(_ base: (Double, Double, Double), _ amount: Double) -> Color {
+            Color(
+                .sRGB,
+                red: min(1, base.0 * (1 - amount) + Double(tr) * amount),
+                green: min(1, base.1 * (1 - amount) + Double(tg) * amount),
+                blue: min(1, base.2 * (1 - amount) + Double(tb) * amount),
+                opacity: 1
+            )
+        }
+
+        return ExtractedPalette(
+            hasTint: true,
+            accentDark: Color(uiColor: darkAccentUIC),
+            accentLight: Color(uiColor: lightAccentUIC),
+            darkBg: blend(baseDarkBg, 0.28),
+            darkSurface: blend(baseDarkSurf, 0.24),
+            darkElevated: blend(baseDarkElev, 0.22),
+            oledSurface: blend(baseOledSurf, 0.18),
+            oledElevated: blend(baseOledElev, 0.18)
+        )
+    }
+}
+
+// MARK: - 3-Mode Adaptive Theme Palette (Light / Dark / OLED Pure Black)
 
 @MainActor
 enum ThemePalette {
     static var currentMode: AppThemeMode { AppSettings.shared.themeMode }
     static var isLight: Bool { currentMode == .light }
+    static var accent: Color { WallpaperThemeEngine.shared.activeAccent }
 
     static func background(mode: AppThemeMode? = nil) -> Color {
         switch mode ?? currentMode {
         case .light: return Color(hex: "F5F5F7")
-        case .dark: return Color(hex: "0A0F18")
+        case .dark: return WallpaperThemeEngine.shared.adaptiveDarkBg
         case .oled: return Color.black
         }
     }
 
     static func background(pureOLED: Bool) -> Color {
         if isLight { return Color(hex: "F5F5F7") }
-        return pureOLED ? Color.black : Color(hex: "0A0F18")
+        return pureOLED ? Color.black : WallpaperThemeEngine.shared.adaptiveDarkBg
     }
 
     static func surface(mode: AppThemeMode? = nil) -> Color {
         switch mode ?? currentMode {
         case .light: return Color.white.opacity(0.92)
-        case .dark: return Color(hex: "111A29")
-        case .oled: return Color(hex: "0C131E")
+        case .dark: return WallpaperThemeEngine.shared.adaptiveDarkSurface
+        case .oled: return WallpaperThemeEngine.shared.adaptiveOLEDSurface
         }
     }
 
     static func surface(pureOLED: Bool) -> Color {
         if isLight { return Color.white.opacity(0.92) }
-        return pureOLED ? Color(hex: "0C131E") : Color(hex: "111A29")
+        return pureOLED ? WallpaperThemeEngine.shared.adaptiveOLEDSurface : WallpaperThemeEngine.shared.adaptiveDarkSurface
     }
 
     static func surfaceElevated(pureOLED: Bool) -> Color {
         if isLight { return Color(hex: "E9EBF0") }
-        return pureOLED ? Color(hex: "141D2D") : Color(hex: "1A2538")
+        return pureOLED ? WallpaperThemeEngine.shared.adaptiveOLEDElevated : WallpaperThemeEngine.shared.adaptiveDarkElevated
     }
 
     static func hairline() -> Color {
-        isLight ? Color.black.opacity(0.10) : Color(hex: "3B82F6").opacity(0.20)
+        isLight ? Color.black.opacity(0.10) : accent.opacity(0.22)
     }
 
     static func cardBorder(mode: AppThemeMode? = nil) -> Color {
         switch mode ?? currentMode {
         case .light: return Color.black.opacity(0.08)
-        case .dark: return Color(hex: "0A84FF").opacity(0.20)
-        case .oled: return Color(hex: "0A84FF").opacity(0.22)
+        case .dark: return accent.opacity(0.22)
+        case .oled: return accent.opacity(0.24)
         }
     }
 
@@ -293,41 +506,43 @@ struct LiquidGlassBackground<S: InsettableShape>: View {
     let interactive: Bool
     var specularStrength: Double = 1.0
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
 
     var body: some View {
         let light = colorScheme == .light
+        let tintAccent = wpTheme.hasWallpaperTint ? (light ? wpTheme.adaptiveAccentLight : wpTheme.adaptiveAccentDark) : .white
         if #available(iOS 26.0, *) {
             let fillColor: Color = light
                 ? Color.white.opacity(max(0.30, tintOpacity * 0.60))
-                : Color.black.opacity(max(0.26, tintOpacity * 0.56))
+                : wpTheme.adaptiveOLEDSurface.opacity(max(0.28, tintOpacity * 0.62))
             let tintColor: Color = light
-                ? Color.white.opacity(interactive ? 0.16 : 0.10)
-                : Color.white.opacity(interactive ? 0.05 : 0.03)
+                ? tintAccent.opacity(interactive ? 0.12 : 0.06)
+                : tintAccent.opacity(interactive ? 0.10 : 0.05)
             let baseGlass: Glass = interactive ? .regular.tint(tintColor).interactive() : .regular.tint(tintColor)
             shape
                 .fill(fillColor)
                 .glassEffect(baseGlass, in: shape)
-                .overlay { specularBorder(light: light) }
+                .overlay { specularBorder(light: light, accent: tintAccent) }
         } else {
             let overlayColor: Color = light
                 ? Color.white.opacity(max(0.50, tintOpacity * 0.80))
-                : Color(hex: "0A0B0E").opacity(max(0.48, tintOpacity))
+                : wpTheme.adaptiveOLEDSurface.opacity(max(0.52, tintOpacity))
             let shadowColor: Color = light ? Color.black.opacity(0.06) : Color.black.opacity(0.36)
             shape
                 .fill(.ultraThinMaterial)
                 .overlay { shape.fill(overlayColor) }
-                .overlay { specularBorder(light: light) }
+                .overlay { specularBorder(light: light, accent: tintAccent) }
                 .shadow(color: shadowColor, radius: 8, x: 0, y: 3)
         }
     }
 
-    private func specularBorder(light: Bool) -> some View {
+    private func specularBorder(light: Bool, accent: Color) -> some View {
         let colors: [Color] = light
-            ? [Color.white.opacity(0.85), Color.black.opacity(0.08), Color.white.opacity(0.45)]
-            : [Color.white.opacity(0.26 * specularStrength), Color.white.opacity(0.05), Color.white.opacity(0.16 * specularStrength)]
+            ? [Color.white.opacity(0.88), accent.opacity(0.14), Color.white.opacity(0.45)]
+            : [accent.opacity(0.34 * specularStrength), Color.white.opacity(0.06), accent.opacity(0.18 * specularStrength)]
         return shape.strokeBorder(
             LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
-            lineWidth: 0.75
+            lineWidth: 0.78
         )
     }
 }

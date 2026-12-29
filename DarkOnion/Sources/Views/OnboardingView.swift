@@ -19,7 +19,7 @@ struct OnboardingView: View {
 
     private var stepGlowColor: Color {
         switch step {
-        case 0: return Color(hex: "0A84FF")
+        case 0: return ThemePalette.accent
         case 1: return Color(hex: "34C759")
         default: return accent
         }
@@ -187,14 +187,14 @@ struct OnboardingView: View {
             ZStack {
                 if !settings.reducedMotionOverride {
                     Circle()
-                        .fill(Color(hex: "0A84FF").opacity(isLight ? 0.12 : 0.20))
+                        .fill(ThemePalette.accent.opacity(isLight ? 0.12 : 0.20))
                         .frame(width: iconSize + 42, height: iconSize + 42)
                         .scaleEffect(haloPulse ? 1.12 : 0.90)
                         .opacity(haloPulse ? 0.30 : 0.72)
                     Circle()
                         .strokeBorder(
                             AngularGradient(
-                                colors: [Color(hex: "0A84FF"), Color(hex: "34C759"), Color(hex: "A78BFA"), Color(hex: "0A84FF")],
+                                colors: [ThemePalette.accent, Color(hex: "34C759"), Color(hex: "A78BFA"), ThemePalette.accent],
                                 center: .center
                             ),
                             lineWidth: 1.5
@@ -213,7 +213,7 @@ struct OnboardingView: View {
                         RoundedRectangle(cornerRadius: isShort ? 18 : 22, style: .continuous)
                             .strokeBorder(Color.white.opacity(isLight ? 0.35 : 0.22), lineWidth: 1.0)
                     )
-                    .shadow(color: Color(hex: "0A84FF").opacity(isLight ? 0.20 : 0.38), radius: 16, y: 8)
+                    .shadow(color: ThemePalette.accent.opacity(isLight ? 0.20 : 0.38), radius: 16, y: 8)
             }
 
             VStack(spacing: 6) {
@@ -247,7 +247,7 @@ struct OnboardingView: View {
                            "Aura Block",
                            L10n.t("Режет рекламу, баннеры и трекеры", "Blocks ads, popups & trackers"))
                 Divider().overlay(ThemePalette.hairline()).padding(.leading, 52)
-                featureRow("network", Color(hex: "0A84FF"),
+                featureRow("network", ThemePalette.accent,
                            L10n.t("Tor и быстрые мосты", "Tor & smart bridges"),
                            L10n.t("Работает напрямую и поверх VPN", "Works direct or over VPN"))
                 Divider().overlay(ThemePalette.hairline()).padding(.leading, 52)
@@ -329,7 +329,7 @@ struct OnboardingView: View {
                     .foregroundStyle(primary)
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(tor.isExternalVPNActive ? Color(hex: "0A84FF") : Color(hex: "34C759"))
+                        .fill(tor.isExternalVPNActive ? ThemePalette.accent : Color(hex: "34C759"))
                         .frame(width: 6.5, height: 6.5)
                     Text(tor.isExternalVPNActive
                          ? L10n.t("VPN обнаружен • готов к запуску", "VPN detected • ready to route")
@@ -401,7 +401,7 @@ struct OnboardingView: View {
                         HStack(spacing: 8) {
                             Image(systemName: mode.systemImage)
                                 .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(active ? .white : Color(hex: "0A84FF"))
+                                .foregroundStyle(active ? .white : ThemePalette.accent)
                             Text(mode.shortLabel)
                                 .font(ThemePalette.uiFont(14, weight: .semibold))
                                 .foregroundStyle(active ? .white : primary)
@@ -417,7 +417,7 @@ struct OnboardingView: View {
                         .padding(.horizontal, 13)
                         .padding(.vertical, isShort ? 12 : 14)
                         .frame(maxWidth: .infinity)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(active ? Color(hex: "0A84FF") : cardBg))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(active ? ThemePalette.accent : cardBg))
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(active ? .clear : ThemePalette.hairline(), lineWidth: 0.6))
                         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }

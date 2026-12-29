@@ -19,7 +19,7 @@ struct PrivacySettingsView: View {
 
     var body: some View {
         List {
-            // 1. Hero Aura Block Shield Dashboard (Brave Shields + Safari Privacy Report)
+            // 1. Hero Aura Block Shield Dashboard
             Section {
                 VStack(spacing: 14) {
                     HStack(spacing: 14) {
@@ -56,7 +56,7 @@ struct PrivacySettingsView: View {
                     // 3 Mini Counters
                     HStack(spacing: 8) {
                         metricBox(L10n.t("Всего", "Total"), "\(totalBlocked)", accent)
-                        metricBox(L10n.t("Трекеры", "Trackers"), "\(settings.totalBlockedTrackers)", Color(hex: "0A84FF"))
+                        metricBox(L10n.t("Трекеры", "Trackers"), "\(settings.totalBlockedTrackers)", ThemePalette.accent)
                         metricBox(L10n.t("Редиректы", "Popups"), "\(settings.totalBlockedRedirects)", Color(hex: "FF9500"))
                     }
 

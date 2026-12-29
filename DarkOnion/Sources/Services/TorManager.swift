@@ -4,7 +4,6 @@ import Network
 import CFNetwork
 import Darwin
 import ActivityKit
-import WidgetKit
 @preconcurrency import CTor
 import IPtProxy
 
@@ -65,7 +64,6 @@ final class TorManager: ObservableObject {
     private var attemptedBridges: [TorBridge] = []
     private var failoverAttempts = 0
     private var liveActivity: Activity<TorActivityAttributes>?
-    private var lastWidgetReloadAt: Date = .distantPast
     private var lastLiveActivityPushAt: Date = .distantPast
 
     private let deadVPNInterfaceKey = "DarkOnion.DeadVPNDirectIface"
@@ -1307,7 +1305,7 @@ final class TorManager: ObservableObject {
                         torExitCheckStatus = L10n.t("Выход IP \(ip) (не Tor)", "Exit IP \(ip) (not Tor)")
                         appendLog("Проверка Tor warning: IsTor=false IP=\(ip)")
                     }
-                    pushWidgetSnapshot(reloadTimelines: true)
+                    syncLiveActivity()
                     Haptics.success()
                     return
                 }
@@ -1338,7 +1336,7 @@ final class TorManager: ObservableObject {
                 lastExitIP = ip
                 torExitCheckStatus = "OK • IP \(ip) (\(Self.formatLatency(ms)))"
                 appendLog("Проверка Tor OK (fallback): IP \(ip) за \(ms) мс")
-                pushWidgetSnapshot(reloadTimelines: true)
+                syncLiveActivity()
                 Haptics.success()
                 return
             } catch {
@@ -1594,44 +1592,14 @@ final class TorManager: ObservableObject {
         return lastExitIP
     }
 
-    func notifyTelemetryChanged() {
+    func refreshLiveActivityThrottled() {
         let now = Date()
-        if now.timeIntervalSince(lastLiveActivityPushAt) >= 2.0 {
-            lastLiveActivityPushAt = now
-            syncLiveActivity()
-        }
-        if now.timeIntervalSince(lastWidgetReloadAt) >= 15.0 {
-            pushWidgetSnapshot(reloadTimelines: true)
-        } else {
-            pushWidgetSnapshot(reloadTimelines: false)
-        }
-    }
-
-    func pushWidgetSnapshot(reloadTimelines: Bool = true) {
-        let totalBlocked = AppSettings.shared.totalBlockedTrackers + AppSettings.shared.totalBlockedRedirects
-        let openTabs = BrowserStore.shared.tabs.count
-        var isConnecting = false
-        if case .connecting = phase { isConnecting = true }
-        let snap = AuraWidgetSnapshot(
-            torConnected: phase.isConnected,
-            torConnecting: isConnecting,
-            torStatusText: phase.statusText,
-            transportLabel: activeTransportLabel,
-            pingMs: currentLatencyMs,
-            blockedCount: totalBlocked,
-            exitIP: currentExitLabel().isEmpty ? "—" : currentExitLabel(),
-            openTabsCount: openTabs,
-            updatedAt: Date()
-        )
-        AuraWidgetBridge.saveSnapshot(snap)
-        if reloadTimelines {
-            lastWidgetReloadAt = Date()
-            WidgetCenter.shared.reloadAllTimelines()
-        }
+        guard now.timeIntervalSince(lastLiveActivityPushAt) >= 2.0 else { return }
+        lastLiveActivityPushAt = now
+        syncLiveActivity()
     }
 
     private func syncLiveActivity() {
-        pushWidgetSnapshot(reloadTimelines: Date().timeIntervalSince(lastWidgetReloadAt) >= 12.0)
         guard AppSettings.shared.liveActivityEnabled else { endLiveActivity(); return }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let progress: Int

@@ -4,6 +4,7 @@ struct TabsOverviewView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var settings: AppSettings
     @ObservedObject var vaultAuth: VaultAuthManager
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedScope: TabScope = .regular
@@ -11,7 +12,7 @@ struct TabsOverviewView: View {
     @State private var showSearchField = false
     @State private var confirmCloseAll = false
 
-    // Silky continuous horizontal pager state (Safari iOS 27 feel)
+    // Smooth continuous horizontal pager state
     @State private var pagerDragOffset: CGFloat = 0
     @State private var isDraggingPager = false
 
@@ -19,7 +20,7 @@ struct TabsOverviewView: View {
     @State private var isDraggingCapsule = false
     @State private var capsuleDragOffset: CGFloat = 0
 
-    // Safari 2.6s long-press menu (matches user screenshot 3)
+    // Tab long-press floating glass menu
     @State private var menuTab: TabItem?
     @State private var showMoveSubmenu = false
 
@@ -27,7 +28,7 @@ struct TabsOverviewView: View {
     @State private var isSelectingTabs = false
     @State private var selectedTabIDs: Set<UUID> = []
 
-    // Only 2 scopes in Tab Group Switcher: Private (Face ID) | Tabs (NO 18+!)
+    // Only 2 scopes in Tab Group Switcher: Private (Face ID) | Tabs
     private let scopeOrder: [TabScope] = [.incognito, .regular]
 
     private var isLight: Bool { settings.themeMode == .light }
@@ -36,7 +37,7 @@ struct TabsOverviewView: View {
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var surface: Color { ThemePalette.surface(mode: settings.themeMode) }
     private var borderCol: Color { ThemePalette.cardBorder(mode: settings.themeMode) }
-    private var blueAccent: Color { Color(hex: "0A84FF") }
+    private var blueAccent: Color { wpTheme.activeAccent }
 
     private var activeIdx: Int {
         scopeOrder.firstIndex(of: selectedScope) ?? 1
@@ -157,7 +158,7 @@ struct TabsOverviewView: View {
                 .clipped()
             }
 
-            // Bottom Dock: normal Safari capsule OR multi-select close bar
+            // Bottom Dock: normal capsule OR multi-select close bar
             if isSelectingTabs {
                 multiSelectBottomBar
                     .padding(.horizontal, 16)
@@ -169,10 +170,10 @@ struct TabsOverviewView: View {
                     .padding(.bottom, 14)
             }
 
-            // Safari-style 2.6s Long-Press Floating Liquid Glass Menu (matches screenshot 3!)
+            // Long-Press Floating Liquid Glass Menu (matches user screenshot)
             if let target = menuTab {
-                safariLongPressMenuOverlay(for: target)
-                    .transition(.opacity)
+                tabContextMenuOverlay(for: target)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
                     .zIndex(50)
             }
         }
@@ -362,7 +363,7 @@ struct TabsOverviewView: View {
                 } else {
                     LazyVGrid(columns: gridColumns, spacing: 18) {
                         ForEach(items) { tab in
-                            SafariTabCard(
+                            TabPreviewCard(
                                 tab: tab,
                                 isActive: tab.id == store.activeTabID,
                                 isSelectionMode: isSelectingTabs,
@@ -654,9 +655,9 @@ struct TabsOverviewView: View {
         }
     }
 
-    // MARK: - Safari 2.6s Long-Press Floating Menu (Exact Match to Screenshot 3!)
+    // MARK: - Tab Long-Press Floating Glass Menu (Exact Match to Screenshot)
 
-    private func safariLongPressMenuOverlay(for tab: TabItem) -> some View {
+    private func tabContextMenuOverlay(for tab: TabItem) -> some View {
         let liveTab = store.tabs.first(where: { $0.id == tab.id }) ?? tab
         let divColor = isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.12)
         let fg: Color = isLight ? Color(hex: "1C1C1E") : .white
@@ -666,23 +667,29 @@ struct TabsOverviewView: View {
         return ZStack {
             Rectangle()
                 .fill(.ultraThinMaterial)
-                .overlay(Color.black.opacity(isLight ? 0.16 : 0.42))
+                .overlay(Color.black.opacity(isLight ? 0.16 : 0.44))
                 .ignoresSafeArea()
                 .onTapGesture {
                     dismissMenuOverlay()
                 }
 
             VStack(spacing: 14) {
-                // Floating frosted menu matching photo-3.jpg order and icons
                 VStack(spacing: 0) {
-                    if let url = liveTab.url {
-                        menuRow(symbol: "link", title: L10n.t("Скопировать ссылку", "Copy Link"), color: fg) {
-                            UIPasteboard.general.string = url.absoluteString
-                            dismissMenuOverlay()
-                            store.showToast(L10n.t("Ссылка скопирована", "Link copied"), symbol: "link", style: .success)
-                        }
-                        Divider().background(divColor).padding(.leading, 48)
+                    menuRow(
+                        symbol: "link",
+                        title: L10n.t("Скопировать ссылку", "Copy Link"),
+                        color: liveTab.url != nil ? fg : fg.opacity(0.35),
+                        disabled: liveTab.url == nil
+                    ) {
+                        guard let url = liveTab.url else { return }
+                        UIPasteboard.general.setItems(
+                            [["public.utf8-plain-text": url.absoluteString]],
+                            options: [.localOnly: true]
+                        )
+                        dismissMenuOverlay()
+                        store.showToast(L10n.t("Ссылка скопирована", "Link copied"), symbol: "link", style: .success)
                     }
+                    Divider().background(divColor).padding(.leading, 50)
 
                     menuRow(
                         symbol: liveTab.isPinned ? "pin.slash" : "pin",
@@ -695,13 +702,13 @@ struct TabsOverviewView: View {
                         Haptics.selection()
                         dismissMenuOverlay()
                     }
-                    Divider().background(divColor).padding(.leading, 48)
+                    Divider().background(divColor).padding(.leading, 50)
 
                     menuRow(symbol: "plus.square.on.square", title: L10n.t("Дублировать вкладку", "Duplicate Tab"), color: fg) {
                         store.duplicateTab(liveTab)
                         dismissMenuOverlay()
                     }
-                    Divider().background(divColor).padding(.leading, 48)
+                    Divider().background(divColor).padding(.leading, 50)
 
                     menuRow(symbol: "checkmark.circle", title: L10n.t("Выбрать вкладки", "Select Tabs"), color: fg) {
                         dismissMenuOverlay()
@@ -710,7 +717,7 @@ struct TabsOverviewView: View {
                             selectedTabIDs = [liveTab.id]
                         }
                     }
-                    Divider().background(divColor).padding(.leading, 48)
+                    Divider().background(divColor).padding(.leading, 50)
 
                     menuRow(
                         symbol: "arrow.right",
@@ -739,33 +746,40 @@ struct TabsOverviewView: View {
 
                     Divider().background(divColor)
 
-                    if !liveTab.isPinned {
-                        menuRow(symbol: "xmark", title: L10n.t("Закрыть вкладку", "Close Tab"), color: Color(hex: "FF453A")) {
-                            dismissMenuOverlay()
-                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                                store.closeTab(liveTab)
-                            }
+                    menuRow(
+                        symbol: "xmark",
+                        title: L10n.t("Закрыть вкладку", "Close Tab"),
+                        color: liveTab.isPinned ? Color(hex: "FF453A").opacity(0.35) : Color(hex: "FF453A"),
+                        disabled: liveTab.isPinned
+                    ) {
+                        guard !liveTab.isPinned else { return }
+                        dismissMenuOverlay()
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            store.closeTab(liveTab)
                         }
                     }
 
-                    if hasOtherClosable {
-                        if !liveTab.isPinned {
-                            Divider().background(divColor).padding(.leading, 48)
-                        }
-                        menuRow(symbol: "xmark", title: L10n.t("Закрыть остальные вкладки", "Close Other Tabs"), color: Color(hex: "FF453A")) {
-                            dismissMenuOverlay()
-                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                                store.closeOtherTabs(except: liveTab, in: liveTab.scope)
-                            }
+                    Divider().background(divColor).padding(.leading, 50)
+
+                    menuRow(
+                        symbol: "xmark",
+                        title: L10n.t("Закрыть остальные вкладки", "Close Other Tabs"),
+                        color: hasOtherClosable ? Color(hex: "FF453A") : Color(hex: "FF453A").opacity(0.35),
+                        disabled: !hasOtherClosable
+                    ) {
+                        guard hasOtherClosable else { return }
+                        dismissMenuOverlay()
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            store.closeOtherTabs(except: liveTab, in: liveTab.scope)
                         }
                     }
                 }
                 .padding(.vertical, 6)
-                .frame(width: 268)
+                .frame(width: 278)
                 .background {
                     LiquidGlassBackground(
                         shape: RoundedRectangle(cornerRadius: 24, style: .continuous),
-                        tintOpacity: isLight ? 0.88 : 0.84,
+                        tintOpacity: isLight ? 0.90 : 0.86,
                         interactive: true,
                         specularStrength: 1.0
                     )
@@ -773,12 +787,10 @@ struct TabsOverviewView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.18), lineWidth: 0.8)
+                        .strokeBorder(borderCol, lineWidth: 0.9)
                 )
-                .shadow(color: .black.opacity(0.38), radius: 28, y: 12)
-                .scaleEffect(1.0)
+                .shadow(color: .black.opacity(0.42), radius: 30, y: 14)
 
-                // Compact Preview Pill below menu showing target page
                 HStack(spacing: 8) {
                     Image(systemName: liveTab.isOnion ? "shield.lefthalf.filled" : "globe")
                         .font(.system(size: 13, weight: .semibold))
@@ -790,14 +802,14 @@ struct TabsOverviewView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(LiquidGlassBackground(shape: Capsule(), tintOpacity: 0.82, interactive: false))
+                .background(LiquidGlassBackground(shape: Capsule(), tintOpacity: 0.84, interactive: false))
             }
             .padding(.horizontal, 24)
         }
     }
 
     private func dismissMenuOverlay() {
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
             menuTab = nil
             showMoveSubmenu = false
         }
@@ -809,6 +821,7 @@ struct TabsOverviewView: View {
         color: Color,
         trailingChevron: Bool = false,
         indent: CGFloat = 0,
+        disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -835,18 +848,20 @@ struct TabsOverviewView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(disabled)
     }
 }
 
-// MARK: - Safari Card (Real Website Screenshot + Corner × + Both-Way Swipe Close + 2.6s Hold Menu)
+// MARK: - Tab Preview Card (Real Snapshot + Corner × + Swipe Close + Reliable Long-Press Menu)
 
-private struct SafariTabCard: View {
+private struct TabPreviewCard: View {
     let tab: TabItem
     let isActive: Bool
     let isSelectionMode: Bool
     let isSelectedInBatch: Bool
     @ObservedObject var store: BrowserStore
     @ObservedObject var settings: AppSettings
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
     let isLight: Bool
     let onSelect: () -> Void
     let onLongPressMenu: () -> Void
@@ -859,6 +874,7 @@ private struct SafariTabCard: View {
     private var primary: Color { ThemePalette.primaryText(highContrast: true) }
     private var secondary: Color { ThemePalette.secondaryText(highContrast: true) }
     private var borderCol: Color { ThemePalette.cardBorder(mode: settings.themeMode) }
+    private var accent: Color { wpTheme.activeAccent }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -873,18 +889,18 @@ private struct SafariTabCard: View {
                             LinearGradient(
                                 colors: isLight
                                     ? [Color(hex: "E5E7EB"), Color(hex: "D1D5DB")]
-                                    : [Color(hex: "111A29"), Color(hex: "080D16")],
+                                    : [ThemePalette.surfaceElevated(pureOLED: settings.themeMode == .oled), ThemePalette.surface(mode: settings.themeMode)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
                             VStack(spacing: 8) {
                                 ZStack {
                                     Circle()
-                                        .fill(tab.isOnion ? ThemePalette.online.opacity(0.16) : Color(hex: "0A84FF").opacity(0.14))
+                                        .fill(tab.isOnion ? ThemePalette.online.opacity(0.16) : accent.opacity(0.16))
                                         .frame(width: 44, height: 44)
                                     Image(systemName: tab.isOnion ? "shield.lefthalf.filled" : "globe")
                                         .font(.system(size: 20, weight: .semibold))
-                                        .foregroundStyle(tab.isOnion ? ThemePalette.online : Color(hex: "0A84FF"))
+                                        .foregroundStyle(tab.isOnion ? ThemePalette.online : accent)
                                 }
                                 Text(tab.hostDisplay)
                                     .font(ThemePalette.uiFont(11, weight: .medium))
@@ -916,7 +932,7 @@ private struct SafariTabCard: View {
                 if isSelectionMode {
                     Image(systemName: isSelectedInBatch ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(isSelectedInBatch ? Color(hex: "0A84FF") : .white)
+                        .foregroundStyle(isSelectedInBatch ? accent : .white)
                         .background(Circle().fill(isSelectedInBatch ? Color.white : Color.black.opacity(0.35)))
                         .padding(8)
                 } else {
@@ -943,29 +959,29 @@ private struct SafariTabCard: View {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(
                         isHoldingDown
-                            ? Color(hex: "0A84FF")
-                            : (isSelectedInBatch ? Color(hex: "0A84FF") : (isActive ? Color(hex: "0A84FF").opacity(0.75) : borderCol)),
+                            ? accent
+                            : (isSelectedInBatch ? accent : (isActive ? accent.opacity(0.75) : borderCol)),
                         lineWidth: (isHoldingDown || isSelectedInBatch) ? 2.2 : (isActive ? 1.5 : 0.8)
                     )
             )
             .scaleEffect(isHoldingDown ? 0.955 : 1.0)
-            .animation(.easeOut(duration: 0.22), value: isHoldingDown)
+            .animation(.easeOut(duration: 0.16), value: isHoldingDown)
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .onTapGesture {
                 guard !isClosing && abs(dragOffsetX) < 8 else { return }
                 onSelect()
             }
             .onLongPressGesture(
-                minimumDuration: 2.6,
-                maximumDistance: 14,
+                minimumDuration: 0.48,
+                maximumDistance: 30,
                 pressing: { pressing in
-                    if !isSelectionMode {
+                    if !isSelectionMode && !isClosing {
                         isHoldingDown = pressing
                     }
                 },
                 perform: {
                     isHoldingDown = false
-                    guard !isClosing && abs(dragOffsetX) < 8 else { return }
+                    guard !isClosing && abs(dragOffsetX) < 12 else { return }
                     onLongPressMenu()
                 }
             )
@@ -985,18 +1001,17 @@ private struct SafariTabCard: View {
         .offset(x: dragOffsetX)
         .opacity(isClosing ? 0 : max(0.22, 1.0 - abs(dragOffsetX) / 220.0))
         .simultaneousGesture(
-            DragGesture(minimumDistance: 16, coordinateSpace: .global)
+            DragGesture(minimumDistance: 20, coordinateSpace: .global)
                 .onChanged { v in
-                    guard !isClosing && !isSelectionMode else { return }
+                    guard !isClosing && !isSelectionMode && !isHoldingDown else { return }
                     let dx = v.translation.width
                     let dy = v.translation.height
                     if lockedAxis == nil {
-                        if abs(dx) > 10 || abs(dy) > 10 {
-                            lockedAxis = (abs(dx) > abs(dy) * 1.15) ? .horizontal : .vertical
+                        if abs(dx) > 14 || abs(dy) > 14 {
+                            lockedAxis = (abs(dx) > abs(dy) * 1.25) ? .horizontal : .vertical
                         }
                     }
                     guard lockedAxis == .horizontal else { return }
-                    isHoldingDown = false
                     dragOffsetX = tab.isPinned ? dx * 0.18 : dx
                 }
                 .onEnded { v in

@@ -5,6 +5,7 @@ struct TorControlSheet: View {
     @ObservedObject var bridgeStore: BridgeStore
     @ObservedObject var settings: AppSettings
     @ObservedObject var browser: BrowserStore
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var showLogs = false
@@ -27,7 +28,7 @@ struct TorControlSheet: View {
         case .connected: return Color(hex: "34C759")
         case .connecting: return Color(hex: "FF9500")
         case .error: return Color(hex: "FF3B30")
-        case .disconnected: return tor.isExternalVPNActive ? Color(hex: "0A84FF") : Color(hex: "0A84FF").opacity(0.72)
+        case .disconnected: return tor.isExternalVPNActive ? ThemePalette.accent : ThemePalette.accent.opacity(0.75)
         }
     }
 
@@ -148,7 +149,7 @@ struct TorControlSheet: View {
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
-                        TelegramSquircleIcon(symbol: "capsule.fill", colors: [Color(hex: "0A84FF")], size: 28)
+                        TelegramSquircleIcon(symbol: "capsule.fill", colors: [wpTheme.activeAccent], size: 28)
                         Toggle("Dynamic Island", isOn: $settings.liveActivityEnabled)
                             .font(ThemePalette.uiFont(15.5))
                     }
@@ -249,7 +250,10 @@ struct TorControlSheet: View {
                             .padding(.vertical, 4)
 
                             Button {
-                                UIPasteboard.general.string = tor.logs.joined(separator: "\n")
+                                UIPasteboard.general.setItems(
+                                    [["public.utf8-plain-text": tor.logs.joined(separator: "\n")]],
+                                    options: [.localOnly: true]
+                                )
                                 Haptics.success()
                                 browser.showToast(L10n.t("Лог скопирован", "Log copied"), symbol: "doc.on.doc", style: .success)
                             } label: {

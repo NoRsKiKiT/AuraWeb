@@ -141,7 +141,7 @@ jobs:
         run: |
           TAG="latest"
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          NOTES="Сделано студентом-энтузиастом. <!-- build-commit:${SHORT_SHA} -->"
+          NOTES="Личный браузер для iPhone с Tor, блокировкой рекламы и удобными вкладками. Сделал Костя. <!-- build-commit:${SHORT_SHA} -->"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" build/DarkOnion.ipa --clobber
             gh release edit "$TAG" \

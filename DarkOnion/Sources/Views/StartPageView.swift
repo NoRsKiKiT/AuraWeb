@@ -98,7 +98,7 @@ struct StartPageView: View {
                 }
                 .padding(.top, metrics.isCompact ? 10 : 18)
 
-                // Избранное (adaptive Safari grid)
+                // Избранное (adaptive grid)
                 VStack(alignment: .leading, spacing: 16) {
                     Button { Haptics.selection(); store.showBookmarksSheet = true } label: {
                         HStack(spacing: 5) {
@@ -133,7 +133,7 @@ struct StartPageView: View {
                             }
                             .buttonStyle(LiquidPressStyle())
                             .contextMenu {
-                                Button(L10n.t("Открыть", "Open"), systemImage: "safari") { store.openInput(fav.urlString) }
+                                Button(L10n.t("Открыть", "Open"), systemImage: "globe") { store.openInput(fav.urlString) }
                                 Button(L10n.t("В новой вкладке", "New Tab"), systemImage: "plus.square.on.square") { store.openInput(fav.urlString, inNewTab: true) }
                                 Button(L10n.t("В приватную папку", "Send to Private Folder"), systemImage: "lock.fill") {
                                     if let url = fav.url { store.moveTabToVault(url, title: fav.title) }

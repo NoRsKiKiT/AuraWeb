@@ -23,6 +23,7 @@ struct DarkOnionApp: App {
     @StateObject private var bridgeStore = BridgeStore.shared
     @StateObject private var browser = BrowserStore.shared
     @StateObject private var vaultAuth = VaultAuthManager.shared
+    @StateObject private var wpTheme = WallpaperThemeEngine.shared
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -43,6 +44,19 @@ struct DarkOnionApp: App {
                 settings: settings,
                 vaultAuth: vaultAuth
             )
+            .tint(wpTheme.activeAccent)
+            .onAppear {
+                wpTheme.refresh(for: settings.wallpaper, customPath: settings.customWallpaperPath, fallbackAccent: settings.accentPalette)
+            }
+            .onChange(of: settings.wallpaper) { _, wp in
+                wpTheme.refresh(for: wp, customPath: settings.customWallpaperPath, fallbackAccent: settings.accentPalette)
+            }
+            .onChange(of: settings.customWallpaperPath) { _, p in
+                wpTheme.refresh(for: settings.wallpaper, customPath: p, fallbackAccent: settings.accentPalette)
+            }
+            .onChange(of: settings.accentPalette) { _, acc in
+                wpTheme.refresh(for: settings.wallpaper, customPath: settings.customWallpaperPath, fallbackAccent: acc)
+            }
             .task {
                 // Pre-compile both AdBlock Standard & Premium lists once on launch
                 _ = await ContentBlockerService.shared.loadRuleList(mode: .standard)
@@ -93,7 +107,6 @@ struct DarkOnionApp: App {
                     try? AVAudioSession.sharedInstance().setActive(true)
                     browser.autoEnterPiPIfPlayingCommand?()
                     browser.flushPendingSaves()
-                    tor.pushWidgetSnapshot(reloadTimelines: true)
                     PasswordManagerService.shared.lock()
                     if settings.clearDataOnExit {
                         Task { await browser.wipeAllBrowsingData(includeVault: false) }
