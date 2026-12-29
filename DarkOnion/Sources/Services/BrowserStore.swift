@@ -46,7 +46,6 @@ final class BrowserStore: ObservableObject {
     @Published var showBookmarksSheet: Bool = false
     @Published var showAddFavoriteSheet: Bool = false
     @Published var editingFavorite: FavoriteItem?
-    @Published var showPageMenu: Bool = false
     @Published var showPerSiteSheet: Bool = false
     @Published var showSiteSecurity: Bool = false
     @Published var showReaderMode: Bool = false
@@ -803,7 +802,6 @@ final class BrowserStore: ObservableObject {
     func triggerPanicAction() {
         VaultAuthManager.shared.lock()
         showTabsOverview = false
-        showPageMenu = false
         showSettings = false
         showTorSheet = false
         activeScope = .regular

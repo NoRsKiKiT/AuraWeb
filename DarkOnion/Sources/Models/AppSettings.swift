@@ -99,6 +99,11 @@ final class AppSettings: ObservableObject {
     @Published var glassOpacity: Double { didSet { save(glassOpacity, "glassOpacity") } }
     @Published var bottomBarSize: BottomBarSize { didSet { save(bottomBarSize.rawValue, "bottomBarSize") } }
     @Published var favoriteColumns: Int { didSet { save(favoriteColumns, "favoriteColumns") } }
+    @Published var favoriteIconShape: FavoriteIconShape { didSet { save(favoriteIconShape.rawValue, "favoriteIconShape") } }
+    @Published var favoriteIconScale: Double { didSet { save(favoriteIconScale, "favoriteIconScale") } }
+    @Published var showFavoriteLabels: Bool { didSet { save(showFavoriteLabels, "showFavoriteLabels") } }
+    @Published var showAddFavoriteTile: Bool { didSet { save(showAddFavoriteTile, "showAddFavoriteTile") } }
+    @Published var homeHeaderCentered: Bool { didSet { save(homeHeaderCentered, "homeHeaderCentered") } }
     @Published var comicBrightnessDimmer: Double { didSet { save(comicBrightnessDimmer, "comicBrightnessDimmer") } }
     @Published var comicTapTurnPages: Bool { didSet { save(comicTapTurnPages, "comicTapTurnPages") } }
     @Published var selectedAppIcon: AlternateIconChoice { didSet { save(selectedAppIcon.rawValue, "selectedAppIcon") } }
@@ -197,6 +202,11 @@ final class AppSettings: ObservableObject {
             "glassOpacity": 0.56,
             "bottomBarSize": BottomBarSize.standard.rawValue,
             "favoriteColumns": 4,
+            "favoriteIconShape": FavoriteIconShape.squircle.rawValue,
+            "favoriteIconScale": 1.0,
+            "showFavoriteLabels": true,
+            "showAddFavoriteTile": true,
+            "homeHeaderCentered": false,
             "comicBrightnessDimmer": 0.0,
             "comicTapTurnPages": false,
             "selectedAppIcon": AlternateIconChoice.obsidian.rawValue,
@@ -305,6 +315,12 @@ final class AppSettings: ObservableObject {
         bottomBarSize = BottomBarSize(rawValue: defaults.string(forKey: "bottomBarSize") ?? "") ?? .standard
         let storedCols = defaults.integer(forKey: "favoriteColumns")
         favoriteColumns = (storedCols == 3) ? 3 : 4
+        favoriteIconShape = FavoriteIconShape(rawValue: defaults.string(forKey: "favoriteIconShape") ?? "") ?? .squircle
+        let storedIconScale = defaults.double(forKey: "favoriteIconScale")
+        favoriteIconScale = (storedIconScale >= 0.85 && storedIconScale <= 1.15) ? storedIconScale : 1.0
+        showFavoriteLabels = defaults.bool(forKey: "showFavoriteLabels")
+        showAddFavoriteTile = defaults.bool(forKey: "showAddFavoriteTile")
+        homeHeaderCentered = defaults.bool(forKey: "homeHeaderCentered")
         comicBrightnessDimmer = defaults.double(forKey: "comicBrightnessDimmer")
         comicTapTurnPages = defaults.bool(forKey: "comicTapTurnPages")
         selectedAppIcon = AlternateIconChoice(rawValue: defaults.string(forKey: "selectedAppIcon") ?? "") ?? .obsidian

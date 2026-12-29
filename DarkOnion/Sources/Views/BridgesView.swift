@@ -18,16 +18,17 @@ struct BridgesView: View {
     @State private var customFeedDraft = ""
     @State private var showExportSheet = false
 
+    // Exact Aura Web / TorControlSheet palette (zero mismatch!)
     private var isLight: Bool { settings.themeMode == .light }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var cardBg: Color { ThemePalette.surface(mode: settings.themeMode) }
     private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
     private var textSecondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
-
-    // Signature Tor Purple palette
-    private var torPurple: Color { isLight ? Color(hex: "6D28D9") : Color(hex: "A855F7") }
-    private var torPurpleDeep: Color { Color(hex: "7D4698") }
-    private var onlineGreen: Color { Color(hex: "34C759") }
+    private var blueAccent: Color { Color(hex: "0A84FF") }
+    private var greenOnline: Color { Color(hex: "34C759") }
+    private var cyanAccent: Color { Color(hex: "30B0C7") }
+    private var amberWarn: Color { Color(hex: "FF9500") }
+    private var redOff: Color { Color(hex: "FF3B30") }
 
     private var filteredBridges: [TorBridge] {
         bridgeStore.bridges.filter { b in
@@ -84,28 +85,16 @@ struct BridgesView: View {
     var body: some View {
         NavigationStack {
             ZStack(alignment: .bottom) {
-                // Subtle Tor radial ambient header glow
-                VStack {
-                    LinearGradient(
-                        colors: [torPurpleDeep.opacity(isLight ? 0.14 : 0.24), .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 180)
-                    Spacer()
-                }
-                .ignoresSafeArea()
-
                 VStack(spacing: 10) {
-                    // 1. Compact Tor Node Status Card (fits cleanly at top)
-                    torHeroStrip
-                        .padding(.horizontal, 14)
-                        .padding(.top, 4)
+                    // 1. Unified Aura Web Status & Quick Controls Card (matches TorControlSheet 1:1!)
+                    unifiedStatusCard
+                        .padding(.horizontal, 16)
+                        .padding(.top, 6)
 
-                    // 2. Compact Filter Pills + Select All
+                    // 2. Inline Compact Filter & Actions Strip
                     filterStrip
 
-                    // 3. Collapsible Tor Bridge Groups (zero clutter, fits cleanly on screen!)
+                    // 3. Clean Collapsible Sections — everything visible at a glance on open!
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: 10) {
                             if filteredBridges.isEmpty {
@@ -123,9 +112,9 @@ struct BridgesView: View {
 
                                 if !selectedGroup.isEmpty {
                                     collapsibleGroup(
-                                        title: L10n.t("Активные в маршруте", "Active in Route"),
+                                        title: L10n.t("Активные в маршруте", "Active Bridges"),
                                         symbol: "checkmark.shield.fill",
-                                        tint: onlineGreen,
+                                        tint: greenOnline,
                                         items: selectedGroup,
                                         isExpanded: $expandSelected
                                     )
@@ -133,29 +122,29 @@ struct BridgesView: View {
 
                                 if !otherAvailableGroup.isEmpty {
                                     collapsibleGroup(
-                                        title: L10n.t("Другие доступные", "Other Available"),
-                                        symbol: "point.3.connected.trianglepath.dotted",
-                                        tint: torPurple,
+                                        title: L10n.t("Доступные", "Available"),
+                                        symbol: "antenna.radiowaves.left.and.right",
+                                        tint: cyanAccent,
                                         items: otherAvailableGroup,
                                         isExpanded: $expandOther,
-                                        collapsedHint: L10n.t("Развернуть", "Show")
+                                        collapsedHint: L10n.t("Показать", "Show")
                                     )
                                 }
 
                                 if !offlineGroup.isEmpty {
                                     collapsibleGroup(
-                                        title: L10n.t("Недоступные", "Offline"),
+                                        title: L10n.t("Офлайн", "Offline"),
                                         symbol: "wifi.slash",
-                                        tint: Color(hex: "FF3B30"),
+                                        tint: redOff,
                                         items: offlineGroup,
                                         isExpanded: $expandOffline,
                                         collapsedHint: L10n.t("Скрыты", "Hidden")
                                     )
                                 }
 
-                                // Quick expand / collapse all row when list has multiple groups
-                                if !otherAvailableGroup.isEmpty || !offlineGroup.isEmpty {
-                                    HStack(spacing: 8) {
+                                // Quick Expand / Collapse + Source Strip
+                                HStack(spacing: 8) {
+                                    if !otherAvailableGroup.isEmpty || !offlineGroup.isEmpty {
                                         Button {
                                             Haptics.selection()
                                             let open = !(expandOther && expandOffline)
@@ -166,49 +155,48 @@ struct BridgesView: View {
                                                 expandOffline = open
                                             }
                                         } label: {
-                                            Label(
+                                            Text(
                                                 (expandOther || expandOffline)
-                                                    ? L10n.t("Свернуть лишние", "Collapse extra")
-                                                    : L10n.t("Развернуть все (\(filteredBridges.count))", "Expand all (\(filteredBridges.count))"),
-                                                systemImage: (expandOther || expandOffline) ? "rectangle.compress.vertical" : "rectangle.expand.vertical"
+                                                    ? L10n.t("Свернуть лишние", "Collapse")
+                                                    : L10n.t("Показать все (\(filteredBridges.count))", "Show all (\(filteredBridges.count))")
                                             )
                                             .font(ThemePalette.uiFont(12, weight: .semibold))
-                                            .foregroundStyle(torPurple)
+                                            .foregroundStyle(blueAccent)
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 6)
-                                            .background(Capsule().fill(torPurple.opacity(isLight ? 0.10 : 0.16)))
+                                            .background(Capsule().fill(blueAccent.opacity(isLight ? 0.10 : 0.16)))
                                         }
                                         .buttonStyle(.plain)
-
-                                        Spacer()
-
-                                        Text(bridgeStore.lastSourceName)
-                                            .font(ThemePalette.uiFont(11))
-                                            .foregroundStyle(textSecondary.opacity(0.7))
-                                            .lineLimit(1)
                                     }
-                                    .padding(.horizontal, 4)
-                                    .padding(.top, 2)
+
+                                    Spacer()
+
+                                    Text(bridgeStore.lastSourceName)
+                                        .font(ThemePalette.uiFont(11.5))
+                                        .foregroundStyle(textSecondary.opacity(0.72))
+                                        .lineLimit(1)
                                 }
+                                .padding(.horizontal, 4)
+                                .padding(.top, 2)
                             }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 84)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 86)
                     }
                 }
 
-                // Floating Tor Action Dock
+                // Bottom Floating Liquid Glass Action Dock (exact Aura Web style)
                 bottomDock
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
                     .padding(.bottom, 10)
             }
             .background(bg.ignoresSafeArea())
-            .navigationTitle(L10n.t("Мосты Tor", "Tor Bridges"))
+            .navigationTitle(L10n.t("Мосты", "Bridges"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
-                        Button(L10n.t("Свой URL списка…", "Custom Feed URL…"), systemImage: "link") {
+                        Button(L10n.t("Источник URL…", "Feed URL…"), systemImage: "link") {
                             customFeedDraft = settings.bridgeFeedURL
                             showFeedURLSheet = true
                         }
@@ -223,20 +211,20 @@ struct BridgesView: View {
                             bridgeStore.setSelectionForAll(matching: selectedFilter, selected: false)
                         }
                         Divider()
-                        Button(L10n.t("Пересоздать базу (РФ)", "Reset RU Seed"), systemImage: "arrow.counterclockwise") {
+                        Button(L10n.t("Сбросить базу (РФ)", "Reset RU Seed"), systemImage: "arrow.counterclockwise") {
                             bridgeStore.seedFromBundle()
                             Haptics.success()
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                             .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(torPurple)
+                            .foregroundStyle(textPrimary)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }
                         .fontWeight(.semibold)
-                        .foregroundStyle(torPurple)
+                        .foregroundStyle(blueAccent)
                 }
             }
             .sheet(isPresented: $showAddSheet) { addCustomBridgeSheet }
@@ -246,113 +234,109 @@ struct BridgesView: View {
         .preferredColorScheme(ThemePalette.colorScheme)
     }
 
-    // MARK: - Tor-Style Compact Header Card
+    // MARK: - Unified Aura Web Status + Quick Toggles Card
 
-    private var torHeroStrip: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 11) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(hex: "9333EA"), Color(hex: "581C87")],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 42, height: 42)
-                    Image(systemName: "point.3.connected.trianglepath.dotted")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(.white)
+    private var unifiedStatusCard: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                TelegramSquircleIcon(symbol: "antenna.radiowaves.left.and.right", colors: [cyanAccent], size: 38)
+
+                HStack(spacing: 14) {
+                    metricTile("\(selectedTotalCount)/\(bridgeStore.bridges.count)", L10n.t("выбрано", "picked"), textPrimary)
+                    metricTile("\(onlineCount)", L10n.t("онлайн", "online"), onlineCount > 0 ? greenOnline : textSecondary)
+                    metricTile(bestPingMs.map { TorManager.formatLatency($0) } ?? "—", L10n.t("лучший", "best"), bestPingMs != nil ? greenOnline : textSecondary)
                 }
+                Spacer(minLength: 0)
+            }
 
-                HStack(spacing: 12) {
-                    heroStat("\(selectedTotalCount)/\(bridgeStore.bridges.count)", L10n.t("актив.", "active"), textPrimary)
-                    heroStat("\(onlineCount)", L10n.t("онлайн", "online"), onlineCount > 0 ? onlineGreen : textSecondary)
-                    heroStat(bestPingMs.map { TorManager.formatLatency($0) } ?? "—", L10n.t("пинг", "ping"), bestPingMs != nil ? onlineGreen : textSecondary)
-                }
-
-                Spacer(minLength: 4)
-
-                // Update from network
+            // Two crisp labeled action buttons (instant clarity!)
+            HStack(spacing: 8) {
                 Button {
                     Haptics.light()
                     Task { await bridgeStore.updateFromNetwork() }
                 } label: {
-                    Group {
+                    HStack(spacing: 5) {
                         if bridgeStore.isUpdating {
-                            ProgressView().controlSize(.small).tint(.white)
+                            ProgressView().controlSize(.mini).tint(blueAccent)
                         } else {
                             Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.system(size: 12.5, weight: .semibold))
                         }
+                        Text(L10n.t("Обновить список", "Update List"))
+                            .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                            .lineLimit(1)
                     }
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(torPurpleDeep))
+                    .foregroundStyle(blueAccent)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8.5)
+                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(blueAccent.opacity(isLight ? 0.10 : 0.16)))
                 }
                 .buttonStyle(LiquidPressStyle())
                 .disabled(bridgeStore.isUpdating)
 
-                // Test ping & auto-pick balanced mix
                 Button {
                     Haptics.light()
                     Task { await bridgeStore.testBridges(filter: selectedFilter, limit: 35, autoSelectBest: true) }
                 } label: {
-                    Group {
+                    HStack(spacing: 5) {
                         if bridgeStore.isTesting {
-                            ProgressView().controlSize(.small).tint(.white)
+                            ProgressView().controlSize(.mini).tint(greenOnline)
                         } else {
                             Image(systemName: "speedometer")
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.system(size: 12.5, weight: .semibold))
                         }
+                        Text(L10n.t("Пинг и автовыбор", "Ping & Auto"))
+                            .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                            .lineLimit(1)
                     }
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(onlineGreen))
+                    .foregroundStyle(greenOnline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8.5)
+                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(greenOnline.opacity(isLight ? 0.10 : 0.16)))
                 }
                 .buttonStyle(LiquidPressStyle())
                 .disabled(bridgeStore.isTesting)
             }
 
+            // Quick inline switches so key Tor bridge tuning is visible right on open
+            HStack(spacing: 10) {
+                Toggle(L10n.t("Предпочитать obfs4", "Prefer obfs4"), isOn: $settings.preferObfs4OverWebTunnel)
+                    .font(ThemePalette.uiFont(12.5, weight: .medium))
+                    .foregroundStyle(textPrimary)
+                    .tint(greenOnline)
+            }
+
             if bridgeStore.isTesting {
                 ProgressView(value: min(max(bridgeStore.testProgress, 0), 1))
-                    .tint(torPurple)
+                    .tint(greenOnline)
             } else if let msg = bridgeStore.lastStatusMessage, !msg.isEmpty {
                 Text(msg)
-                    .font(ThemePalette.uiFont(11.5, weight: .medium))
+                    .font(ThemePalette.uiFont(11.5))
                     .foregroundStyle(textSecondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(cardBg)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(torPurple.opacity(isLight ? 0.22 : 0.30), lineWidth: 0.8)
-                )
-        )
+        .padding(13)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
     }
 
-    private func heroStat(_ value: String, _ label: String, _ color: Color) -> some View {
+    private func metricTile(_ value: String, _ label: String, _ color: Color) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(value)
-                .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                .font(.system(size: 15, weight: .bold, design: .rounded))
                 .foregroundStyle(color)
                 .contentTransition(.numericText())
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             Text(label)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(textSecondary)
         }
     }
 
-    // MARK: - Compact Filter Pills
+    // MARK: - Filter Pill Strip
 
     private var filterStrip: some View {
         let allShownSelected = !filteredBridges.isEmpty && filteredBridges.allSatisfy(\.isSelected)
@@ -375,17 +359,17 @@ struct BridgesView: View {
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                                     .opacity(active ? 0.9 : 0.55)
                             }
-                            .font(ThemePalette.uiFont(12, weight: active ? .semibold : .medium))
+                            .font(ThemePalette.uiFont(12.2, weight: active ? .semibold : .medium))
                             .foregroundStyle(active ? .white : textPrimary)
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, 11)
                             .padding(.vertical, 6)
-                            .background(Capsule().fill(active ? torPurpleDeep : cardBg))
-                            .overlay(Capsule().strokeBorder(active ? Color.clear : ThemePalette.hairline(), lineWidth: 0.5))
+                            .background(Capsule().fill(active ? blueAccent : cardBg))
+                            .overlay(Capsule().strokeBorder(active ? Color.clear : ThemePalette.hairline(), lineWidth: 0.6))
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.leading, 14)
+                .padding(.leading, 16)
             }
 
             if !filteredBridges.isEmpty {
@@ -394,19 +378,19 @@ struct BridgesView: View {
                     bridgeStore.setSelectionForAll(matching: selectedFilter, selected: !allShownSelected)
                 } label: {
                     Text(allShownSelected ? L10n.t("Снять", "None") : L10n.t("Все", "All"))
-                        .font(ThemePalette.uiFont(11.5, weight: .semibold))
-                        .foregroundStyle(torPurple)
-                        .padding(.horizontal, 9)
+                        .font(ThemePalette.uiFont(12, weight: .semibold))
+                        .foregroundStyle(blueAccent)
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(torPurple.opacity(isLight ? 0.10 : 0.16)))
+                        .background(Capsule().fill(blueAccent.opacity(isLight ? 0.10 : 0.16)))
                 }
                 .buttonStyle(.plain)
-                .padding(.trailing, 14)
+                .padding(.trailing, 16)
             }
         }
     }
 
-    // MARK: - Collapsible Group Card
+    // MARK: - Collapsible Bridge Group Card
 
     private func collapsibleGroup(
         title: String,
@@ -423,18 +407,18 @@ struct BridgesView: View {
                     isExpanded.wrappedValue.toggle()
                 }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 9) {
                     Image(systemName: symbol)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(tint)
                         .frame(width: 18)
                     Text(title)
-                        .font(ThemePalette.uiFont(13, weight: .semibold))
+                        .font(ThemePalette.uiFont(13.5, weight: .semibold))
                         .foregroundStyle(textPrimary)
                     Text("\(items.count)")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundStyle(tint)
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 6.5)
                         .padding(.vertical, 1.5)
                         .background(Capsule().fill(tint.opacity(isLight ? 0.12 : 0.18)))
 
@@ -442,15 +426,15 @@ struct BridgesView: View {
 
                     if !isExpanded.wrappedValue, let collapsedHint {
                         Text(collapsedHint)
-                            .font(ThemePalette.uiFont(11, weight: .medium))
+                            .font(ThemePalette.uiFont(11.5, weight: .medium))
                             .foregroundStyle(textSecondary)
                     }
                     Image(systemName: isExpanded.wrappedValue ? "chevron.up" : "chevron.down")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(textSecondary.opacity(0.7))
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 10.5)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -463,7 +447,7 @@ struct BridgesView: View {
                         if idx < items.count - 1 {
                             Divider()
                                 .overlay(ThemePalette.hairline())
-                                .padding(.leading, 40)
+                                .padding(.leading, 42)
                         }
                     }
                 }
@@ -473,11 +457,11 @@ struct BridgesView: View {
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(cardBg))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(ThemePalette.hairline(), lineWidth: 0.6)
+                .strokeBorder(ThemePalette.hairline(), lineWidth: 0.7)
         )
     }
 
-    // MARK: - Compact Tor Bridge Row (~42pt)
+    // MARK: - Compact Bridge Row
 
     private func compactBridgeRow(_ bridge: TorBridge) -> some View {
         let tColor = transportColor(bridge.transport)
@@ -495,39 +479,39 @@ struct BridgesView: View {
             Haptics.selection()
             bridgeStore.toggleSelection(for: bridge)
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 9) {
                 Image(systemName: bridge.isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 17.5))
-                    .foregroundStyle(bridge.isSelected ? torPurple : textSecondary.opacity(0.35))
+                    .font(.system(size: 18))
+                    .foregroundStyle(bridge.isSelected ? greenOnline : textSecondary.opacity(0.35))
 
                 Text(shortCode)
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(bridge.isCustom ? .black : tColor)
-                    .frame(width: 23, height: 17)
+                    .frame(width: 24, height: 18)
                     .background(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .fill(bridge.isCustom ? Color(hex: "FFD60A") : tColor.opacity(isLight ? 0.12 : 0.20))
                     )
 
                 Text(bridge.displayAddress)
-                    .font(.system(size: 12.2, weight: .medium, design: .monospaced))
+                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(textPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
 
                 if bridge.workedOnWifi {
-                    Image(systemName: "wifi").font(.system(size: 8.5)).foregroundStyle(onlineGreen.opacity(0.9))
+                    Image(systemName: "wifi").font(.system(size: 8.5)).foregroundStyle(greenOnline.opacity(0.9))
                 }
                 if bridge.workedOnCellular {
-                    Image(systemName: "cellularbars").font(.system(size: 8.5)).foregroundStyle(onlineGreen.opacity(0.9))
+                    Image(systemName: "cellularbars").font(.system(size: 8.5)).foregroundStyle(greenOnline.opacity(0.9))
                 }
 
                 Spacer(minLength: 4)
 
                 latencyBadge(for: bridge)
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9.5)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -550,10 +534,10 @@ struct BridgesView: View {
     private func latencyBadge(for bridge: TorBridge) -> some View {
         switch bridge.lastStatus {
         case .testing:
-            ProgressView().controlSize(.mini).tint(torPurple)
+            ProgressView().controlSize(.mini).tint(blueAccent)
         case .online:
             let ms = bridge.latencyMs ?? 0
-            let color: Color = ms < 160 ? onlineGreen : (ms < 350 ? Color(hex: "FF9500") : Color(hex: "FF6B35"))
+            let color: Color = ms < 160 ? greenOnline : (ms < 350 ? amberWarn : Color(hex: "FF6B35"))
             let bars = ms < 160 ? 3 : (ms < 350 ? 2 : 1)
             HStack(spacing: 4) {
                 HStack(alignment: .bottom, spacing: 1.5) {
@@ -570,8 +554,8 @@ struct BridgesView: View {
             }
         case .offline:
             Text(L10n.t("офф", "off"))
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(Color(hex: "FF3B30"))
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(redOff)
         case .untested:
             Text("—")
                 .font(.system(size: 11.5))
@@ -581,8 +565,8 @@ struct BridgesView: View {
 
     private func transportColor(_ t: BridgeTransport) -> Color {
         switch t {
-        case .obfs4: return torPurple
-        case .webtunnel: return Color(hex: "30B0C7")
+        case .obfs4: return blueAccent
+        case .webtunnel: return cyanAccent
         case .snowflake: return Color(hex: "5AC8FA")
         default: return Color(hex: "8E8E93")
         }
@@ -592,7 +576,7 @@ struct BridgesView: View {
         VStack(spacing: 8) {
             Image(systemName: "antenna.radiowaves.left.and.right.slash")
                 .font(.system(size: 28))
-                .foregroundStyle(torPurple.opacity(0.5))
+                .foregroundStyle(textSecondary.opacity(0.5))
             Text(L10n.t("В этом фильтре нет мостов", "No bridges in this filter"))
                 .font(ThemePalette.uiFont(14, weight: .medium))
                 .foregroundStyle(textSecondary)
@@ -602,7 +586,7 @@ struct BridgesView: View {
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(cardBg))
     }
 
-    // MARK: - Bottom Floating Tor Dock
+    // MARK: - Bottom Floating Liquid Glass Action Dock
 
     private var bottomDock: some View {
         HStack(spacing: 10) {
@@ -614,7 +598,7 @@ struct BridgesView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "plus")
                         .font(.system(size: 13.5, weight: .bold))
-                    Text(L10n.t("Свой", "Add"))
+                    Text(L10n.t("Свой мост", "Add"))
                         .font(ThemePalette.uiFont(14, weight: .semibold))
                 }
                 .foregroundStyle(textPrimary)
@@ -635,22 +619,14 @@ struct BridgesView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 13, weight: .semibold))
-                    Text(L10n.t("Подключить Tor (\(selectedTotalCount))", "Connect Tor (\(selectedTotalCount))"))
-                        .font(ThemePalette.uiFont(14, weight: .semibold))
+                    Text(L10n.t("Подключить (\(selectedTotalCount))", "Connect (\(selectedTotalCount))"))
+                        .font(ThemePalette.uiFont(14.5, weight: .semibold))
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
-                .background(
-                    Capsule().fill(
-                        LinearGradient(
-                            colors: [Color(hex: "9333EA"), Color(hex: "6D28D9")],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                )
-                .shadow(color: torPurpleDeep.opacity(0.38), radius: 8, y: 4)
+                .background(Capsule().fill(blueAccent))
+                .shadow(color: blueAccent.opacity(0.32), radius: 8, y: 4)
             }
             .buttonStyle(LiquidPressStyle())
         }
@@ -678,7 +654,7 @@ struct BridgesView: View {
                 } label: {
                     Label(L10n.t("Вставить из буфера", "Paste from clipboard"), systemImage: "doc.on.clipboard")
                         .font(ThemePalette.uiFont(14, weight: .medium))
-                        .foregroundStyle(torPurple)
+                        .foregroundStyle(blueAccent)
                 }
                 Spacer()
             }
@@ -699,7 +675,7 @@ struct BridgesView: View {
                         }
                     }
                     .fontWeight(.semibold)
-                    .foregroundStyle(torPurple)
+                    .foregroundStyle(greenOnline)
                 }
             }
         }
@@ -736,7 +712,7 @@ struct BridgesView: View {
                         Task { await bridgeStore.updateFromNetwork() }
                     }
                     .fontWeight(.semibold)
-                    .foregroundStyle(torPurple)
+                    .foregroundStyle(blueAccent)
                 }
             }
         }

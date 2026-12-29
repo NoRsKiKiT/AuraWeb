@@ -8,6 +8,8 @@ struct OnboardingView: View {
     private let totalSteps = 3
     @State private var step: Int = 0
     @State private var movingForward: Bool = true
+    @State private var haloPulse: Bool = false
+    @State private var slideReady: Bool = false
     @Namespace private var langPillNS
 
     private var isLight: Bool { settings.themeMode == .light }
@@ -19,8 +21,8 @@ struct OnboardingView: View {
 
     private var slideTransition: AnyTransition {
         .asymmetric(
-            insertion: .opacity.combined(with: .offset(x: movingForward ? 26 : -26)),
-            removal: .opacity.combined(with: .offset(x: movingForward ? -26 : 26))
+            insertion: .opacity.combined(with: .offset(x: movingForward ? 30 : -30)).combined(with: .scale(scale: 0.97)),
+            removal: .opacity.combined(with: .offset(x: movingForward ? -26 : 26)).combined(with: .scale(scale: 0.98))
         )
     }
 
@@ -46,7 +48,8 @@ struct OnboardingView: View {
                         ForEach(0..<totalSteps, id: \.self) { idx in
                             Capsule()
                                 .fill(idx == step ? primary : primary.opacity(idx < step ? 0.45 : 0.16))
-                                .frame(width: idx == step ? 28 : 8, height: 6)
+                                .frame(width: idx == step ? 30 : 8, height: 6)
+                                .shadow(color: idx == step ? stepGlowColor.opacity(0.45) : .clear, radius: 5, y: 0)
                                 .onTapGesture {
                                     guard idx != step else { return }
                                     Haptics.selection()
@@ -59,12 +62,19 @@ struct OnboardingView: View {
                     Spacer()
 
                     if step < totalSteps - 1 {
-                        Button(L10n.t("Пропустить", "Skip")) {
+                        Button {
+                            Haptics.soft()
                             finish()
+                        } label: {
+                            Text(L10n.t("Пропустить", "Skip"))
+                                .font(ThemePalette.uiFont(14, weight: .medium))
+                                .foregroundStyle(secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(cardBg.opacity(0.75)))
+                                .lineLimit(1)
                         }
-                        .font(ThemePalette.uiFont(14, weight: .medium))
-                        .foregroundStyle(secondary)
-                        .lineLimit(1)
+                        .buttonStyle(LiquidPressStyle())
                     }
                 }
                 .padding(.horizontal, 20)
@@ -105,8 +115,8 @@ struct OnboardingView: View {
                     }
 
                     Button {
-                        Haptics.medium()
                         if step < totalSteps - 1 {
+                            Haptics.medium()
                             go(to: step + 1)
                         } else {
                             finish()
@@ -118,13 +128,16 @@ struct OnboardingView: View {
                                  : L10n.t("Открыть Aura Web", "Start Aura Web"))
                                 .font(ThemePalette.uiFont(isShort ? 15.5 : 16, weight: .bold))
                                 .lineLimit(1)
+                                .contentTransition(.opacity)
                             Image(systemName: step < totalSteps - 1 ? "arrow.right" : "checkmark")
                                 .font(.system(size: 14, weight: .bold))
+                                .contentTransition(.symbolEffect(.replace))
                         }
                         .foregroundStyle(isLight ? .white : .black)
                         .frame(maxWidth: .infinity)
                         .frame(height: isShort ? 48 : 52)
                         .background(Capsule().fill(isLight ? Color.black : Color.white))
+                        .shadow(color: stepGlowColor.opacity(isLight ? 0.16 : 0.24), radius: 14, y: 6)
                     }
                     .buttonStyle(LiquidPressStyle())
                 }
@@ -138,11 +151,12 @@ struct OnboardingView: View {
                 ZStack {
                     bg
                     RadialGradient(
-                        colors: [stepGlowColor.opacity(isLight ? 0.16 : 0.24), .clear],
-                        center: UnitPoint(x: 0.5, y: 0.24),
-                        startRadius: 16,
-                        endRadius: min(w, h) * 0.75
+                        colors: [stepGlowColor.opacity(isLight ? 0.18 : 0.28), .clear],
+                        center: UnitPoint(x: 0.5, y: 0.22),
+                        startRadius: 12,
+                        endRadius: min(w, h) * 0.76
                     )
+                    .animation(.easeInOut(duration: 0.45), value: stepGlowColor)
                 }
                 .frame(width: w, height: h)
                 .clipped()
@@ -152,25 +166,56 @@ struct OnboardingView: View {
         .preferredColorScheme(ThemePalette.colorScheme)
         .onAppear {
             tor.refreshVPNStatus()
+            if !settings.reducedMotionOverride {
+                withAnimation(.easeInOut(duration: 2.6).repeatForever(autoreverses: true)) {
+                    haloPulse = true
+                }
+            }
+            triggerSlideReveal()
         }
     }
 
     // MARK: - Slide 1: Welcome & Language
 
     private func welcomeSlide(isShort: Bool) -> some View {
-        VStack(spacing: isShort ? 14 : 20) {
-            Spacer(minLength: 4)
+        let iconSize: CGFloat = isShort ? 74 : 92
+        return VStack(spacing: isShort ? 13 : 19) {
+            Spacer(minLength: 2)
 
-            Image(settings.selectedAppIcon.previewAsset)
-                .resizable()
-                .interpolation(.medium)
-                .scaledToFill()
-                .frame(width: isShort ? 74 : 88, height: isShort ? 74 : 88)
-                .clipShape(RoundedRectangle(cornerRadius: isShort ? 18 : 21, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: isShort ? 18 : 21, style: .continuous)
-                        .strokeBorder(ThemePalette.hairline(), lineWidth: 0.8)
-                )
+            ZStack {
+                if !settings.reducedMotionOverride {
+                    Circle()
+                        .fill(stepGlowColor.opacity(isLight ? 0.12 : 0.22))
+                        .frame(width: iconSize + 44, height: iconSize + 44)
+                        .scaleEffect(haloPulse ? 1.12 : 0.90)
+                        .opacity(haloPulse ? 0.35 : 0.75)
+                    Circle()
+                        .strokeBorder(
+                            AngularGradient(
+                                colors: [Color(hex: "0A84FF"), Color(hex: "34C759"), Color(hex: "A78BFA"), Color(hex: "0A84FF")],
+                                center: .center
+                            ),
+                            lineWidth: 1.5
+                        )
+                        .frame(width: iconSize + 20, height: iconSize + 20)
+                        .scaleEffect(haloPulse ? 1.04 : 0.96)
+                        .opacity(haloPulse ? 0.80 : 0.40)
+                }
+                Image(settings.selectedAppIcon.previewAsset)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+                    .frame(width: iconSize, height: iconSize)
+                    .clipShape(RoundedRectangle(cornerRadius: isShort ? 18 : 22, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: isShort ? 18 : 22, style: .continuous)
+                            .strokeBorder(Color.white.opacity(isLight ? 0.35 : 0.22), lineWidth: 1.0)
+                    )
+                    .shadow(color: stepGlowColor.opacity(isLight ? 0.22 : 0.42), radius: 18, y: 8)
+            }
+            .scaleEffect(slideReady ? 1.0 : 0.86)
+            .opacity(slideReady ? 1.0 : 0.0)
+            .animation(settings.reducedMotionOverride ? .easeOut(duration: 0.14) : .spring(response: 0.46, dampingFraction: 0.78), value: slideReady)
 
             VStack(spacing: 6) {
                 Text("Aura Web")
@@ -188,6 +233,9 @@ struct OnboardingView: View {
                 .minimumScaleFactor(0.88)
                 .padding(.horizontal, 12)
             }
+            .offset(y: slideReady ? 0 : 12)
+            .opacity(slideReady ? 1.0 : 0.0)
+            .animation(settings.reducedMotionOverride ? .easeOut(duration: 0.14) : .spring(response: 0.46, dampingFraction: 0.84).delay(0.05), value: slideReady)
 
             VStack(spacing: 0) {
                 featureRow("checkmark.shield.fill", Color(hex: "34C759"),
@@ -206,8 +254,11 @@ struct OnboardingView: View {
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
             .padding(.horizontal, 20)
+            .offset(y: slideReady ? 0 : 18)
+            .opacity(slideReady ? 1.0 : 0.0)
+            .animation(settings.reducedMotionOverride ? .easeOut(duration: 0.14) : .spring(response: 0.48, dampingFraction: 0.86).delay(0.11), value: slideReady)
 
-            // Smooth Language Pill Switcher (fixed height so Capsule never expands vertically)
+            // Smooth Language Pill Switcher
             HStack(spacing: 4) {
                 ForEach(AppLanguage.allCases) { lang in
                     let active = settings.language == lang
@@ -241,8 +292,11 @@ struct OnboardingView: View {
             .background(Capsule().fill(cardBg))
             .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
             .padding(.horizontal, 20)
+            .offset(y: slideReady ? 0 : 20)
+            .opacity(slideReady ? 1.0 : 0.0)
+            .animation(settings.reducedMotionOverride ? .easeOut(duration: 0.14) : .spring(response: 0.50, dampingFraction: 0.86).delay(0.16), value: slideReady)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
         }
         .frame(maxWidth: .infinity)
     }
@@ -250,17 +304,28 @@ struct OnboardingView: View {
     // MARK: - Slide 2: Aura Block & Tor Mode
 
     private func shieldAndTorSlide(isShort: Bool) -> some View {
-        VStack(spacing: isShort ? 14 : 18) {
-            Spacer(minLength: 4)
+        VStack(spacing: isShort ? 13 : 18) {
+            Spacer(minLength: 2)
 
             ZStack {
+                if !settings.reducedMotionOverride {
+                    Circle()
+                        .fill(Color(hex: "34C759").opacity(0.14))
+                        .frame(width: isShort ? 78 : 92, height: isShort ? 78 : 92)
+                        .scaleEffect(haloPulse ? 1.12 : 0.90)
+                        .opacity(haloPulse ? 0.30 : 0.72)
+                }
                 Circle()
-                    .fill(Color(hex: "34C759").opacity(0.16))
-                    .frame(width: isShort ? 58 : 66, height: isShort ? 58 : 66)
+                    .fill(Color(hex: "34C759").opacity(0.18))
+                    .frame(width: isShort ? 58 : 68, height: isShort ? 58 : 68)
                 Image(systemName: "shield.lefthalf.filled")
                     .font(.system(size: isShort ? 26 : 30, weight: .semibold))
                     .foregroundStyle(Color(hex: "34C759"))
+                    .symbolEffect(.pulse.byLayer, options: .repeating, isActive: !settings.reducedMotionOverride)
             }
+            .scaleEffect(slideReady ? 1.0 : 0.86)
+            .opacity(slideReady ? 1.0 : 0.0)
+            .animation(settings.reducedMotionOverride ? .easeOut(duration: 0.14) : .spring(response: 0.44, dampingFraction: 0.78), value: slideReady)
 
             VStack(spacing: 5) {
                 Text(L10n.t("Защита и Tor", "Shield & Tor"))
@@ -272,6 +337,9 @@ struct OnboardingView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.86)
             }
+            .offset(y: slideReady ? 0 : 12)
+            .opacity(slideReady ? 1.0 : 0.0)
+            .animation(settings.reducedMotionOverride ? .easeOut(duration: 0.14) : .spring(response: 0.45, dampingFraction: 0.85).delay(0.05), value: slideReady)
 
             VStack(spacing: 0) {
                 Toggle(isOn: Binding(
@@ -294,7 +362,10 @@ struct OnboardingView: View {
 
                 Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
 
-                Toggle(isOn: $settings.autoConnectTor) {
+                Toggle(isOn: Binding(
+                    get: { settings.autoConnectTor },
+                    set: { settings.autoConnectTor = $0; Haptics.selection() }
+                )) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.t("Запускать Tor при старте", "Connect Tor on launch"))
                             .font(ThemePalette.uiFont(15, weight: .semibold))
@@ -315,13 +386,16 @@ struct OnboardingView: View {
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
             .padding(.horizontal, 20)
+            .offset(y: slideReady ? 0 : 16)
+            .opacity(slideReady ? 1.0 : 0.0)
+            .animation(settings.reducedMotionOverride ? .easeOut(duration: 0.14) : .spring(response: 0.46, dampingFraction: 0.86).delay(0.10), value: slideReady)
 
             // 2x2 Compact Tor Mode Selector
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach([TorMode.auto, .vpnDirect, .bridges, .snowflake]) { mode in
                     let active = settings.torMode == mode
                     Button {
-                        Haptics.selection()
+                        Haptics.medium()
                         withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
                             settings.torMode = mode
                         }
@@ -336,19 +410,28 @@ struct OnboardingView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                             Spacer(minLength: 0)
+                            if active {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.white.opacity(0.92))
+                            }
                         }
                         .padding(.horizontal, 13)
                         .padding(.vertical, isShort ? 12 : 14)
                         .frame(maxWidth: .infinity)
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(active ? Color(hex: "0A84FF") : cardBg))
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(active ? .clear : ThemePalette.hairline(), lineWidth: 0.6))
+                        .shadow(color: active ? Color(hex: "0A84FF").opacity(0.32) : .clear, radius: 10, y: 4)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LiquidPressStyle())
                 }
             }
             .padding(.horizontal, 20)
+            .offset(y: slideReady ? 0 : 18)
+            .opacity(slideReady ? 1.0 : 0.0)
+            .animation(settings.reducedMotionOverride ? .easeOut(duration: 0.14) : .spring(response: 0.48, dampingFraction: 0.86).delay(0.15), value: slideReady)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
         }
         .frame(maxWidth: .infinity)
     }
@@ -356,8 +439,8 @@ struct OnboardingView: View {
     // MARK: - Slide 3: Appearance & Ready
 
     private func appearanceSlide(isShort: Bool) -> some View {
-        VStack(spacing: isShort ? 14 : 18) {
-            Spacer(minLength: 4)
+        VStack(spacing: isShort ? 13 : 17) {
+            Spacer(minLength: 2)
 
             VStack(spacing: 5) {
                 Text(L10n.t("Оформление и старт", "Style & Ready"))
@@ -370,6 +453,9 @@ struct OnboardingView: View {
                     .lineLimit(2)
                     .padding(.horizontal, 16)
             }
+            .offset(y: slideReady ? 0 : 12)
+            .opacity(slideReady ? 1.0 : 0.0)
+            .animation(settings.reducedMotionOverride ? .easeOut(duration: 0.14) : .spring(response: 0.44, dampingFraction: 0.84), value: slideReady)
 
             // 3 Visual Theme Cards
             HStack(spacing: 10) {
@@ -387,14 +473,18 @@ struct OnboardingView: View {
                             ZStack {
                                 RoundedRectangle(cornerRadius: 13, style: .continuous)
                                     .fill(fillCol)
-                                    .frame(height: isShort ? 58 : 70)
+                                    .frame(height: isShort ? 58 : 72)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                            .strokeBorder(active ? accent : Color.primary.opacity(0.14), lineWidth: active ? 2 : 0.7)
+                                            .strokeBorder(active ? accent : Color.primary.opacity(0.14), lineWidth: active ? 2.2 : 0.7)
                                     )
+                                    .shadow(color: active ? accent.opacity(0.30) : .clear, radius: 10, y: 4)
                                 VStack(spacing: 4) {
                                     RoundedRectangle(cornerRadius: 2).fill(fgCol.opacity(0.8)).frame(width: 30, height: 4)
                                     RoundedRectangle(cornerRadius: 2).fill(fgCol.opacity(0.35)).frame(width: 22, height: 3)
+                                    Image(systemName: mode.systemImage)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(active ? accent : fgCol.opacity(0.55))
                                 }
                             }
                             Text(mode.title)
@@ -403,36 +493,53 @@ struct OnboardingView: View {
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
+                        .scaleEffect(active ? 1.02 : 0.98)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LiquidPressStyle())
                 }
             }
             .padding(.horizontal, 20)
+            .offset(y: slideReady ? 0 : 14)
+            .opacity(slideReady ? 1.0 : 0.0)
+            .animation(settings.reducedMotionOverride ? .easeOut(duration: 0.14) : .spring(response: 0.46, dampingFraction: 0.85).delay(0.06), value: slideReady)
 
             // Accent Color Dots
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 ForEach(AppAccentPalette.allCases) { pal in
                     let active = settings.accentPalette == pal
                     Button {
                         Haptics.selection()
-                        settings.accentPalette = pal
+                        withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
+                            settings.accentPalette = pal
+                        }
                     } label: {
-                        Circle()
-                            .fill(pal.color)
-                            .frame(width: 28, height: 28)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(primary, lineWidth: active ? 2.5 : 0)
-                                    .padding(-3)
-                            )
+                        ZStack {
+                            Circle()
+                                .fill(pal.color)
+                                .frame(width: isShort ? 26 : 28, height: isShort ? 26 : 28)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(primary, lineWidth: active ? 2.4 : 0)
+                                        .padding(-3)
+                                )
+                            if active {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10, weight: .black))
+                                    .foregroundStyle((pal == .titanium || pal == .amber) ? .black : .white)
+                            }
+                        }
+                        .scaleEffect(active ? 1.08 : 1.0)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LiquidPressStyle())
                 }
             }
             .padding(.vertical, 10)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .background(Capsule().fill(cardBg))
             .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+            .offset(y: slideReady ? 0 : 16)
+            .opacity(slideReady ? 1.0 : 0.0)
+            .animation(settings.reducedMotionOverride ? .easeOut(duration: 0.14) : .spring(response: 0.48, dampingFraction: 0.85).delay(0.11), value: slideReady)
 
             // Quick Security & Search Summary
             VStack(spacing: 0) {
@@ -451,8 +558,11 @@ struct OnboardingView: View {
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
             .padding(.horizontal, 20)
+            .offset(y: slideReady ? 0 : 18)
+            .opacity(slideReady ? 1.0 : 0.0)
+            .animation(settings.reducedMotionOverride ? .easeOut(duration: 0.14) : .spring(response: 0.50, dampingFraction: 0.86).delay(0.16), value: slideReady)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
         }
         .frame(maxWidth: .infinity)
     }
@@ -494,11 +604,22 @@ struct OnboardingView: View {
         .padding(.vertical, 10)
     }
 
+    private func triggerSlideReveal() {
+        slideReady = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
+            slideReady = true
+        }
+    }
+
     private func go(to next: Int) {
         let clamped = max(0, min(totalSteps - 1, next))
         movingForward = clamped >= step
+        slideReady = false
         withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
             step = clamped
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+            slideReady = true
         }
     }
 

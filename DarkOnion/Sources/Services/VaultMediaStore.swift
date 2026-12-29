@@ -380,20 +380,20 @@ struct VaultMediaStorageView: View {
 
     var body: some View {
         Group {
-            if settings.vaultFaceIDEnabled && !isLocallyUnlocked && !vaultAuth.isUnlocked {
+            if settings.vaultFaceIDEnabled && !isLocallyUnlocked {
                 lockGateView
             } else {
                 storageContentView
             }
         }
         .background(bg.ignoresSafeArea())
-        .navigationTitle(L10n.t("Локальное хранилище", "Local Storage"))
+        .navigationTitle(L10n.t("Приватная папка", "Private Folder"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            if !settings.vaultFaceIDEnabled || vaultAuth.isUnlocked {
+            if !settings.vaultFaceIDEnabled {
                 isLocallyUnlocked = true
-            } else {
-                let ok = await vaultAuth.authenticate(reason: L10n.t("Доступ к локальному хранилищу", "Unlock local storage"))
+            } else if !isLocallyUnlocked {
+                let ok = await vaultAuth.authenticateLocalStorage()
                 isLocallyUnlocked = ok
             }
         }
@@ -448,7 +448,7 @@ struct VaultMediaStorageView: View {
                 .foregroundStyle(secondary)
             Button {
                 Task {
-                    let ok = await vaultAuth.authenticate(reason: L10n.t("Доступ к локальному хранилищу", "Unlock local storage"))
+                    let ok = await vaultAuth.authenticateLocalStorage()
                     isLocallyUnlocked = ok
                 }
             } label: {

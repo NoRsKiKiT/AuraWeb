@@ -48,13 +48,13 @@ struct SettingsView: View {
     }
 
     private enum SettingsRoute: Hashable {
-        case general, privacy, passwords, vault, mediaVault, personalization, downloads, history, archive, about
+        case general, privacy, passwords, mediaVault, personalization, downloads, history, archive, about
     }
 
     var body: some View {
         NavigationStack {
             List {
-                // Flagship Aura Web Hero Banner (replaces flat photo-5.jpg header)
+                // Flagship Aura Web Hero Banner
                 Section {
                     grandHeroCard
                         .listRowBackground(Color.clear)
@@ -100,7 +100,7 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
                 }
 
-                // 2. Privacy & Security (Safari + Brave style, Aura Block!)
+                // 2. Privacy & Security (Private Folder goes DIRECTLY to Face ID -> Local Media Storage!)
                 Section {
                     NavigationLink(value: SettingsRoute.privacy) {
                         compactRow("hand.raised.fill", Color(hex: "007AFF"),
@@ -115,10 +115,11 @@ struct SettingsView: View {
                     }
                     .listRowBackground(rowBg)
 
-                    NavigationLink(value: SettingsRoute.vault) {
+                    NavigationLink(value: SettingsRoute.mediaVault) {
                         compactRow("faceid", Color(hex: "34C759"),
                                    settings.neutralVaultLabel,
-                                   settings.vaultFaceIDEnabled ? "Face ID" : L10n.t("Открыто", "Open"), showChevron: false)
+                                   vaultMedia.items.isEmpty ? "Face ID" : "\(vaultMedia.photoCount) ф • \(vaultMedia.videoCount) в",
+                                   showChevron: false)
                     }
                     .listRowBackground(rowBg)
                 }
@@ -192,8 +193,7 @@ struct SettingsView: View {
                 case .general: generalSettingsSubmenu
                 case .privacy: PrivacySettingsView(settings: settings, browser: browser)
                 case .passwords: PasswordManagerView(settings: settings, isEmbedded: true)
-                case .vault: vaultSettingsSubmenu
-                case .mediaVault: VaultMediaStorageView(mediaStore: VaultMediaStore.shared, settings: settings)
+                case .mediaVault: VaultMediaStorageView(mediaStore: vaultMedia, settings: settings)
                 case .personalization: PersonalizationView(settings: settings)
                 case .downloads: DownloadsView(settings: settings, isEmbedded: true)
                 case .history: HistoryView(store: browser, settings: settings, isEmbedded: true)
@@ -211,7 +211,7 @@ struct SettingsView: View {
             .sheet(isPresented: $showTorModal) { TorControlSheet(tor: tor, bridgeStore: bridgeStore, settings: settings, browser: browser) }
             .sheet(isPresented: $showBridgesModal) {
                 BridgesView(bridgeStore: bridgeStore, tor: tor, settings: settings)
-                    .presentationDetents([.fraction(0.62), .large])
+                    .presentationDetents([.fraction(0.68), .large])
                     .presentationDragIndicator(.visible)
                     .presentationCornerRadius(28)
             }
@@ -228,13 +228,14 @@ struct SettingsView: View {
                 .preferredColorScheme(ThemePalette.colorScheme)
             }
             .task {
-                // Non-blocking check so Settings opens instantaneously and badge lights up automatically
+                // Defer network check well past the sheet presentation animation so Settings opens smoothly
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled else { return }
                 let shouldCheck: Bool = {
                     guard let last = updateChecker.lastCheckedAt else { return true }
-                    return Date().timeIntervalSince(last) > 60
+                    return Date().timeIntervalSince(last) > 300
                 }()
                 if shouldCheck && updateChecker.state != .checking {
-                    try? await Task.sleep(nanoseconds: 250_000_000)
                     await updateChecker.checkForUpdates(useTorProxy: settings.updateCheckViaTor)
                 }
             }
@@ -579,73 +580,6 @@ struct SettingsView: View {
         .scrollContentBackground(.hidden)
         .background(bg.ignoresSafeArea())
         .navigationTitle(L10n.t("Основные", "General"))
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    // MARK: - Vault Submenu
-
-    private var vaultSettingsSubmenu: some View {
-        Form {
-            Section(L10n.t("Локальное хранилище (Фото и Видео)", "Local Media Storage")) {
-                NavigationLink(value: SettingsRoute.mediaVault) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 12) {
-                            TelegramSquircleIcon(symbol: "lock.rectangle.stack.fill", colors: [Color(hex: "AF52DE")], size: 34)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(L10n.t("Открыть хранилище", "Open Media Storage"))
-                                    .font(ThemePalette.uiFont(15.5, weight: .semibold))
-                                    .foregroundStyle(textPrimary)
-                                Text(L10n.t("Группы «Фото» и «Видео» со своими тегами • Face ID", "Photo & Video groups with custom tags • Face ID"))
-                                    .font(ThemePalette.uiFont(11.5))
-                                    .foregroundStyle(textSecondary)
-                            }
-                        }
-                        HStack(spacing: 8) {
-                            heroMiniChip(symbol: "photo.fill", text: "\(vaultMedia.photoCount) \(L10n.t("фото", "photos"))", color: Color(hex: "0A84FF"))
-                            heroMiniChip(symbol: "video.fill", text: "\(vaultMedia.videoCount) \(L10n.t("видео", "videos"))", color: Color(hex: "AF52DE"))
-                            heroMiniChip(symbol: "lock.fill", text: vaultMedia.formattedTotalSize(), color: Color(hex: "34C759"))
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                .listRowBackground(rowBg)
-            }
-
-            Section(L10n.t("Защита папки", "Folder Protection")) {
-                TextField(L10n.t("Название", "Name"), text: $settings.vaultName)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Face ID / Код-пароль", "Face ID / Passcode"), isOn: $settings.vaultFaceIDEnabled)
-                    .listRowBackground(rowBg)
-                Picker(L10n.t("Автоблокировка", "Auto-lock"), selection: $settings.vaultAutoLockTimeout) {
-                    ForEach(AutoLockTimeout.allCases) { t in Text(t.title).tag(t) }
-                }
-                .listRowBackground(rowBg)
-                Toggle(L10n.t("Скрывать экран при сворачивании", "Blur in App Switcher"), isOn: $settings.appSwitcherPrivacyBlur)
-                    .listRowBackground(rowBg)
-            }
-            Section(L10n.t("Отображение", "Layout")) {
-                Picker(L10n.t("Вид вкладок", "Layout"), selection: $settings.vaultViewStyle) {
-                    ForEach(VaultViewStyle.allCases) { v in Text(v.title).tag(v) }
-                }
-                .listRowBackground(rowBg)
-                Toggle(L10n.t("Сохранять входы и главы", "Persist logins & chapters"), isOn: $settings.vaultPersistCookies)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Размывать миниатюры", "Blur previews"), isOn: $settings.vaultBlurPreviews)
-                    .listRowBackground(rowBg)
-            }
-            Section {
-                Button(L10n.t("Очистить cookies папки", "Clear folder cookies"), role: .destructive) {
-                    Task { await browser.wipeVaultCookiesOnly() }
-                }
-                .listRowBackground(rowBg)
-            }
-        }
-        .listSectionSpacing(.compact)
-        .scrollContentBackground(.hidden)
-        .background(bg.ignoresSafeArea())
-        .navigationTitle(settings.neutralVaultLabel)
         .navigationBarTitleDisplayMode(.inline)
     }
 

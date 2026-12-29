@@ -168,7 +168,7 @@ struct RootBrowserView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                let needsWallpaper = (store.activeTab?.url == nil) || store.showSettings || store.showTabsOverview || !settings.hasCompletedOnboarding
+                let needsWallpaper = (store.activeTab?.url == nil) || store.showTabsOverview || !settings.hasCompletedOnboarding
                 if needsWallpaper {
                     WallpaperBackdrop(settings: settings)
                 } else {
@@ -180,7 +180,7 @@ struct RootBrowserView: View {
         .sheet(isPresented: $store.showTorSheet) { TorControlSheet(tor: tor, bridgeStore: bridgeStore, settings: settings, browser: store) }
         .sheet(isPresented: $store.showBridgesSheet) {
             BridgesView(bridgeStore: bridgeStore, tor: tor, settings: settings)
-                .presentationDetents([.fraction(0.62), .large])
+                .presentationDetents([.fraction(0.68), .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
@@ -189,12 +189,6 @@ struct RootBrowserView: View {
         .sheet(isPresented: $store.showSettings) { SettingsView(settings: settings, tor: tor, bridgeStore: bridgeStore, browser: store) }
         .sheet(isPresented: $store.showAddFavoriteSheet) { AddFavoriteSheet(store: store, settings: settings) }
         .sheet(isPresented: $store.showBookmarksSheet) { BookmarksManagerView(store: store, settings: settings) }
-        .sheet(isPresented: $store.showPageMenu) {
-            PageMenuSheet(store: store, tor: tor, settings: settings)
-                .presentationDetents([.fraction(0.56), .large])
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(26)
-        }
         .sheet(isPresented: $store.showPerSiteSheet) {
             PerSiteSettingsSheet(host: store.activeTab?.url?.host ?? "", settings: settings, store: store)
         }

@@ -58,6 +58,12 @@ struct DarkOnionApp: App {
                 if settings.hasCompletedOnboarding && settings.autoConnectTor && tor.phase == .disconnected {
                     tor.connect()
                 }
+                // Pre-warm lightweight stores after first frame so tapping Settings opens instantaneously
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    _ = OfflineArchiveManager.shared
+                    _ = VaultMediaStore.shared
+                }
             }
             .onOpenURL { url in
                 handleIncomingURL(url)

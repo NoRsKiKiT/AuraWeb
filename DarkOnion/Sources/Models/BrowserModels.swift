@@ -1000,3 +1000,28 @@ enum OCRSourceLanguage: String, Codable, CaseIterable, Identifiable {
         }
     }
 }
+
+enum FavoriteIconShape: String, Codable, CaseIterable, Identifiable {
+    case squircle = "squircle"
+    case circle = "circle"
+    case softSquare = "soft_square"
+
+    var id: String { rawValue }
+
+    @MainActor
+    var title: String {
+        switch self {
+        case .squircle: return L10n.t("Сквиркл", "Squircle")
+        case .circle: return L10n.t("Круг", "Circle")
+        case .softSquare: return L10n.t("Квадрат", "Square")
+        }
+    }
+
+    func cornerRadius(for size: CGFloat) -> CGFloat {
+        switch self {
+        case .squircle: return size * 0.225
+        case .circle: return size * 0.5
+        case .softSquare: return size * 0.13
+        }
+    }
+}

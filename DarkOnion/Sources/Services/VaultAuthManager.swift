@@ -7,6 +7,7 @@ final class VaultAuthManager: ObservableObject {
     static let shared = VaultAuthManager()
 
     @Published private(set) var isUnlocked: Bool = false
+    @Published private(set) var isIncognitoUnlocked: Bool = false
     @Published var lastError: String?
     @Published var showPrivacyShield: Bool = false
 
@@ -16,6 +17,17 @@ final class VaultAuthManager: ObservableObject {
 
     func lock() {
         isUnlocked = false
+        isIncognitoUnlocked = false
+        lastError = nil
+    }
+
+    func lockVaultOnly() {
+        isUnlocked = false
+        lastError = nil
+    }
+
+    func lockIncognitoOnly() {
+        isIncognitoUnlocked = false
         lastError = nil
     }
 
@@ -58,9 +70,28 @@ final class VaultAuthManager: ObservableObject {
     }
 
     func authenticate(reason: String? = nil) async -> Bool {
+        let ok = await evaluateBiometry(reason: reason ?? L10n.t("Откройте приватную папку", "Unlock Private Folder"))
+        if ok {
+            isUnlocked = true
+        }
+        return ok
+    }
+
+    func authenticateIncognito() async -> Bool {
+        let ok = await evaluateBiometry(reason: L10n.t("Доступ к частным вкладкам", "Unlock Private Browsing"))
+        if ok {
+            isIncognitoUnlocked = true
+        }
+        return ok
+    }
+
+    func authenticateLocalStorage() async -> Bool {
+        await evaluateBiometry(reason: L10n.t("Доступ к локальному хранилищу", "Unlock local storage"))
+    }
+
+    private func evaluateBiometry(reason: String) async -> Bool {
         let settings = AppSettings.shared
         if !settings.vaultFaceIDEnabled {
-            isUnlocked = true
             return true
         }
 
@@ -75,15 +106,12 @@ final class VaultAuthManager: ObservableObject {
 
         guard context.canEvaluatePolicy(policy, error: &error) else {
             lastError = "На устройстве не настроен Face ID или код-пароль."
-            // Fail-closed: do not silently bypass when biometrics check explicitly fails unless user disables Face ID in Settings
             return false
         }
 
-        let prompt = reason ?? L10n.t("Откройте приватную папку", "Unlock Private Folder")
         do {
-            let success = try await context.evaluatePolicy(policy, localizedReason: prompt)
+            let success = try await context.evaluatePolicy(policy, localizedReason: reason)
             if success {
-                isUnlocked = true
                 lastError = nil
                 Haptics.success()
             }

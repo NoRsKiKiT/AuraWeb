@@ -16,6 +16,9 @@ struct TabsOverviewView: View {
     @State private var customTagName = ""
     @State private var isCardSwiping = false
     @State private var capsuleDragOffset: CGFloat = 0
+    @State private var isDraggingCapsule = false
+    @State private var dragHoverIndex: Int? = nil
+    @State private var movingRight = true
 
     private let scopeOrder: [TabScope] = [.incognito, .regular, .vault]
 
@@ -24,6 +27,15 @@ struct TabsOverviewView: View {
     private var secondary: Color { ThemePalette.secondaryText(highContrast: true) }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var surface: Color { ThemePalette.surface(mode: settings.themeMode) }
+
+    private var isScopeLocked: Bool {
+        guard settings.vaultFaceIDEnabled else { return false }
+        switch selectedScope {
+        case .incognito: return !vaultAuth.isIncognitoUnlocked
+        case .vault: return !vaultAuth.isUnlocked
+        case .regular: return false
+        }
+    }
 
     private var gridColumns: [GridItem] {
         [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
@@ -73,22 +85,35 @@ struct TabsOverviewView: View {
                     .padding(.horizontal, 18)
                     .padding(.top, 14)
 
-                if showSearchField && !(selectedScope == .vault && !vaultAuth.isUnlocked) {
+                if showSearchField && !isScopeLocked {
                     searchFieldBar
                         .padding(.horizontal, 16)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                // Content Area (18+ folder is now a clean Face ID website folder — media storage lives in Settings!)
-                if selectedScope == .vault && !vaultAuth.isUnlocked {
-                    vaultLockGateView
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    tabsScrollArea
+                // Animated Scope Pager (Private [Face ID] | Regular | 18+ [Face ID])
+                ZStack {
+                    Group {
+                        if isScopeLocked {
+                            scopeLockGateView(for: selectedScope)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            tabsScrollArea
+                        }
+                    }
+                    .id(selectedScope)
+                    .transition(
+                        .asymmetric(
+                            insertion: .offset(x: movingRight ? 54 : -54).combined(with: .opacity),
+                            removal: .offset(x: movingRight ? -54 : 54).combined(with: .opacity)
+                        )
+                    )
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
             }
 
-            // Safari iOS 27 Floating Bottom Dock matching photo-3.jpg: [+] | [Частный | N вкладок | 18+] | [✓]
+            // Safari iOS 27 Floating Bottom Dock matching photo-1.jpg: [+] | [Частный | N вкладок | 18+] | [✓]
             floatingBottomDock
                 .padding(.horizontal, 16)
                 .padding(.bottom, 14)
@@ -110,14 +135,20 @@ struct TabsOverviewView: View {
         }
         .onAppear {
             selectedScope = store.activeScope
-            if selectedScope == .vault && !vaultAuth.isUnlocked {
-                Task { await vaultAuth.authenticate() }
+            if settings.vaultFaceIDEnabled {
+                if selectedScope == .vault && !vaultAuth.isUnlocked {
+                    Task { await vaultAuth.authenticate() }
+                } else if selectedScope == .incognito && !vaultAuth.isIncognitoUnlocked {
+                    Task { await vaultAuth.authenticateIncognito() }
+                }
             }
         }
         .onDisappear {
-            // Auto-lock 18+ immediately whenever user leaves it or dismisses back to regular/incognito
             if store.activeScope != .vault {
-                vaultAuth.lock()
+                vaultAuth.lockVaultOnly()
+            }
+            if store.activeScope != .incognito {
+                vaultAuth.lockIncognitoOnly()
             }
         }
     }
@@ -127,25 +158,26 @@ struct TabsOverviewView: View {
     private var headerBar: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(selectedScope == .vault && !vaultAuth.isUnlocked ? settings.neutralVaultLabel : scopeTitle(selectedScope))
+                Text(scopeTitle(selectedScope))
                     .font(ThemePalette.uiFont(26, weight: .bold))
                     .foregroundStyle(primary)
-                let count = (selectedScope == .vault && !vaultAuth.isUnlocked) ? 0 : visibleTabs.count
-                if !(selectedScope == .vault && !vaultAuth.isUnlocked) {
-                    Text(L10n.t("\(count) вкл.", "\(count) tabs"))
-                        .font(ThemePalette.uiFont(12.5, weight: .medium))
-                        .foregroundStyle(secondary)
-                } else {
+                    .contentTransition(.opacity)
+                if isScopeLocked {
                     Text(L10n.t("Защищено \(vaultAuth.biometryLabel)", "Locked with \(vaultAuth.biometryLabel)"))
                         .font(ThemePalette.uiFont(12.5, weight: .medium))
                         .foregroundStyle(secondary)
+                } else {
+                    Text(L10n.t("\(visibleTabs.count) вкл.", "\(visibleTabs.count) tabs"))
+                        .font(ThemePalette.uiFont(12.5, weight: .medium))
+                        .foregroundStyle(secondary)
+                        .contentTransition(.numericText())
                 }
             }
 
             Spacer()
 
             HStack(spacing: 10) {
-                if !(selectedScope == .vault && !vaultAuth.isUnlocked) {
+                if !isScopeLocked {
                     Button {
                         Haptics.selection()
                         withAnimation(Motion.snappy()) { showSearchField.toggle() }
@@ -167,13 +199,16 @@ struct TabsOverviewView: View {
                             store.closeAllTabs(in: selectedScope)
                         }
                     }
-                    if selectedScope == .vault && vaultAuth.isUnlocked {
+                    if selectedScope == .vault && !isScopeLocked {
                         Button(L10n.t("Удалить дубликаты", "Remove Duplicates"), systemImage: "sparkles") {
                             store.removeDuplicateVaultTabs()
                         }
+                    }
+                    if (selectedScope == .vault || selectedScope == .incognito) && !isScopeLocked {
                         Divider()
                         Button(L10n.t("Заблокировать сейчас", "Lock Now"), systemImage: "lock.fill") {
-                            vaultAuth.lock()
+                            if selectedScope == .vault { vaultAuth.lockVaultOnly() }
+                            else { vaultAuth.lockIncognitoOnly() }
                             Haptics.light()
                         }
                     }
@@ -190,18 +225,27 @@ struct TabsOverviewView: View {
 
     private func switchScope(to target: TabScope) {
         guard target != selectedScope else { return }
+        let oldIdx = scopeOrder.firstIndex(of: selectedScope) ?? 1
+        let newIdx = scopeOrder.firstIndex(of: target) ?? 1
+        movingRight = newIdx > oldIdx
         Haptics.selection()
-        // Auto-lock immediately when leaving 18+!
         if selectedScope == .vault && target != .vault {
-            vaultAuth.lock()
+            vaultAuth.lockVaultOnly()
         }
-        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.28)) {
+        if selectedScope == .incognito && target != .incognito {
+            vaultAuth.lockIncognitoOnly()
+        }
+        withAnimation(.interactiveSpring(response: 0.34, dampingFraction: 0.84, blendDuration: 0.12)) {
             selectedScope = target
             vaultSearch = ""
             showSearchField = false
         }
-        if target == .vault && !vaultAuth.isUnlocked {
-            Task { await vaultAuth.authenticate() }
+        if settings.vaultFaceIDEnabled {
+            if target == .vault && !vaultAuth.isUnlocked {
+                Task { await vaultAuth.authenticate() }
+            } else if target == .incognito && !vaultAuth.isIncognitoUnlocked {
+                Task { await vaultAuth.authenticateIncognito() }
+            }
         }
     }
 
@@ -293,10 +337,11 @@ struct TabsOverviewView: View {
         .contentShape(Rectangle())
     }
 
-    // MARK: - Face ID Gate
+    // MARK: - Face ID Gate (Private Access & 18+)
 
-    private var vaultLockGateView: some View {
-        VStack(spacing: 18) {
+    private func scopeLockGateView(for scope: TabScope) -> some View {
+        let isPrivate = (scope == .incognito)
+        return VStack(spacing: 18) {
             ZStack {
                 Circle()
                     .fill(surface)
@@ -307,10 +352,10 @@ struct TabsOverviewView: View {
                     .foregroundStyle(primary)
             }
             VStack(spacing: 6) {
-                Text("18+")
+                Text(isPrivate ? L10n.t("Частный доступ", "Private Browsing") : "18+")
                     .font(ThemePalette.uiFont(22, weight: .bold))
                     .foregroundStyle(primary)
-                Text(L10n.t("Закрытая группа вкладок защищена \(vaultAuth.biometryLabel).", "This tab group is protected by \(vaultAuth.biometryLabel)."))
+                Text(L10n.t("Эта группа вкладок защищена \(vaultAuth.biometryLabel).", "This tab group is protected by \(vaultAuth.biometryLabel)."))
                     .font(ThemePalette.uiFont(13.5))
                     .foregroundStyle(secondary)
                     .multilineTextAlignment(.center)
@@ -324,7 +369,10 @@ struct TabsOverviewView: View {
                     .padding(.horizontal, 28)
             }
             Button {
-                Task { await vaultAuth.authenticate() }
+                Task {
+                    if isPrivate { _ = await vaultAuth.authenticateIncognito() }
+                    else { _ = await vaultAuth.authenticate() }
+                }
             } label: {
                 Label(L10n.t("Открыть через \(vaultAuth.biometryLabel)", "Unlock with \(vaultAuth.biometryLabel)"), systemImage: "lock.open.fill")
                     .font(ThemePalette.uiFont(15, weight: .semibold))
@@ -344,8 +392,11 @@ struct TabsOverviewView: View {
         HStack(spacing: 10) {
             // Left: New Tab (+)
             Button {
-                guard !(selectedScope == .vault && !vaultAuth.isUnlocked) else {
-                    Task { await vaultAuth.authenticate() }
+                if isScopeLocked {
+                    Task {
+                        if selectedScope == .incognito { _ = await vaultAuth.authenticateIncognito() }
+                        else { _ = await vaultAuth.authenticate() }
+                    }
                     return
                 }
                 Haptics.light()
@@ -371,12 +422,11 @@ struct TabsOverviewView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 50)
 
-            // Right: Blue Accent Done (✓) matching photo-3.jpg
+            // Right: Blue Accent Done (✓) matching photo-1.jpg
             Button {
                 Haptics.medium()
-                if store.activeScope != .vault {
-                    vaultAuth.lock()
-                }
+                if store.activeScope != .vault { vaultAuth.lockVaultOnly() }
+                if store.activeScope != .incognito { vaultAuth.lockIncognitoOnly() }
                 dismiss()
             } label: {
                 Image(systemName: "checkmark")
@@ -404,44 +454,54 @@ struct TabsOverviewView: View {
             let segW = innerW / 3.0
             let rawOffset = CGFloat(activeIdx) * segW + capsuleDragOffset
             let clampedOffset = min(max(0, rawOffset), segW * 2.0)
+            let rubberOffset: CGFloat = {
+                if rawOffset < 0 { return rawOffset * 0.12 }
+                if rawOffset > segW * 2.0 { return segW * 2.0 + (rawOffset - segW * 2.0) * 0.12 }
+                return rawOffset
+            }()
+            let highlightIdx = dragHoverIndex ?? activeIdx
 
             ZStack(alignment: .leading) {
                 LiquidGlassBackground(
                     shape: Capsule(),
                     tintOpacity: max(0.60, settings.glassOpacity),
                     interactive: false,
-                    specularStrength: 1.0
+                    specularStrength: isDraggingCapsule ? 1.25 : 1.0
                 )
 
-                // Sliding translucent active pill bubble matching photo-3.jpg
+                // Silky Liquid Glass sliding lens bubble matching photo-1.jpg
                 Capsule()
                     .fill(
                         isLight
-                            ? Color.black.opacity(0.10)
-                            : Color.white.opacity(0.22)
+                            ? Color.black.opacity(isDraggingCapsule ? 0.14 : 0.10)
+                            : Color.white.opacity(isDraggingCapsule ? 0.28 : 0.21)
                     )
                     .overlay(
                         Capsule()
                             .strokeBorder(
-                                isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.30),
-                                lineWidth: 0.7
+                                isLight ? Color.black.opacity(0.10) : Color.white.opacity(isDraggingCapsule ? 0.45 : 0.28),
+                                lineWidth: isDraggingCapsule ? 1.0 : 0.7
                             )
                     )
+                    .shadow(color: .black.opacity(isDraggingCapsule ? 0.24 : 0.10), radius: isDraggingCapsule ? 8 : 3, y: 2)
                     .frame(width: segW, height: geo.size.height - inset * 2)
-                    .offset(x: inset + clampedOffset)
+                    .scaleEffect(x: isDraggingCapsule ? 1.05 : 1.0, y: isDraggingCapsule ? 1.08 : 1.0)
+                    .offset(x: inset + rubberOffset)
+                    .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.80), value: isDraggingCapsule)
 
                 HStack(spacing: 0) {
-                    // LEFT: Частный доступ (Private / Incognito)
+                    // LEFT: Частный доступ (Private / Incognito — Face ID)
                     capsuleSegmentLabel(
                         title: L10n.t("Частный", "Private"),
-                        symbol: nil,
-                        isActive: selectedScope == .incognito,
+                        symbol: (settings.vaultFaceIDEnabled && !vaultAuth.isIncognitoUnlocked) ? "lock.fill" : nil,
+                        isActive: highlightIdx == 0,
                         width: segW
                     )
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.82)) {
                             capsuleDragOffset = 0
+                            dragHoverIndex = nil
                             switchScope(to: .incognito)
                         }
                     }
@@ -450,28 +510,30 @@ struct TabsOverviewView: View {
                     capsuleSegmentLabel(
                         title: russianTabsCountLabel(regularCount),
                         symbol: nil,
-                        isActive: selectedScope == .regular,
+                        isActive: highlightIdx == 1,
                         width: segW
                     )
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.82)) {
                             capsuleDragOffset = 0
+                            dragHoverIndex = nil
                             switchScope(to: .regular)
                         }
                     }
 
-                    // RIGHT: 18+ Protected Folder
+                    // RIGHT: 18+ Protected Folder (Face ID)
                     capsuleSegmentLabel(
                         title: "18+",
-                        symbol: vaultAuth.isUnlocked ? "lock.open.fill" : "lock.fill",
-                        isActive: selectedScope == .vault,
+                        symbol: (settings.vaultFaceIDEnabled && !vaultAuth.isUnlocked) ? "lock.fill" : nil,
+                        isActive: highlightIdx == 2,
                         width: segW
                     )
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.82)) {
                             capsuleDragOffset = 0
+                            dragHoverIndex = nil
                             switchScope(to: .vault)
                         }
                     }
@@ -480,15 +542,26 @@ struct TabsOverviewView: View {
             }
             .contentShape(Capsule())
             .gesture(
-                DragGesture(minimumDistance: 6)
+                DragGesture(minimumDistance: 5)
                     .onChanged { value in
+                        if !isDraggingCapsule {
+                            isDraggingCapsule = true
+                            Haptics.soft()
+                        }
                         capsuleDragOffset = value.translation.width
+                        let candidate = min(2, max(0, Int((clampedOffset / segW).rounded())))
+                        if candidate != (dragHoverIndex ?? activeIdx) {
+                            dragHoverIndex = candidate
+                            Haptics.selection()
+                        }
                     }
                     .onEnded { value in
-                        let predictedX = CGFloat(activeIdx) * segW + value.translation.width + (value.predictedEndTranslation.width - value.translation.width) * 0.28
+                        let predictedX = CGFloat(activeIdx) * segW + value.translation.width + (value.predictedEndTranslation.width - value.translation.width) * 0.25
                         let targetIdx = min(2, max(0, Int((predictedX / segW).rounded())))
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.80)) {
+                            isDraggingCapsule = false
                             capsuleDragOffset = 0
+                            dragHoverIndex = nil
                             switchScope(to: scopeOrder[targetIdx])
                         }
                     }
@@ -500,14 +573,16 @@ struct TabsOverviewView: View {
         HStack(spacing: 3.5) {
             if let symbol {
                 Image(systemName: symbol)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
             }
             Text(title)
-                .font(ThemePalette.uiFont(isActive ? 12.2 : 11.6, weight: isActive ? .bold : .medium))
+                .font(ThemePalette.uiFont(isActive ? 12.2 : 11.4, weight: isActive ? .bold : .medium))
                 .lineLimit(1)
-                .minimumScaleFactor(0.70)
+                .minimumScaleFactor(0.68)
         }
-        .foregroundStyle(isActive ? primary : primary.opacity(0.60))
+        .foregroundStyle(isActive ? primary : primary.opacity(0.58))
+        .scaleEffect(isActive ? 1.03 : 0.96)
+        .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.82), value: isActive)
         .frame(width: width)
         .frame(maxHeight: .infinity)
     }

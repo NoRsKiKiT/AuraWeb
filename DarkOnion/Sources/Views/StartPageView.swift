@@ -51,31 +51,44 @@ struct StartPageView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: metrics.isCompact ? 24 : 30) {
-                HStack(alignment: .center) {
-                    Text(settings.effectiveDisguiseLabel)
-                        .font(ThemePalette.uiFont(metrics.titleFontSize, weight: .bold))
-                        .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText))
-                        .tracking(-0.6)
-
-                    Spacer()
-
-                    Button {
-                        Haptics.light(); store.showSettings = true
-                    } label: {
-                        ZStack {
-                            LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity * 0.85, interactive: true, specularStrength: 0.9)
-                            Image(systemName: "gearshape")
-                                .font(.system(size: 18, weight: .medium))
-                                .foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.9))
-                        }
-                        .frame(width: 40, height: 40)
+                ZStack {
+                    if settings.homeHeaderCentered {
+                        Text(settings.effectiveDisguiseLabel)
+                            .font(ThemePalette.uiFont(metrics.titleFontSize, weight: .bold))
+                            .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText))
+                            .tracking(-0.6)
+                            .lineLimit(1)
+                            .padding(.horizontal, 52)
                     }
-                    .buttonStyle(LiquidPressStyle())
-                    .contextMenu {
-                        Button(L10n.t("Управление Tor", "Tor Control"), systemImage: "shield.lefthalf.filled") { onOpenTorSheet() }
-                        Button(L10n.t("Новая цепочка", "New Circuit"), systemImage: "arrow.triangle.2.circlepath") { tor.requestNewCircuit() }
-                        Button(L10n.t("Оффлайн-архив", "Offline Archive"), systemImage: "tray.full") { store.showOfflineArchive = true }
-                        Button(L10n.t("Мосты и пинг", "Bridges & Ping"), systemImage: "antenna.radiowaves.left.and.right") { store.showBridgesSheet = true }
+                    HStack(alignment: .center) {
+                        if !settings.homeHeaderCentered {
+                            Text(settings.effectiveDisguiseLabel)
+                                .font(ThemePalette.uiFont(metrics.titleFontSize, weight: .bold))
+                                .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText))
+                                .tracking(-0.6)
+                                .lineLimit(1)
+                        }
+
+                        Spacer()
+
+                        Button {
+                            Haptics.light(); store.showSettings = true
+                        } label: {
+                            ZStack {
+                                LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity * 0.85, interactive: true, specularStrength: 0.9)
+                                Image(systemName: "gearshape")
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.9))
+                            }
+                            .frame(width: 40, height: 40)
+                        }
+                        .buttonStyle(LiquidPressStyle())
+                        .contextMenu {
+                            Button(L10n.t("Управление Tor", "Tor Control"), systemImage: "shield.lefthalf.filled") { onOpenTorSheet() }
+                            Button(L10n.t("Новая цепочка", "New Circuit"), systemImage: "arrow.triangle.2.circlepath") { tor.requestNewCircuit() }
+                            Button(L10n.t("Оффлайн-архив", "Offline Archive"), systemImage: "tray.full") { store.showOfflineArchive = true }
+                            Button(L10n.t("Мосты и пинг", "Bridges & Ping"), systemImage: "antenna.radiowaves.left.and.right") { store.showBridgesSheet = true }
+                        }
                     }
                 }
                 .padding(.top, metrics.isCompact ? 10 : 18)
@@ -85,7 +98,7 @@ struct StartPageView: View {
                     store.triggerPanicAction()
                 }
 
-                // Избранное (4-column borderless Safari grid)
+                // Избранное (adaptive Safari grid)
                 VStack(alignment: .leading, spacing: 16) {
                     Button { Haptics.selection(); store.showBookmarksSheet = true } label: {
                         HStack(spacing: 5) {
@@ -101,18 +114,20 @@ struct StartPageView: View {
                     }
                     .buttonStyle(.plain)
 
-                    LazyVGrid(columns: gridColumns, spacing: 20) {
-                        ForEach(Array(store.favorites.enumerated()), id: \.element.id) { index, fav in
+                    LazyVGrid(columns: gridColumns, spacing: settings.showFavoriteLabels ? 20 : 16) {
+                        ForEach(Array(store.favorites.enumerated()), id: \.element.id) { _, fav in
                             Button {
                                 Haptics.light(); store.openInput(fav.urlString, inNewTab: false)
                             } label: {
                                 VStack(spacing: 8) {
-                                    FavoriteBrandIcon(item: fav, size: metrics.favoriteIconSize)
-                                    Text(fav.title)
-                                        .font(ThemePalette.uiFont(metrics.isCompact ? 11.2 : 12.0, weight: .medium))
-                                        .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText).opacity(0.92))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.78)
+                                    FavoriteBrandIcon(item: fav, size: metrics.favoriteIconSize, iconShape: settings.favoriteIconShape)
+                                    if settings.showFavoriteLabels {
+                                        Text(fav.title)
+                                            .font(ThemePalette.uiFont(metrics.isCompact ? 11.2 : 12.0, weight: .medium))
+                                            .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText).opacity(0.92))
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.78)
+                                    }
                                 }
                                 .frame(maxWidth: .infinity)
                             }
@@ -129,27 +144,32 @@ struct StartPageView: View {
                             }
                         }
 
-                        Button {
-                            Haptics.light(); store.editingFavorite = nil; store.showAddFavoriteSheet = true
-                        } label: {
-                            VStack(spacing: 8) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: metrics.favoriteIconSize * 0.225, style: .continuous)
-                                        .fill(settings.themeMode == .light ? Color(hex: "E8E8ED") : (settings.themeMode == .dark ? Color(hex: "1E1E24") : Color(hex: "141418")))
-                                    RoundedRectangle(cornerRadius: metrics.favoriteIconSize * 0.225, style: .continuous)
-                                        .strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.14), lineWidth: 0.7)
-                                    Image(systemName: "plus")
-                                        .font(.system(size: metrics.favoriteIconSize * 0.34, weight: .medium))
-                                        .foregroundStyle(isLight ? Color(hex: "3A3A3C") : (settings.themeMode == .dark ? Color(hex: "AEAEB2") : Color(hex: "98989F")))
+                        if settings.showAddFavoriteTile {
+                            let addCorner = settings.favoriteIconShape.cornerRadius(for: metrics.favoriteIconSize)
+                            Button {
+                                Haptics.light(); store.editingFavorite = nil; store.showAddFavoriteSheet = true
+                            } label: {
+                                VStack(spacing: 8) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: addCorner, style: .continuous)
+                                            .fill(settings.themeMode == .light ? Color(hex: "E8E8ED") : (settings.themeMode == .dark ? Color(hex: "1E1E24") : Color(hex: "141418")))
+                                        RoundedRectangle(cornerRadius: addCorner, style: .continuous)
+                                            .strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.14), lineWidth: 0.7)
+                                        Image(systemName: "plus")
+                                            .font(.system(size: metrics.favoriteIconSize * 0.34, weight: .medium))
+                                            .foregroundStyle(isLight ? Color(hex: "3A3A3C") : (settings.themeMode == .dark ? Color(hex: "AEAEB2") : Color(hex: "98989F")))
+                                    }
+                                    .frame(width: metrics.favoriteIconSize, height: metrics.favoriteIconSize)
+                                    if settings.showFavoriteLabels {
+                                        Text(L10n.t("Добавить", "Add"))
+                                            .font(ThemePalette.uiFont(metrics.isCompact ? 11.5 : 12.2, weight: .medium))
+                                            .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText).opacity(0.86))
+                                    }
                                 }
-                                .frame(width: metrics.favoriteIconSize, height: metrics.favoriteIconSize)
-                                Text(L10n.t("Добавить", "Add"))
-                                    .font(ThemePalette.uiFont(metrics.isCompact ? 11.5 : 12.2, weight: .medium))
-                                    .foregroundStyle(ThemePalette.primaryText(highContrast: settings.highContrastText).opacity(0.86))
+                                .frame(maxWidth: .infinity)
                             }
-                            .frame(maxWidth: .infinity)
+                            .buttonStyle(LiquidPressStyle())
                         }
-                        .buttonStyle(LiquidPressStyle())
                     }
                 }
 

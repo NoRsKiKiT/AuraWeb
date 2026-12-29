@@ -111,24 +111,46 @@ struct PersonalizationView: View {
                     startPoint: .top, endPoint: .bottom
                 )
 
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text(settings.effectiveDisguiseLabel)
-                            .font(ThemePalette.uiFont(11.5, weight: .bold))
-                            .foregroundStyle(fg)
-                            .lineLimit(1)
-                        Spacer()
-                        Circle().fill(accent).frame(width: 6, height: 6)
-                    }
-
-                    HStack(spacing: 5) {
-                        ForEach(0..<4, id: \.self) { i in
-                            let palette: [Color] = [Color(hex: "FF5E3A"), Color(hex: "3B82F6"), Color(hex: "22C55E"), Color(hex: "E11D48")]
-                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                .fill(palette[i].opacity(isLight ? 0.90 : 0.85))
-                                .frame(height: 18)
+                VStack(alignment: settings.homeHeaderCentered ? .center : .leading, spacing: 7) {
+                    ZStack {
+                        if settings.homeHeaderCentered {
+                            Text(settings.effectiveDisguiseLabel)
+                                .font(ThemePalette.uiFont(11.0, weight: .bold))
+                                .foregroundStyle(fg)
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                        }
+                        HStack {
+                            if !settings.homeHeaderCentered {
+                                Text(settings.effectiveDisguiseLabel)
+                                    .font(ThemePalette.uiFont(11.0, weight: .bold))
+                                    .foregroundStyle(fg)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Circle().fill(accent).frame(width: 6, height: 6)
                         }
                     }
+
+                    let previewTileH: CGFloat = 17 * CGFloat(settings.favoriteIconScale)
+                    let previewCorner = settings.favoriteIconShape.cornerRadius(for: previewTileH)
+                    HStack(spacing: settings.favoriteColumns == 3 ? 6 : 4) {
+                        let count = settings.favoriteColumns == 3 ? 3 : 4
+                        let palette: [Color] = [Color(hex: "FF5E3A"), Color(hex: "3B82F6"), Color(hex: "22C55E"), Color(hex: "E11D48")]
+                        ForEach(0..<count, id: \.self) { i in
+                            VStack(spacing: 2.5) {
+                                RoundedRectangle(cornerRadius: previewCorner, style: .continuous)
+                                    .fill(palette[i].opacity(isLight ? 0.92 : 0.86))
+                                    .frame(width: previewTileH, height: previewTileH)
+                                if settings.showFavoriteLabels {
+                                    RoundedRectangle(cornerRadius: 1.5)
+                                        .fill(fg.opacity(0.45))
+                                        .frame(width: previewTileH * 0.72, height: 2.5)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
 
                     Spacer(minLength: 0)
 
@@ -146,7 +168,7 @@ struct PersonalizationView: View {
                 }
                 .padding(9)
             }
-            .frame(width: 112, height: 118)
+            .frame(width: 112, height: 120)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -178,6 +200,7 @@ struct PersonalizationView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     previewStatRow(L10n.t("Обои", "Wallpaper"), settings.wallpaper.title)
+                    previewStatRow(L10n.t("Иконки", "Icons"), "\(settings.favoriteColumns)× • \(settings.favoriteIconShape.title)")
                     previewStatRow(L10n.t("Шрифт", "Font"), "\(settings.uiFontWeightTitle) • \(Int((settings.uiFontScale * 100).rounded()))%")
                     previewStatRow(L10n.t("Стекло", "Glass"), "\(Int((settings.glassOpacity * 100).rounded()))%")
                 }
@@ -190,6 +213,10 @@ struct PersonalizationView: View {
         .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: settings.themeMode)
         .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: settings.wallpaper)
         .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: settings.accentPalette)
+        .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: settings.favoriteIconShape)
+        .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: settings.favoriteColumns)
+        .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: settings.showFavoriteLabels)
+        .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: settings.homeHeaderCentered)
     }
 
     private func previewStatRow(_ k: String, _ v: String) -> some View {
@@ -335,7 +362,61 @@ struct PersonalizationView: View {
                     .padding(.vertical, 12)
             }
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(cardBg))
+
+            // 1-Tap Style Presets
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L10n.t("ГОТОВЫЕ ПРЕСЕТЫ", "QUICK PRESETS"))
+                    .font(ThemePalette.uiFont(11, weight: .semibold))
+                    .foregroundStyle(textSecondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 9) {
+                        presetChip(L10n.t("OLED Титан", "OLED Titanium"), mode: .oled, accentPal: .titanium, wp: .titanium, glass: 0.56, swatch: [Color(hex: "09090B"), Color(hex: "D1D5DB")])
+                        presetChip(L10n.t("Кобальт", "Cobalt"), mode: .oled, accentPal: .iosBlue, wp: .cobaltGlass, glass: 0.52, swatch: [Color(hex: "0A2540"), Color(hex: "0A84FF")])
+                        presetChip(L10n.t("Изумруд", "Emerald"), mode: .oled, accentPal: .emerald, wp: .deepEmerald, glass: 0.54, swatch: [Color(hex: "062820"), Color(hex: "34D399")])
+                        presetChip(L10n.t("Аметист", "Amethyst"), mode: .dark, accentPal: .amethyst, wp: .velvetAmethyst, glass: 0.55, swatch: [Color(hex: "241336"), Color(hex: "A78BFA")])
+                        presetChip(L10n.t("Светлый", "Silver Light"), mode: .light, accentPal: .iosBlue, wp: .silverMist, glass: 0.62, swatch: [Color(hex: "E5E7EB"), Color(hex: "0A84FF")])
+                    }
+                }
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
         }
+    }
+
+    private func presetChip(
+        _ title: String,
+        mode: AppThemeMode,
+        accentPal: AppAccentPalette,
+        wp: WallpaperOption,
+        glass: Double,
+        swatch: [Color]
+    ) -> some View {
+        let isMatch = settings.themeMode == mode && settings.accentPalette == accentPal && settings.wallpaper == wp
+        return Button {
+            Haptics.medium()
+            withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
+                settings.themeMode = mode
+                settings.accentPalette = accentPal
+                settings.wallpaper = wp
+                settings.glassOpacity = glass
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(LinearGradient(colors: swatch, startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 18, height: 18)
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7))
+                Text(title)
+                    .font(ThemePalette.uiFont(12.5, weight: isMatch ? .semibold : .medium))
+                    .foregroundStyle(textPrimary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Capsule().fill(isLight ? Color.black.opacity(isMatch ? 0.10 : 0.05) : Color.white.opacity(isMatch ? 0.16 : 0.08)))
+            .overlay(Capsule().strokeBorder(isMatch ? accent : ThemePalette.hairline(), lineWidth: isMatch ? 1.5 : 0.6))
+        }
+        .buttonStyle(LiquidPressStyle())
     }
 
     // MARK: - Tab 2: Wallpapers (Inline Grid, Zero Extra Screen)
@@ -507,6 +588,60 @@ struct PersonalizationView: View {
 
     private var stylePanel: some View {
         VStack(spacing: 14) {
+            // Home Screen Icons & Layout
+            VStack(spacing: 12) {
+                HStack {
+                    Text(L10n.t("ГЛАВНЫЙ ЭКРАН", "HOME SCREEN"))
+                        .font(ThemePalette.uiFont(11, weight: .semibold))
+                        .foregroundStyle(textSecondary)
+                    Spacer()
+                }
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(L10n.t("Форма иконок", "Icon Shape"))
+                        .font(ThemePalette.uiFont(13.5, weight: .medium))
+                        .foregroundStyle(textPrimary)
+                    Picker("", selection: $settings.favoriteIconShape) {
+                        ForEach(FavoriteIconShape.allCases) { shape in
+                            Text(shape.title).tag(shape)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Divider().overlay(ThemePalette.hairline())
+                sliderRow(
+                    title: L10n.t("Размер иконок", "Icon Size"),
+                    valueText: "\(Int((settings.favoriteIconScale * 100).rounded()))%",
+                    value: $settings.favoriteIconScale,
+                    range: 0.85...1.15,
+                    step: 0.05
+                )
+                Divider().overlay(ThemePalette.hairline())
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(L10n.t("Сетка избранного", "Favorites Grid"))
+                        .font(ThemePalette.uiFont(13.5, weight: .medium))
+                        .foregroundStyle(textPrimary)
+                    Picker("", selection: $settings.favoriteColumns) {
+                        Text(L10n.t("3 в ряд", "3 columns")).tag(3)
+                        Text(L10n.t("4 в ряд", "4 columns")).tag(4)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Divider().overlay(ThemePalette.hairline())
+                Toggle(L10n.t("Подписи под иконками", "Show icon labels"), isOn: $settings.showFavoriteLabels)
+                    .font(ThemePalette.uiFont(14.5))
+                    .foregroundStyle(textPrimary)
+                Divider().overlay(ThemePalette.hairline())
+                Toggle(L10n.t("Кнопка «+ Добавить»", "Show Add button"), isOn: $settings.showAddFavoriteTile)
+                    .font(ThemePalette.uiFont(14.5))
+                    .foregroundStyle(textPrimary)
+                Divider().overlay(ThemePalette.hairline())
+                Toggle(L10n.t("Заголовок по центру", "Center home title"), isOn: $settings.homeHeaderCentered)
+                    .font(ThemePalette.uiFont(14.5))
+                    .foregroundStyle(textPrimary)
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
+
             // Typography & Glass
             VStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 7) {
@@ -546,7 +681,7 @@ struct PersonalizationView: View {
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
 
-            // Controls & Feedback (Letters A, B, D, E)
+            // Controls & Feedback
             VStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(L10n.t("Размер нижней панели", "Bottom Bar Size"))
@@ -556,17 +691,6 @@ struct PersonalizationView: View {
                         ForEach(BottomBarSize.allCases) { sz in
                             Text(sz.title).tag(sz)
                         }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                Divider().overlay(ThemePalette.hairline())
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(L10n.t("Сетка избранного", "Favorites Grid"))
-                        .font(ThemePalette.uiFont(13.5, weight: .medium))
-                        .foregroundStyle(textPrimary)
-                    Picker("", selection: $settings.favoriteColumns) {
-                        Text(L10n.t("3 в ряд", "3 columns")).tag(3)
-                        Text(L10n.t("4 в ряд", "4 columns")).tag(4)
                     }
                     .pickerStyle(.segmented)
                 }

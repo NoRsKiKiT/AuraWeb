@@ -106,104 +106,6 @@ enum ThemePalette {
     }
 }
 
-// MARK: - Live Mini-iPhone Personalization Preview
-
-struct LiveThemeMiniPreview: View {
-    @ObservedObject var settings: AppSettings
-    @ObservedObject private var wpCache = WallpaperImageCache.shared
-
-    var body: some View {
-        let isLight = settings.themeMode == .light
-        let fg: Color = isLight ? .black : .white
-        let secondary: Color = isLight ? Color(hex: "4B5563") : Color(hex: "B8BCC8")
-        let cardBg: Color = isLight ? Color.white.opacity(0.76) : Color.black.opacity(settings.glassOpacity * 0.65)
-        let borderCol: Color = isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.18)
-
-        HStack {
-            Spacer()
-            ZStack {
-                if settings.wallpaper == .customPhoto,
-                   !settings.customWallpaperPath.isEmpty,
-                   let img = WallpaperImageCache.shared.image(forPath: settings.customWallpaperPath) {
-                    Image(uiImage: img).resizable().scaledToFill()
-                } else if settings.wallpaper != .pureBlack {
-                    Image(settings.wallpaper.rawValue).resizable().scaledToFill()
-                } else {
-                    ThemePalette.background(mode: settings.themeMode)
-                }
-
-                LinearGradient(
-                    colors: isLight
-                        ? [Color.white.opacity(0.28), Color.clear, Color.white.opacity(0.32)]
-                        : [Color.black.opacity(0.30), Color.black.opacity(0.12), Color.black.opacity(0.45)],
-                    startPoint: .top, endPoint: .bottom
-                )
-
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text(settings.effectiveDisguiseLabel)
-                            .font(ThemePalette.uiFont(14, weight: .bold))
-                            .foregroundStyle(fg)
-                        Spacer()
-                        Circle().fill(cardBg).frame(width: 18, height: 18)
-                            .overlay(Image(systemName: "gearshape").font(.system(size: 9)).foregroundStyle(fg.opacity(0.8)))
-                    }
-
-                    HStack(spacing: 8) {
-                        let swatches: [Color] = switch settings.themeMode {
-                        case .light: [Color(hex: "E05A33"), Color.white, Color(hex: "ECF1F7"), Color(hex: "F2F2F7")]
-                        case .dark: [Color(hex: "DE5833"), Color(hex: "222228"), Color(hex: "233346"), Color(hex: "2A2A31")]
-                        case .oled: [Color(hex: "1B1412"), Color(hex: "121214"), Color(hex: "111A24"), Color(hex: "141417")]
-                        }
-                        ForEach(Array(swatches.enumerated()), id: \.offset) { _, c in
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(c)
-                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.10), lineWidth: 0.6))
-                                .frame(width: 26, height: 26)
-                        }
-                    }
-
-                    HStack(spacing: 6) {
-                        Circle().fill(ThemePalette.online).frame(width: 6, height: 6)
-                        Text("42 мс • obfs4")
-                            .font(ThemePalette.uiFont(10.5, weight: .semibold, design: .rounded))
-                            .foregroundStyle(fg)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(cardBg))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
-
-                    Spacer()
-
-                    HStack {
-                        Spacer()
-                        Text(L10n.t("Запрос или .onion", "Search or .onion"))
-                            .font(ThemePalette.uiFont(9.5, weight: .medium))
-                            .foregroundStyle(secondary)
-                        Spacer()
-                    }
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(cardBg))
-                    .overlay(Capsule().strokeBorder(borderCol, lineWidth: 0.7))
-                }
-                .padding(12)
-            }
-            .frame(width: 158, height: 214)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(settings.accentPalette.color.opacity(0.45), lineWidth: 1.4))
-            .shadow(color: .black.opacity(isLight ? 0.14 : 0.50), radius: 14, y: 8)
-            .animation(.spring(response: 0.28, dampingFraction: 0.85), value: settings.themeMode)
-            .animation(.spring(response: 0.28, dampingFraction: 0.85), value: settings.wallpaper)
-            .animation(.spring(response: 0.28, dampingFraction: 0.85), value: settings.uiFontWeightLevel)
-            .animation(.spring(response: 0.28, dampingFraction: 0.85), value: settings.uiFontScale)
-            Spacer()
-        }
-        .padding(.vertical, 8)
-    }
-}
-
 // MARK: - In-Memory Custom Wallpaper Cache (Eliminates 30fps Disk Decode Jank)
 
 @MainActor
@@ -297,10 +199,11 @@ struct DeviceMetrics {
         return AppSettings.shared.favoriteColumns == 3 ? 3 : 4
     }
     @MainActor var favoriteIconSize: CGFloat {
-        if isPad { return 74 }
+        let scale = CGFloat(max(0.85, min(1.15, AppSettings.shared.favoriteIconScale)))
+        if isPad { return 74 * scale }
         let cols = AppSettings.shared.favoriteColumns
         let base: CGFloat = isCompact ? 62 : (isMax ? 72 : 68)
-        return cols == 3 ? base + 8 : base
+        return (cols == 3 ? base + 8 : base) * scale
     }
     var favoriteSpacing: CGFloat { isPad ? 26 : (isCompact ? 12 : 16) }
     @MainActor var bottomBarButtonSize: CGFloat {
@@ -515,11 +418,12 @@ struct OnionShieldGlyph: View {
 struct FavoriteBrandIcon: View {
     let item: FavoriteItem
     let size: CGFloat
+    var iconShape: FavoriteIconShape = .squircle
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let isLight = colorScheme == .light
-        let corner = size * 0.225
+        let corner = iconShape.cornerRadius(for: size)
         Group {
             switch item.engineKey {
             case SearchEngine.torch.rawValue:
@@ -612,9 +516,15 @@ struct FavoriteBrandIcon: View {
                     rimColor: Color.black.opacity(0.10)
                 ) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: corner * 0.72, style: .continuous)
-                            .strokeBorder(Color(hex: "64748B").opacity(0.24), lineWidth: 1)
-                            .padding(size * 0.11)
+                        if iconShape == .circle {
+                            Circle()
+                                .strokeBorder(Color(hex: "64748B").opacity(0.24), lineWidth: 1)
+                                .padding(size * 0.11)
+                        } else {
+                            RoundedRectangle(cornerRadius: corner * 0.72, style: .continuous)
+                                .strokeBorder(Color(hex: "64748B").opacity(0.24), lineWidth: 1)
+                                .padding(size * 0.11)
+                        }
                         Text("W")
                             .font(.system(size: size * 0.52, weight: .medium, design: .serif))
                             .foregroundStyle(Color(hex: "0F172A"))
