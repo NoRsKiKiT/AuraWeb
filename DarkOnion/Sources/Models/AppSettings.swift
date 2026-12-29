@@ -36,6 +36,8 @@ final class AppSettings: ObservableObject {
     @Published var swipeBarSwitchesTabs: Bool { didSet { save(swipeBarSwitchesTabs, "swipeBarSwitchesTabs") } }
     @Published var defaultDesktopMode: Bool { didSet { save(defaultDesktopMode, "defaultDesktopMode") } }
     @Published var openLinksInBackground: Bool { didSet { save(openLinksInBackground, "openLinksInBackground") } }
+    @Published var openNewTabNextToCurrent: Bool { didSet { save(openNewTabNextToCurrent, "openNewTabNextToCurrent") } }
+    @Published var showFullURLInBar: Bool { didSet { save(showFullURLInBar, "showFullURLInBar") } }
     @Published var dataDetectorsEnabled: Bool { didSet { save(dataDetectorsEnabled, "dataDetectorsEnabled") } }
     @Published var restoreScrollPosition: Bool { didSet { save(restoreScrollPosition, "restoreScrollPosition") } }
     @Published var skipHistoryForOnion: Bool { didSet { save(skipHistoryForOnion, "skipHistoryForOnion") } }
@@ -155,6 +157,8 @@ final class AppSettings: ObservableObject {
             "swipeBarSwitchesTabs": true,
             "defaultDesktopMode": false,
             "openLinksInBackground": false,
+            "openNewTabNextToCurrent": true,
+            "showFullURLInBar": false,
             "dataDetectorsEnabled": true,
             "restoreScrollPosition": true,
             "skipHistoryForOnion": true,
@@ -255,6 +259,8 @@ final class AppSettings: ObservableObject {
         swipeBarSwitchesTabs = defaults.bool(forKey: "swipeBarSwitchesTabs")
         defaultDesktopMode = defaults.bool(forKey: "defaultDesktopMode")
         openLinksInBackground = defaults.bool(forKey: "openLinksInBackground")
+        openNewTabNextToCurrent = defaults.bool(forKey: "openNewTabNextToCurrent")
+        showFullURLInBar = defaults.bool(forKey: "showFullURLInBar")
         dataDetectorsEnabled = defaults.bool(forKey: "dataDetectorsEnabled")
         restoreScrollPosition = defaults.bool(forKey: "restoreScrollPosition")
         skipHistoryForOnion = defaults.bool(forKey: "skipHistoryForOnion")

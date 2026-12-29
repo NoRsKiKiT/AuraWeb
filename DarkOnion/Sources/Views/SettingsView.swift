@@ -19,10 +19,6 @@ struct SettingsView: View {
     @State private var pendingImportURL: URL?
     @State private var showImportPassAlert = false
     @State private var importPassphrase = ""
-    @ObservedObject private var updateChecker = UpdateCheckerService.shared
-    @ObservedObject private var archive = OfflineArchiveManager.shared
-    @ObservedObject private var appleTranslation = AppleTranslationBridge.shared
-    @ObservedObject private var vaultMedia = VaultMediaStore.shared
 
     private var isLight: Bool { settings.themeMode == .light }
     private var rowBg: Color { ThemePalette.surface(mode: settings.themeMode) }
@@ -53,147 +49,206 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                // Flagship Aura Web Hero Banner
-                Section {
-                    grandHeroCard
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 6, trailing: 0))
-                }
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 12) {
+                    // Compact Flagship Aura Web Hero Card (zero heavy shadow blur!)
+                    compactHeroCard
 
-                // 1. Browser Core (Telegram grouped rows, lazy navigation)
-                Section {
-                    NavigationLink(value: SettingsRoute.general) {
-                        compactRow("gear", Color(hex: "8E8E93"),
-                                   L10n.t("Основные", "General"),
-                                   settings.language.title, showChevron: false)
-                    }
-                    .listRowBackground(rowBg)
+                    // 1. Core Browser Controls (Pure SwiftUI Card — instant open!)
+                    settingsCard {
+                        NavigationLink(value: SettingsRoute.general) {
+                            compactRow("gear", Color(hex: "8E8E93"),
+                                       L10n.t("Основные", "General"),
+                                       settings.language.title)
+                        }
+                        cardDivider
 
-                    HStack(spacing: 12) {
-                        iosIcon("magnifyingglass", Color(hex: "007AFF"))
-                        Picker(L10n.t("Поисковик", "Search"), selection: $settings.defaultSearchEngine) {
-                            ForEach(SearchEngine.selectableSearchEngines) { eng in
-                                Text(eng.isOnion ? "\(eng.title) (.onion)" : eng.title).tag(eng)
+                        HStack(spacing: 11) {
+                            TelegramSquircleIcon(symbol: "magnifyingglass", colors: [Color(hex: "007AFF")], size: 26)
+                            Text(L10n.t("Поисковик", "Search"))
+                                .font(ThemePalette.uiFont(15))
+                                .foregroundStyle(textPrimary)
+                            Spacer(minLength: 6)
+                            Menu {
+                                ForEach(SearchEngine.selectableSearchEngines) { eng in
+                                    Button {
+                                        Haptics.selection()
+                                        settings.defaultSearchEngine = eng
+                                    } label: {
+                                        HStack {
+                                            Text(eng.isOnion ? "\(eng.title) (.onion)" : eng.title)
+                                            if settings.defaultSearchEngine == eng {
+                                                Image(systemName: "checkmark")
+                                            }
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(settings.defaultSearchEngine.title)
+                                        .font(ThemePalette.uiFont(13.5, weight: .medium))
+                                        .foregroundStyle(textSecondary)
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(textSecondary.opacity(0.65))
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.07)))
                             }
                         }
-                        .tint(textSecondary)
-                    }
-                    .listRowBackground(rowBg)
+                        .padding(.horizontal, 13)
+                        .frame(minHeight: 43)
 
-                    HStack(spacing: 12) {
-                        iosIcon("translate", Color(hex: "5856D6"))
-                        Picker(L10n.t("Перевод", "Translate"), selection: $settings.translationTarget) {
-                            ForEach(TranslationLanguage.allCases) { lang in
-                                Text(lang.title).tag(lang)
+                        cardDivider
+
+                        HStack(spacing: 11) {
+                            TelegramSquircleIcon(symbol: "translate", colors: [Color(hex: "5856D6")], size: 26)
+                            Text(L10n.t("Перевод", "Translate"))
+                                .font(ThemePalette.uiFont(15))
+                                .foregroundStyle(textPrimary)
+                            Spacer(minLength: 6)
+                            Menu {
+                                ForEach(TranslationLanguage.allCases) { lang in
+                                    Button {
+                                        Haptics.selection()
+                                        settings.translationTarget = lang
+                                    } label: {
+                                        HStack {
+                                            Text(lang.title)
+                                            if settings.translationTarget == lang {
+                                                Image(systemName: "checkmark")
+                                            }
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(settings.translationTarget.title)
+                                        .font(ThemePalette.uiFont(13.5, weight: .medium))
+                                        .foregroundStyle(textSecondary)
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(textSecondary.opacity(0.65))
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.07)))
                             }
                         }
-                        .tint(textSecondary)
-                    }
-                    .listRowBackground(rowBg)
+                        .padding(.horizontal, 13)
+                        .frame(minHeight: 43)
 
-                    HStack(spacing: 12) {
-                        iosIcon("bolt.fill", Color(hex: "34C759"))
-                        Toggle(L10n.t("Автоподключение Tor", "Auto-connect Tor"), isOn: $settings.autoConnectTor)
-                            .font(ThemePalette.uiFont(15.5))
+                        cardDivider
+
+                        HStack(spacing: 11) {
+                            TelegramSquircleIcon(symbol: "bolt.fill", colors: [Color(hex: "34C759")], size: 26)
+                            Toggle(L10n.t("Автоподключение Tor", "Auto-connect Tor"), isOn: $settings.autoConnectTor)
+                                .font(ThemePalette.uiFont(15))
+                                .foregroundStyle(textPrimary)
+                        }
+                        .padding(.horizontal, 13)
+                        .frame(minHeight: 43)
                     }
-                    .listRowBackground(rowBg)
+
+                    // 2. Privacy & Security (Private Folder goes DIRECTLY to Face ID -> Local Storage!)
+                    settingsCard {
+                        NavigationLink(value: SettingsRoute.privacy) {
+                            compactRow("hand.raised.fill", Color(hex: "007AFF"),
+                                       L10n.t("Конфиденциальность", "Privacy & Security"),
+                                       settings.adBlockMode == .off ? L10n.t("Выкл", "Off") : settings.adBlockMode.title)
+                        }
+                        cardDivider
+
+                        NavigationLink(value: SettingsRoute.passwords) {
+                            compactRow("key.fill", Color(hex: "8E8E93"),
+                                       L10n.t("Пароли", "Passwords"), "Face ID")
+                        }
+                        cardDivider
+
+                        NavigationLink(value: SettingsRoute.mediaVault) {
+                            SettingsVaultRow(title: settings.neutralVaultLabel, textPrimary: textPrimary, textSecondary: textSecondary)
+                        }
+                    }
+
+                    // 3. Appearance & Library
+                    settingsCard {
+                        NavigationLink(value: SettingsRoute.personalization) {
+                            compactRow("paintbrush.fill", Color(hex: "FF2D55"),
+                                       L10n.t("Персонализация", "Personalization"),
+                                       settings.themeMode.title)
+                        }
+                        cardDivider
+
+                        NavigationLink(value: SettingsRoute.downloads) {
+                            compactRow("arrow.down.circle.fill", Color(hex: "007AFF"),
+                                       L10n.t("Загрузки", "Downloads"), nil)
+                        }
+                        cardDivider
+
+                        NavigationLink(value: SettingsRoute.history) {
+                            compactRow("clock.fill", Color(hex: "8E8E93"),
+                                       L10n.t("История", "History"),
+                                       browser.history.isEmpty ? nil : "\(browser.history.count)")
+                        }
+                        cardDivider
+
+                        NavigationLink(value: SettingsRoute.archive) {
+                            SettingsArchiveRow(textPrimary: textPrimary, textSecondary: textSecondary)
+                        }
+                    }
+
+                    // 4. Updates, About & Diagnostics
+                    settingsCard {
+                        Button {
+                            Haptics.light()
+                            showUpdatesSheet = true
+                        } label: {
+                            SettingsUpdatesRow(textPrimary: textPrimary, textSecondary: textSecondary)
+                        }
+                        .buttonStyle(.plain)
+                        cardDivider
+
+                        NavigationLink(value: SettingsRoute.about) {
+                            compactRow("info.circle.fill", Color(hex: "5856D6"),
+                                       L10n.t("О приложении", "About Aura Web"), nil)
+                        }
+                        cardDivider
+
+                        Button {
+                            Haptics.light()
+                            showDiagnosticsSheet = true
+                        } label: {
+                            compactRow("stethoscope", Color(hex: "8E8E93"),
+                                       L10n.t("Диагностика", "Diagnostics"), nil)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Text(L10n.t(
+                        "Aura Block заблокировал: \(settings.totalBlockedTrackers + settings.totalBlockedRedirects) трекеров и окон.",
+                        "Aura Block stopped \(settings.totalBlockedTrackers + settings.totalBlockedRedirects) trackers & popups."
+                    ))
+                    .font(ThemePalette.uiFont(11.5))
+                    .foregroundStyle(textSecondary.opacity(0.8))
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 2)
+                    .padding(.bottom, 12)
                 }
-
-                // 2. Privacy & Security (Private Folder goes DIRECTLY to Face ID -> Local Media Storage!)
-                Section {
-                    NavigationLink(value: SettingsRoute.privacy) {
-                        compactRow("hand.raised.fill", Color(hex: "007AFF"),
-                                   L10n.t("Конфиденциальность", "Privacy & Security"),
-                                   settings.adBlockMode == .off ? L10n.t("Выкл", "Off") : settings.adBlockMode.title, showChevron: false)
-                    }
-                    .listRowBackground(rowBg)
-
-                    NavigationLink(value: SettingsRoute.passwords) {
-                        compactRow("key.fill", Color(hex: "8E8E93"),
-                                   L10n.t("Пароли", "Passwords"), "Face ID", showChevron: false)
-                    }
-                    .listRowBackground(rowBg)
-
-                    NavigationLink(value: SettingsRoute.mediaVault) {
-                        compactRow("faceid", Color(hex: "34C759"),
-                                   settings.neutralVaultLabel,
-                                   vaultMedia.items.isEmpty ? "Face ID" : "\(vaultMedia.photoCount) ф • \(vaultMedia.videoCount) в",
-                                   showChevron: false)
-                    }
-                    .listRowBackground(rowBg)
-                }
-
-                // 3. Appearance & Library (Lazy direct pushes — 0ms open!)
-                Section {
-                    NavigationLink(value: SettingsRoute.personalization) {
-                        compactRow("paintbrush.fill", Color(hex: "FF2D55"),
-                                   L10n.t("Персонализация", "Personalization"),
-                                   settings.themeMode.title, showChevron: false)
-                    }
-                    .listRowBackground(rowBg)
-
-                    NavigationLink(value: SettingsRoute.downloads) {
-                        compactRow("arrow.down.circle.fill", Color(hex: "007AFF"),
-                                   L10n.t("Загрузки", "Downloads"), nil, showChevron: false)
-                    }
-                    .listRowBackground(rowBg)
-
-                    NavigationLink(value: SettingsRoute.history) {
-                        compactRow("clock.fill", Color(hex: "8E8E93"),
-                                   L10n.t("История", "History"),
-                                   browser.history.isEmpty ? nil : "\(browser.history.count)", showChevron: false)
-                    }
-                    .listRowBackground(rowBg)
-
-                    NavigationLink(value: SettingsRoute.archive) {
-                        compactRow("tray.full.fill", Color(hex: "30B0C7"),
-                                   L10n.t("Оффлайн-архив", "Offline Archive"),
-                                   "\(archive.items.count)", showChevron: false)
-                    }
-                    .listRowBackground(rowBg)
-                }
-
-                // 4. Updates, About & Diagnostics
-                Section {
-                    Button { showUpdatesSheet = true } label: {
-                        compactRow("arrow.down.app.fill", Color(hex: "34C759"),
-                                   L10n.t("Обновления", "Updates"),
-                                   updateChecker.hasUpdateBadge ? L10n.t("Новая версия", "New Version") : "V 1.0",
-                                   valueAccent: updateChecker.hasUpdateBadge)
-                    }
-                    .listRowBackground(rowBg)
-
-                    NavigationLink(value: SettingsRoute.about) {
-                        compactRow("info.circle.fill", Color(hex: "5856D6"),
-                                   L10n.t("О приложении", "About Aura Web"),
-                                   nil, showChevron: false)
-                    }
-                    .listRowBackground(rowBg)
-
-                    Button { showDiagnosticsSheet = true } label: {
-                        safariNavRow("stethoscope", Color(hex: "8E8E93"),
-                                     L10n.t("Диагностика", "Diagnostics"), nil)
-                    }
-                    .listRowBackground(rowBg)
-                } footer: {
-                    Text(L10n.t("Aura Block заблокировал: \(settings.totalBlockedTrackers + settings.totalBlockedRedirects) трекеров и окон.", "Aura Block stopped \(settings.totalBlockedTrackers + settings.totalBlockedRedirects) trackers & popups."))
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 4)
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
             }
-            .listStyle(.insetGrouped)
-            .listSectionSpacing(.compact)
-            .scrollContentBackground(.hidden)
             .background(bg.ignoresSafeArea())
             .navigationTitle(L10n.t("Настройки", "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: SettingsRoute.self) { route in
                 switch route {
-                case .general: generalSettingsSubmenu
+                case .general: GeneralSettingsView(settings: settings, browser: browser)
                 case .privacy: PrivacySettingsView(settings: settings, browser: browser)
                 case .passwords: PasswordManagerView(settings: settings, isEmbedded: true)
-                case .mediaVault: VaultMediaStorageView(mediaStore: vaultMedia, settings: settings)
+                case .mediaVault: VaultMediaStorageView(mediaStore: VaultMediaStore.shared, settings: settings)
                 case .personalization: PersonalizationView(settings: settings)
                 case .downloads: DownloadsView(settings: settings, isEmbedded: true)
                 case .history: HistoryView(store: browser, settings: settings, isEmbedded: true)
@@ -205,17 +260,17 @@ struct SettingsView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }
                         .fontWeight(.semibold)
-                        .foregroundStyle(Color(hex: "007AFF"))
+                        .foregroundStyle(Color(hex: "0A84FF"))
                 }
             }
             .sheet(isPresented: $showTorModal) { TorControlSheet(tor: tor, bridgeStore: bridgeStore, settings: settings, browser: browser) }
             .sheet(isPresented: $showBridgesModal) {
                 BridgesView(bridgeStore: bridgeStore, tor: tor, settings: settings)
-                    .presentationDetents([.fraction(0.68), .large])
+                    .presentationDetents([.fraction(0.76), .large])
                     .presentationDragIndicator(.visible)
                     .presentationCornerRadius(28)
             }
-            .sheet(isPresented: $showUpdatesSheet) { GitHubUpdatesSheet(settings: settings, tor: tor, checker: updateChecker) }
+            .sheet(isPresented: $showUpdatesSheet) { GitHubUpdatesSheet(settings: settings, tor: tor, checker: UpdateCheckerService.shared) }
             .sheet(isPresented: $showDiagnosticsSheet) {
                 NavigationStack {
                     DiagnosticsView(tor: tor, bridgeStore: bridgeStore, settings: settings)
@@ -228,79 +283,84 @@ struct SettingsView: View {
                 .preferredColorScheme(ThemePalette.colorScheme)
             }
             .task {
-                // Defer network check well past the sheet presentation animation so Settings opens smoothly
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                // Defer network check well past sheet presentation animation
+                try? await Task.sleep(nanoseconds: 1_800_000_000)
                 guard !Task.isCancelled else { return }
+                let checker = UpdateCheckerService.shared
                 let shouldCheck: Bool = {
-                    guard let last = updateChecker.lastCheckedAt else { return true }
+                    guard let last = checker.lastCheckedAt else { return true }
                     return Date().timeIntervalSince(last) > 300
                 }()
-                if shouldCheck && updateChecker.state != .checking {
-                    await updateChecker.checkForUpdates(useTorProxy: settings.updateCheckViaTor)
+                if shouldCheck && checker.state != .checking {
+                    await checker.checkForUpdates(useTorProxy: settings.updateCheckViaTor)
                 }
             }
         }
         .preferredColorScheme(ThemePalette.colorScheme)
     }
 
-    private var grandHeroCard: some View {
+    private func settingsCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            content()
+        }
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(rowBg))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+    }
+
+    private var cardDivider: some View {
+        Divider()
+            .overlay(ThemePalette.hairline())
+            .padding(.leading, 50)
+    }
+
+    private var compactHeroCard: some View {
         let totalBlocked = settings.totalBlockedTrackers + settings.totalBlockedRedirects
         let selectedBridges = bridgeStore.bridges.filter(\.isSelected).count
         let bestPing = bridgeStore.bridges.compactMap { $0.lastStatus == .online ? $0.latencyMs : nil }.min()
         let glowColor = tor.phase.isConnected ? Color(hex: "34C759") : (tor.isExternalVPNActive ? Color(hex: "0A84FF") : settings.accentPalette.color)
 
-        return VStack(spacing: 14) {
-            // Top Identity Row
-            HStack(spacing: 14) {
+        return VStack(spacing: 11) {
+            HStack(spacing: 12) {
                 ZStack(alignment: .bottomTrailing) {
                     Image(settings.selectedAppIcon.previewAsset)
                         .resizable()
                         .interpolation(.medium)
                         .scaledToFill()
-                        .frame(width: 74, height: 74)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .frame(width: 56, height: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(glowColor.opacity(0.45), lineWidth: 1.5)
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(glowColor.opacity(0.45), lineWidth: 1.2)
                         )
-                        .shadow(color: glowColor.opacity(isLight ? 0.18 : 0.32), radius: 10, y: 4)
                     Circle()
                         .fill(torStatusDotColor)
-                        .frame(width: 15, height: 15)
-                        .overlay(Circle().stroke(rowBg, lineWidth: 2.5))
-                        .offset(x: 3, y: 3)
+                        .frame(width: 12, height: 12)
+                        .overlay(Circle().stroke(rowBg, lineWidth: 2))
+                        .offset(x: 2, y: 2)
                 }
 
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 7) {
+                VStack(alignment: .leading, spacing: 3.5) {
+                    HStack(spacing: 6) {
                         Text(settings.effectiveDisguiseLabel)
-                            .font(ThemePalette.uiFont(23, weight: .bold))
+                            .font(ThemePalette.uiFont(19, weight: .bold))
                             .foregroundStyle(textPrimary)
                             .lineLimit(1)
                         Text("V 1.0")
-                            .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                            .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
                             .foregroundStyle(isLight ? Color(hex: "1C1C1E") : .white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
                             .background(Capsule().fill(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.14)))
                     }
 
-                    // Live Status + VPN Chip
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(torStatusDotColor)
-                            .frame(width: 7, height: 7)
-                        Text(tor.phase.isConnected
-                             ? "\(tor.activeTransportLabel)\(tor.currentLatencyMs > 0 ? " • \(TorManager.formatLatency(tor.currentLatencyMs))" : "")"
-                             : (tor.isExternalVPNActive ? L10n.t("Tor OFF • VPN обнаружен", "Tor OFF • VPN detected") : "Tor OFF"))
-                            .font(ThemePalette.uiFont(12.5, weight: .semibold))
-                            .foregroundStyle(textSecondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
+                    Text(tor.phase.isConnected
+                         ? "\(tor.activeTransportLabel)\(tor.currentLatencyMs > 0 ? " • \(TorManager.formatLatency(tor.currentLatencyMs))" : "")"
+                         : (tor.isExternalVPNActive ? L10n.t("Tor OFF • VPN обнаружен", "Tor OFF • VPN detected") : "Tor OFF"))
+                        .font(ThemePalette.uiFont(12, weight: .medium))
+                        .foregroundStyle(textSecondary)
+                        .lineLimit(1)
 
-                    // Mini Security Telemetry Strip
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         heroMiniChip(symbol: "checkmark.shield.fill", text: "\(totalBlocked)", color: Color(hex: "34C759"))
                         heroMiniChip(symbol: "lock.fill", text: "AES-256", color: Color(hex: "0A84FF"))
                     }
@@ -308,8 +368,7 @@ struct SettingsView: View {
                 Spacer(minLength: 0)
             }
 
-            // 3 Rich Elevated Control Cards
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 heroActionCard(
                     symbol: tor.phase.isConnected ? "checkmark.shield.fill" : "shield.lefthalf.filled",
                     title: "Tor",
@@ -328,123 +387,105 @@ struct SettingsView: View {
                     Haptics.light()
                     showBridgesModal = true
                 }
-                heroActionCard(
-                    symbol: "arrow.down.app.fill",
-                    title: L10n.t("Обновл.", "Updates"),
-                    subtitle: updateChecker.hasUpdateBadge ? L10n.t("Новое!", "New!") : L10n.t("Актуально", "Latest"),
-                    accent: updateChecker.hasUpdateBadge ? Color(hex: "34C759") : Color(hex: "5856D6"),
-                    badge: updateChecker.hasUpdateBadge
-                ) {
+                SettingsUpdatesHeroButton(isLight: isLight, textPrimary: textPrimary, textSecondary: textSecondary) {
                     Haptics.light()
                     showUpdatesSheet = true
                 }
             }
         }
-        .padding(16)
+        .padding(13)
         .background {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(rowBg)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .fill(
                             LinearGradient(
-                                colors: [glowColor.opacity(isLight ? 0.10 : 0.18), .clear, .clear],
+                                colors: [glowColor.opacity(isLight ? 0.08 : 0.14), .clear],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
                         )
                 }
                 .overlay {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .strokeBorder(glowColor.opacity(isLight ? 0.16 : 0.22), lineWidth: 0.8)
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(glowColor.opacity(isLight ? 0.14 : 0.20), lineWidth: 0.7)
                 }
         }
     }
 
     private func heroMiniChip(symbol: String, text: String, color: Color) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3.5) {
             Image(systemName: symbol)
-                .font(.system(size: 9.5, weight: .bold))
+                .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(color)
             Text(text)
-                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .foregroundStyle(textPrimary.opacity(0.85))
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
+        .padding(.horizontal, 6.5)
+        .padding(.vertical, 2)
         .background(Capsule().fill(isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.08)))
     }
 
     private func heroActionCard(symbol: String, title: String, subtitle: String, accent: Color, badge: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(accent.opacity(isLight ? 0.14 : 0.22))
-                            .frame(width: 30, height: 30)
-                        Image(systemName: symbol)
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(accent)
-                    }
-                    Spacer()
-                    if badge {
-                        Circle().fill(Color(hex: "34C759")).frame(width: 8, height: 8)
-                    }
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(accent.opacity(isLight ? 0.14 : 0.20))
+                        .frame(width: 28, height: 28)
+                    Image(systemName: symbol)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(accent)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(ThemePalette.uiFont(13, weight: .bold))
+                        .font(ThemePalette.uiFont(12.2, weight: .bold))
                         .foregroundStyle(textPrimary)
                         .lineLimit(1)
                     Text(subtitle)
-                        .font(ThemePalette.uiFont(10.5, weight: .medium))
+                        .font(ThemePalette.uiFont(10, weight: .medium))
                         .foregroundStyle(badge ? Color(hex: "34C759") : textSecondary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.75)
                 }
+                Spacer(minLength: 0)
             }
-            .padding(10)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7.5)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(isLight ? Color.black.opacity(0.035) : Color.white.opacity(0.06)))
-            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isLight ? Color.black.opacity(0.035) : Color.white.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.5))
         }
         .buttonStyle(LiquidPressStyle())
     }
 
     private var chevron: some View {
         Image(systemName: "chevron.right")
-            .font(.system(size: 12, weight: .semibold))
+            .font(.system(size: 11.5, weight: .semibold))
             .foregroundStyle(.secondary.opacity(0.45))
     }
 
-    private func iosIcon(_ symbol: String, _ color: Color) -> some View {
-        TelegramSquircleIcon(symbol: symbol, colors: [color], size: 28)
-    }
-
-    private func safariNavRow(_ symbol: String, _ color: Color, _ title: String, _ value: String?) -> some View {
-        compactRow(symbol, color, title, value, showChevron: true)
-    }
-
     private func compactRow(_ symbol: String, _ color: Color, _ title: String, _ value: String?, showChevron: Bool = true, valueAccent: Bool = false) -> some View {
-        HStack(spacing: 12) {
-            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 28)
+        HStack(spacing: 11) {
+            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 26)
             Text(title)
-                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                .font(ThemePalette.uiFont(15, weight: .regular))
                 .foregroundStyle(textPrimary)
                 .lineLimit(1)
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
             if let value {
                 if valueAccent {
                     Text(value)
-                        .font(ThemePalette.uiFont(11, weight: .semibold))
+                        .font(ThemePalette.uiFont(10.5, weight: .semibold))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2.5)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
                         .background(Capsule().fill(Color(hex: "34C759")))
                 } else {
                     Text(value)
-                        .font(ThemePalette.uiFont(14.5))
+                        .font(ThemePalette.uiFont(13.5))
                         .foregroundStyle(textSecondary)
                         .lineLimit(1)
                 }
@@ -453,134 +494,9 @@ struct SettingsView: View {
                 chevron
             }
         }
+        .padding(.horizontal, 13)
+        .frame(minHeight: 43)
         .contentShape(Rectangle())
-    }
-
-    // MARK: - Streamlined General Submenu
-
-    private var generalSettingsSubmenu: some View {
-        Form {
-            Section(L10n.t("Язык", "Language")) {
-                Picker("", selection: $settings.language) {
-                    ForEach(AppLanguage.allCases) { lang in Text(lang.title).tag(lang) }
-                }
-                .pickerStyle(.segmented)
-                .listRowBackground(rowBg)
-            }
-
-            Section(L10n.t("Вкладки", "Tabs")) {
-                Toggle(L10n.t("Открывать ссылки в фоне", "Open links in background"), isOn: $settings.openLinksInBackground)
-                    .listRowBackground(rowBg)
-                Picker(L10n.t("Автозакрытие вкладок", "Close old tabs"), selection: $settings.autoCloseOldTabs) {
-                    ForEach(AutoCloseTabsPeriod.allCases) { p in Text(p.title).tag(p) }
-                }
-                .listRowBackground(rowBg)
-                Toggle(L10n.t("Подтверждать «Закрыть все»", "Confirm Close All"), isOn: $settings.confirmCloseAllTabs)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Свайп по панели меняет вкладки", "Swipe bar to switch tabs"), isOn: $settings.swipeBarSwitchesTabs)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Восстанавливать вкладки", "Restore tabs"), isOn: $settings.restoreLastSession)
-                    .listRowBackground(rowBg)
-            }
-
-            Section(L10n.t("Удобство и жесты", "Convenience & Gestures")) {
-                Toggle(L10n.t("Скрывать панель при прокрутке", "Hide bar while scrolling"), isOn: $settings.autoHideBarOnScroll)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Потянуть для обновления", "Pull to refresh"), isOn: $settings.pullToRefreshEnabled)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Свайп от края «Назад / Вперёд»", "Edge swipe Back / Forward"), isOn: $settings.edgeSwipeNavigation)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Полоса загрузки в панели", "Loading bar in capsule"), isOn: $settings.showLoadingBarOnCapsule)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Запоминать позицию прокрутки", "Remember scroll position"), isOn: $settings.restoreScrollPosition)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Предпросмотр ссылок", "Link previews"), isOn: $settings.linkPreviewsEnabled)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Встряхнуть — экстренный выход", "Shake for panic exit"), isOn: $settings.panicShakeEnabled)
-                    .listRowBackground(rowBg)
-            }
-
-            Section(L10n.t("Сайты и видео", "Sites & Video")) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(L10n.t("Масштаб страниц", "Page zoom"))
-                            .font(ThemePalette.uiFont(15))
-                        Spacer()
-                        Text("\(Int((settings.defaultPageZoom * 100).rounded()))%")
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(settings.accentPalette.color)
-                    }
-                    Slider(value: $settings.defaultPageZoom, in: 0.85...1.25, step: 0.05)
-                        .tint(settings.accentPalette.color)
-                        .onChange(of: settings.defaultPageZoom) { _, newZoom in
-                            browser.applyPageZoomCommand?(newZoom)
-                        }
-                }
-                .listRowBackground(rowBg)
-
-                Toggle(L10n.t("Кнопка скачивания в плеере", "Download button in player"), isOn: $settings.videoHUDEnabled)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Блокировать автовоспроизведение", "Block autoplay"), isOn: $settings.blockAutoplay)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Отчёт Tor на главной", "Tor report on home"), isOn: $settings.showTorReportCard)
-                    .listRowBackground(rowBg)
-            }
-
-            Section(L10n.t("Tor и мосты", "Tor & Bridges")) {
-                Toggle(L10n.t("Автоподбор рабочего моста", "Auto-failover to working bridge"), isOn: $settings.autoFailoverBridges)
-                    .listRowBackground(rowBg)
-                Toggle(L10n.t("Автообновление списка мостов", "Auto-update bridge list"), isOn: $settings.autoUpdateBridges)
-                    .listRowBackground(rowBg)
-            }
-
-            Section(L10n.t("Перевод (как в Safari)", "Translation (Safari-style)")) {
-                Picker(L10n.t("OCR язык комиксов", "Comic OCR language"), selection: $settings.ocrSourceLanguage) {
-                    ForEach(OCRSourceLanguage.allCases) { lang in
-                        Text(lang.title).tag(lang)
-                    }
-                }
-                .listRowBackground(rowBg)
-
-                if #available(iOS 18.0, *) {
-                    Button {
-                        Haptics.light()
-                        appleTranslation.requestLanguagePackDownload(source: "en", target: settings.translationTarget.rawValue)
-                    } label: {
-                        HStack {
-                            Text(L10n.t("Оффлайн-пакет перевода iOS", "iOS Offline Translation Pack"))
-                                .foregroundStyle(textPrimary)
-                            Spacer()
-                            if appleTranslation.isCheckingPack {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Text(appleTranslation.isPackInstalledForCurrentTarget
-                                     ? L10n.t("Установлен", "Installed")
-                                     : L10n.t("Скачать", "Download"))
-                                    .font(ThemePalette.uiFont(13.5, weight: .medium))
-                                    .foregroundStyle(appleTranslation.isPackInstalledForCurrentTarget ? Color(hex: "34C759") : Color(hex: "007AFF"))
-                            }
-                        }
-                    }
-                    .listRowBackground(rowBg)
-                    .task {
-                        await appleTranslation.refreshPackStatus(source: "en", target: settings.translationTarget.rawValue)
-                    }
-                }
-            }
-
-            Section {
-                Button(L10n.t("Вернуть стандартное избранное", "Restore default favorites")) {
-                    browser.resetDefaultFavorites()
-                }
-                .foregroundStyle(Color(hex: "007AFF"))
-                .listRowBackground(rowBg)
-            }
-        }
-        .listSectionSpacing(.compact)
-        .scrollContentBackground(.hidden)
-        .background(bg.ignoresSafeArea())
-        .navigationTitle(L10n.t("Основные", "General"))
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     // MARK: - About Submenu
@@ -590,107 +506,114 @@ struct SettingsView: View {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let shortCommit = (buildCommit?.isEmpty == false) ? String(buildCommit!.prefix(7)) : "dev"
 
-        return List {
-            Section {
-                VStack(spacing: 10) {
-                    if let uiImg = UIImage(named: "IconPreviewObsidian") {
-                        Image(uiImage: uiImg)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 72, height: 72)
-                            .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).stroke(Color.primary.opacity(0.12), lineWidth: 0.7))
-                    } else {
-                        OnionShieldGlyph(statusColor: settings.accentPalette.color, size: 58, isLight: ThemePalette.isLight, pulsing: false)
-                    }
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 12) {
+                VStack(spacing: 8) {
+                    Image(settings.selectedAppIcon.previewAsset)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 64, height: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Color.primary.opacity(0.12), lineWidth: 0.7))
                     Text("Aura Web")
-                        .font(ThemePalette.uiFont(21, weight: .bold))
+                        .font(ThemePalette.uiFont(20, weight: .bold))
                         .foregroundStyle(textPrimary)
                     Text("V 1.0 • iOS")
-                        .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
                         .foregroundStyle(textSecondary)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .listRowBackground(Color.clear)
-            }
+                .padding(.vertical, 10)
 
-            Section(L10n.t("О ПРОЕКТЕ", "ABOUT")) {
-                Text(L10n.t(
-                    "Сделал Костя, студент. Захотелось нормальный быстрый браузер на iPhone с Tor, щитом Aura Block и без лишнего мусора.",
-                    "Made by Kostya, a student. Wanted a fast, clean iPhone browser with built-in Tor, Aura Block, and no extra clutter."
-                ))
-                .font(ThemePalette.uiFont(14.5))
-                .foregroundStyle(textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 2)
-                .listRowBackground(rowBg)
-            }
-
-            Section(L10n.t("СБОРКА И ДВИЖОК", "BUILD & ENGINE")) {
-                aboutInfoRow(L10n.t("Разработчик", "Developer"), L10n.t("Костя (студент)", "Kostya (student)"))
-                aboutInfoRow(L10n.t("Версия", "Version"), "V 1.0")
-                aboutInfoRow(L10n.t("Сборка", "Commit"), shortCommit)
-                aboutInfoRow(L10n.t("Движок", "Engine"), "WKWebView (WebKit)")
-                aboutInfoRow("Tor", "CTor 0.4.9.18")
-            }
-
-            Section(L10n.t("РЕЗЕРВНАЯ КОПИЯ", "BACKUP")) {
-                Button {
-                    Haptics.light()
-                    exportPassphrase = ""
-                    showExportPassAlert = true
-                } label: {
-                    HStack(spacing: 12) {
-                        TelegramSquircleIcon(symbol: "square.and.arrow.up.fill", colors: [Color(hex: "34C759")], size: 28)
-                        Text(L10n.t("Экспорт резервной копии", "Export Backup"))
-                            .font(ThemePalette.uiFont(15))
-                            .foregroundStyle(textPrimary)
-                        Spacer()
-                        Text("AES-256")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(textSecondary)
-                    }
+                settingsCard {
+                    Text(L10n.t(
+                        "Сделал Костя, студент. Захотелось нормальный быстрый браузер на iPhone с Tor, щитом Aura Block и без лишнего мусора.",
+                        "Made by Kostya, a student. Wanted a fast, clean iPhone browser with built-in Tor, Aura Block, and no extra clutter."
+                    ))
+                    .font(ThemePalette.uiFont(14))
+                    .foregroundStyle(textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(13)
                 }
-                .listRowBackground(rowBg)
 
-                Button {
-                    Haptics.light()
-                    showBackupImporter = true
-                } label: {
-                    HStack(spacing: 12) {
-                        TelegramSquircleIcon(symbol: "square.and.arrow.down.fill", colors: [Color(hex: "0A84FF")], size: 28)
-                        Text(L10n.t("Импорт резервной копии", "Import Backup"))
-                            .font(ThemePalette.uiFont(15))
-                            .foregroundStyle(textPrimary)
-                        Spacer()
-                        chevron
-                    }
+                settingsCard {
+                    aboutInfoRow(L10n.t("Разработчик", "Developer"), L10n.t("Костя (студент)", "Kostya (student)"))
+                    Divider().overlay(ThemePalette.hairline()).padding(.leading, 13)
+                    aboutInfoRow(L10n.t("Версия", "Version"), "V 1.0")
+                    Divider().overlay(ThemePalette.hairline()).padding(.leading, 13)
+                    aboutInfoRow(L10n.t("Сборка", "Commit"), shortCommit)
+                    Divider().overlay(ThemePalette.hairline()).padding(.leading, 13)
+                    aboutInfoRow(L10n.t("Движок", "Engine"), "WKWebView (WebKit)")
+                    Divider().overlay(ThemePalette.hairline()).padding(.leading, 13)
+                    aboutInfoRow("Tor", "CTor 0.4.9.18")
                 }
-                .listRowBackground(rowBg)
-            }
 
-            Section(L10n.t("ИСХОДНЫЙ КОД", "SOURCE CODE")) {
-                if let repoURL = URL(string: "https://github.com/NoRsKiKiT/DarkOnion") {
-                    Link(destination: repoURL) {
-                        HStack(spacing: 12) {
-                            TelegramSquircleIcon(symbol: "chevron.left.forwardslash.chevron.right", colors: [Color(hex: "30363D")], size: 28)
-                            Text("GitHub • NoRsKiKiT/DarkOnion")
-                                .font(ThemePalette.uiFont(15))
+                settingsCard {
+                    Button {
+                        Haptics.light()
+                        exportPassphrase = ""
+                        showExportPassAlert = true
+                    } label: {
+                        HStack(spacing: 11) {
+                            TelegramSquircleIcon(symbol: "square.and.arrow.up.fill", colors: [Color(hex: "34C759")], size: 26)
+                            Text(L10n.t("Экспорт резервной копии", "Export Backup"))
+                                .font(ThemePalette.uiFont(14.5))
                                 .foregroundStyle(textPrimary)
                             Spacer()
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 12, weight: .semibold))
+                            Text("AES-256")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(textSecondary)
                         }
+                        .padding(.horizontal, 13)
+                        .frame(minHeight: 43)
+                        .contentShape(Rectangle())
                     }
-                    .listRowBackground(rowBg)
+                    .buttonStyle(.plain)
+
+                    cardDivider
+
+                    Button {
+                        Haptics.light()
+                        showBackupImporter = true
+                    } label: {
+                        HStack(spacing: 11) {
+                            TelegramSquircleIcon(symbol: "square.and.arrow.down.fill", colors: [Color(hex: "0A84FF")], size: 26)
+                            Text(L10n.t("Импорт резервной копии", "Import Backup"))
+                                .font(ThemePalette.uiFont(14.5))
+                                .foregroundStyle(textPrimary)
+                            Spacer()
+                            chevron
+                        }
+                        .padding(.horizontal, 13)
+                        .frame(minHeight: 43)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if let repoURL = URL(string: "https://github.com/NoRsKiKiT/DarkOnion") {
+                    settingsCard {
+                        Link(destination: repoURL) {
+                            HStack(spacing: 11) {
+                                TelegramSquircleIcon(symbol: "chevron.left.forwardslash.chevron.right", colors: [Color(hex: "30363D")], size: 26)
+                                Text("GitHub • NoRsKiKiT/DarkOnion")
+                                    .font(ThemePalette.uiFont(14.5))
+                                    .foregroundStyle(textPrimary)
+                                Spacer()
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(textSecondary)
+                            }
+                            .padding(.horizontal, 13)
+                            .frame(minHeight: 43)
+                        }
+                    }
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .padding(.bottom, 20)
         }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(.compact)
-        .scrollContentBackground(.hidden)
         .background(bg.ignoresSafeArea())
         .navigationTitle(L10n.t("О приложении", "About"))
         .navigationBarTitleDisplayMode(.inline)
@@ -760,11 +683,406 @@ struct SettingsView: View {
 
     private func aboutInfoRow(_ title: String, _ value: String) -> some View {
         HStack {
-            Text(title).font(ThemePalette.uiFont(15)).foregroundStyle(textPrimary)
+            Text(title).font(ThemePalette.uiFont(14.5)).foregroundStyle(textPrimary)
             Spacer(minLength: 10)
-            Text(value).font(.system(size: 13.5, design: .monospaced)).foregroundStyle(textSecondary).lineLimit(1)
+            Text(value).font(.system(size: 13, design: .monospaced)).foregroundStyle(textSecondary).lineLimit(1)
         }
-        .listRowBackground(rowBg)
+        .padding(.horizontal, 13)
+        .frame(minHeight: 40)
+    }
+}
+
+// MARK: - Isolated Leaf Subviews (Zero Root SettingsView Re-renders!)
+
+private struct SettingsVaultRow: View {
+    @ObservedObject private var vaultMedia = VaultMediaStore.shared
+    let title: String
+    let textPrimary: Color
+    let textSecondary: Color
+
+    var body: some View {
+        HStack(spacing: 11) {
+            TelegramSquircleIcon(symbol: "faceid", colors: [Color(hex: "34C759")], size: 26)
+            Text(title)
+                .font(ThemePalette.uiFont(15))
+                .foregroundStyle(textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            Text(vaultMedia.items.isEmpty ? "Face ID" : "\(vaultMedia.photoCount) ф • \(vaultMedia.videoCount) в")
+                .font(ThemePalette.uiFont(13.5))
+                .foregroundStyle(textSecondary)
+                .lineLimit(1)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.secondary.opacity(0.45))
+        }
+        .padding(.horizontal, 13)
+        .frame(minHeight: 43)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct SettingsArchiveRow: View {
+    @ObservedObject private var archive = OfflineArchiveManager.shared
+    let textPrimary: Color
+    let textSecondary: Color
+
+    var body: some View {
+        HStack(spacing: 11) {
+            TelegramSquircleIcon(symbol: "tray.full.fill", colors: [Color(hex: "30B0C7")], size: 26)
+            Text(L10n.t("Оффлайн-архив", "Offline Archive"))
+                .font(ThemePalette.uiFont(15))
+                .foregroundStyle(textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            Text("\(archive.items.count)")
+                .font(ThemePalette.uiFont(13.5))
+                .foregroundStyle(textSecondary)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.secondary.opacity(0.45))
+        }
+        .padding(.horizontal, 13)
+        .frame(minHeight: 43)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct SettingsUpdatesRow: View {
+    @ObservedObject private var checker = UpdateCheckerService.shared
+    let textPrimary: Color
+    let textSecondary: Color
+
+    var body: some View {
+        HStack(spacing: 11) {
+            TelegramSquircleIcon(symbol: "arrow.down.app.fill", colors: [Color(hex: "34C759")], size: 26)
+            Text(L10n.t("Обновления", "Updates"))
+                .font(ThemePalette.uiFont(15))
+                .foregroundStyle(textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            if checker.hasUpdateBadge {
+                Text(L10n.t("Новая версия", "New Version"))
+                    .font(ThemePalette.uiFont(10.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color(hex: "34C759")))
+            } else {
+                Text("V 1.0")
+                    .font(ThemePalette.uiFont(13.5))
+                    .foregroundStyle(textSecondary)
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.secondary.opacity(0.45))
+        }
+        .padding(.horizontal, 13)
+        .frame(minHeight: 43)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct SettingsUpdatesHeroButton: View {
+    @ObservedObject private var checker = UpdateCheckerService.shared
+    let isLight: Bool
+    let textPrimary: Color
+    let textSecondary: Color
+    let action: () -> Void
+
+    var body: some View {
+        let accent = checker.hasUpdateBadge ? Color(hex: "34C759") : Color(hex: "5856D6")
+        Button(action: action) {
+            HStack(spacing: 8) {
+                ZStack(alignment: .topTrailing) {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(accent.opacity(isLight ? 0.14 : 0.20))
+                        .frame(width: 28, height: 28)
+                    Image(systemName: "arrow.down.app.fill")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 28, height: 28)
+                    if checker.hasUpdateBadge {
+                        Circle().fill(Color(hex: "34C759")).frame(width: 7, height: 7).offset(x: 2, y: -2)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(L10n.t("Обновл.", "Updates"))
+                        .font(ThemePalette.uiFont(12.2, weight: .bold))
+                        .foregroundStyle(textPrimary)
+                        .lineLimit(1)
+                    Text(checker.hasUpdateBadge ? L10n.t("Новое!", "New!") : L10n.t("Актуально", "Latest"))
+                        .font(ThemePalette.uiFont(10, weight: .medium))
+                        .foregroundStyle(checker.hasUpdateBadge ? Color(hex: "34C759") : textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isLight ? Color.black.opacity(0.035) : Color.white.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.5))
+        }
+        .buttonStyle(LiquidPressStyle())
+    }
+}
+
+// MARK: - Compact Standalone General Settings (Lazy Load + Useful Features)
+
+private struct GeneralSettingsView: View {
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var browser: BrowserStore
+    @ObservedObject private var appleTranslation = AppleTranslationBridge.shared
+
+    private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
+    private var rowBg: Color { ThemePalette.surface(mode: settings.themeMode) }
+    private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
+    private var textSecondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
+    private var accent: Color { settings.accentPalette.color }
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 12) {
+                // Language & Clipboard
+                groupCard(L10n.t("ЯЗЫК И БЫСТРЫЕ ДЕЙСТВИЯ", "LANGUAGE & QUICK ACTIONS")) {
+                    Picker("", selection: $settings.language) {
+                        ForEach(AppLanguage.allCases) { lang in Text(lang.title).tag(lang) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(10)
+
+                    rowDivider
+
+                    Button {
+                        UIPasteboard.general.string = ""
+                        Haptics.success()
+                        browser.showToast(L10n.t("Буфер обмена очищен", "Clipboard cleared"), symbol: "sparkles", style: .success)
+                    } label: {
+                        HStack(spacing: 10) {
+                            TelegramSquircleIcon(symbol: "doc.on.clipboard", colors: [Color(hex: "FF9500")], size: 25)
+                            Text(L10n.t("Очистить буфер обмена", "Clear clipboard"))
+                                .font(ThemePalette.uiFont(14.5))
+                                .foregroundStyle(textPrimary)
+                            Spacer()
+                            Image(systemName: "trash")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(textSecondary)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 42)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Tabs
+                groupCard(L10n.t("ВКЛАДКИ", "TABS")) {
+                    toggleRow(L10n.t("Открывать ссылки в фоне", "Open links in background"), isOn: $settings.openLinksInBackground)
+                    rowDivider
+                    toggleRow(L10n.t("Новая вкладка рядом с текущей", "Open new tab next to current"), isOn: $settings.openNewTabNextToCurrent)
+                    rowDivider
+                    pickerMenuRow(
+                        title: L10n.t("Автозакрытие старых", "Close old tabs"),
+                        value: settings.autoCloseOldTabs.title
+                    ) {
+                        ForEach(AutoCloseTabsPeriod.allCases) { p in
+                            Button(p.title) { settings.autoCloseOldTabs = p; Haptics.selection() }
+                        }
+                    }
+                    rowDivider
+                    toggleRow(L10n.t("Подтверждать «Закрыть все»", "Confirm Close All"), isOn: $settings.confirmCloseAllTabs)
+                    rowDivider
+                    toggleRow(L10n.t("Восстанавливать вкладки при старте", "Restore last session"), isOn: $settings.restoreLastSession)
+                    rowDivider
+                    toggleRow(L10n.t("Сохранять историю просмотров", "Save browsing history"), isOn: $settings.saveHistory)
+                }
+
+                // Convenience & Gestures
+                groupCard(L10n.t("УДОБСТВО И ЖЕСТЫ", "CONVENIENCE & GESTURES")) {
+                    toggleRow(L10n.t("Полный адрес (URL) в строке", "Show full URL in bar"), isOn: $settings.showFullURLInBar)
+                    rowDivider
+                    toggleRow(L10n.t("Свайп по панели меняет вкладки", "Swipe bar switches tabs"), isOn: $settings.swipeBarSwitchesTabs)
+                    rowDivider
+                    toggleRow(L10n.t("Скрывать панель при прокрутке", "Hide bar while scrolling"), isOn: $settings.autoHideBarOnScroll)
+                    rowDivider
+                    toggleRow(L10n.t("Потянуть для обновления", "Pull to refresh"), isOn: $settings.pullToRefreshEnabled)
+                    rowDivider
+                    toggleRow(L10n.t("Свайп от края «Назад / Вперёд»", "Edge swipe Back / Forward"), isOn: $settings.edgeSwipeNavigation)
+                    rowDivider
+                    toggleRow(L10n.t("Полоса загрузки в капсуле", "Loading bar in capsule"), isOn: $settings.showLoadingBarOnCapsule)
+                    rowDivider
+                    toggleRow(L10n.t("Запоминать позицию прокрутки", "Remember scroll position"), isOn: $settings.restoreScrollPosition)
+                    rowDivider
+                    toggleRow(L10n.t("Предпросмотр ссылок", "Link previews"), isOn: $settings.linkPreviewsEnabled)
+                    rowDivider
+                    toggleRow(L10n.t("Распознавать номера и даты", "Detect phone numbers & dates"), isOn: $settings.dataDetectorsEnabled)
+                    rowDivider
+                    toggleRow(L10n.t("Размытие в многозадачности", "Blur in App Switcher"), isOn: $settings.appSwitcherPrivacyBlur)
+                    rowDivider
+                    toggleRow(L10n.t("Встряхнуть — экстренный выход", "Shake for panic exit"), isOn: $settings.panicShakeEnabled)
+                    rowDivider
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(L10n.t("Тактильный отклик", "Haptics Strength"))
+                            .font(ThemePalette.uiFont(14))
+                            .foregroundStyle(textPrimary)
+                        Picker("", selection: $settings.hapticsStrength) {
+                            ForEach(HapticsStrength.allCases) { hs in Text(hs.title).tag(hs) }
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: settings.hapticsStrength) { _, _ in Haptics.medium() }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                }
+
+                // Sites, Video & Tor
+                groupCard(L10n.t("САЙТЫ, ВИДЕО И TOR", "SITES, VIDEO & TOR")) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text(L10n.t("Масштаб страниц", "Page zoom"))
+                                .font(ThemePalette.uiFont(14.5))
+                                .foregroundStyle(textPrimary)
+                            Spacer()
+                            Text("\(Int((settings.defaultPageZoom * 100).rounded()))%")
+                                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(accent)
+                        }
+                        Slider(value: $settings.defaultPageZoom, in: 0.85...1.25, step: 0.05)
+                            .tint(accent)
+                            .onChange(of: settings.defaultPageZoom) { _, newZoom in
+                                browser.applyPageZoomCommand?(newZoom)
+                            }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    rowDivider
+                    toggleRow(L10n.t("Кнопка скачивания в плеере", "Download button in player"), isOn: $settings.videoHUDEnabled)
+                    rowDivider
+                    toggleRow(L10n.t("Блокировать автовоспроизведение", "Block autoplay"), isOn: $settings.blockAutoplay)
+                    rowDivider
+                    toggleRow(L10n.t("Отчёт Tor на главной", "Tor report on home"), isOn: $settings.showTorReportCard)
+                    rowDivider
+                    toggleRow(L10n.t("Автоподбор рабочего моста", "Auto-failover to working bridge"), isOn: $settings.autoFailoverBridges)
+                    rowDivider
+                    toggleRow(L10n.t("Автообновление списка мостов", "Auto-update bridge list"), isOn: $settings.autoUpdateBridges)
+                }
+
+                // Translation (Safari-style)
+                groupCard(L10n.t("ПЕРЕВОД (КАК В SAFARI)", "TRANSLATION (SAFARI-STYLE)")) {
+                    pickerMenuRow(
+                        title: L10n.t("Язык комиксов (OCR)", "Comic OCR language"),
+                        value: settings.ocrSourceLanguage.title
+                    ) {
+                        ForEach(OCRSourceLanguage.allCases) { lang in
+                            Button(lang.title) { settings.ocrSourceLanguage = lang; Haptics.selection() }
+                        }
+                    }
+
+                    if #available(iOS 18.0, *) {
+                        rowDivider
+                        Button {
+                            Haptics.light()
+                            appleTranslation.requestLanguagePackDownload(source: "en", target: settings.translationTarget.rawValue)
+                        } label: {
+                            HStack {
+                                Text(L10n.t("Оффлайн-пакет перевода iOS", "iOS Offline Pack"))
+                                    .font(ThemePalette.uiFont(14.5))
+                                    .foregroundStyle(textPrimary)
+                                Spacer()
+                                if appleTranslation.isCheckingPack {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Text(appleTranslation.isPackInstalledForCurrentTarget
+                                         ? L10n.t("Установлен", "Installed")
+                                         : L10n.t("Скачать", "Download"))
+                                        .font(ThemePalette.uiFont(13, weight: .medium))
+                                        .foregroundStyle(appleTranslation.isPackInstalledForCurrentTarget ? Color(hex: "34C759") : Color(hex: "0A84FF"))
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 42)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .task {
+                            await appleTranslation.refreshPackStatus(source: "en", target: settings.translationTarget.rawValue)
+                        }
+                    }
+                }
+
+                Button {
+                    Haptics.light()
+                    browser.resetDefaultFavorites()
+                } label: {
+                    Text(L10n.t("Вернуть стандартное избранное", "Restore default favorites"))
+                        .font(ThemePalette.uiFont(14.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: "0A84FF"))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(rowBg))
+                        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+                }
+                .buttonStyle(LiquidPressStyle())
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 26)
+        }
+        .background(bg.ignoresSafeArea())
+        .navigationTitle(L10n.t("Основные", "General"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func groupCard<Content: View>(_ header: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(header)
+                .font(ThemePalette.uiFont(10.5, weight: .semibold))
+                .foregroundStyle(textSecondary)
+                .padding(.leading, 10)
+            VStack(spacing: 0) {
+                content()
+            }
+            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(rowBg))
+            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+        }
+    }
+
+    private var rowDivider: some View {
+        Divider().overlay(ThemePalette.hairline()).padding(.leading, 12)
+    }
+
+    private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(title, isOn: isOn)
+            .font(ThemePalette.uiFont(14.5))
+            .foregroundStyle(textPrimary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 41)
+    }
+
+    private func pickerMenuRow<MenuItems: View>(title: String, value: String, @ViewBuilder items: () -> MenuItems) -> some View {
+        HStack {
+            Text(title)
+                .font(ThemePalette.uiFont(14.5))
+                .foregroundStyle(textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Menu {
+                items()
+            } label: {
+                HStack(spacing: 4) {
+                    Text(value)
+                        .font(ThemePalette.uiFont(13.5, weight: .medium))
+                        .foregroundStyle(textSecondary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(textSecondary.opacity(0.6))
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 41)
     }
 }
 

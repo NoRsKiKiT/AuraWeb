@@ -313,7 +313,7 @@ struct TorControlSheet: View {
             }
             .sheet(isPresented: $showBridgesSheetLocal) {
                 BridgesView(bridgeStore: bridgeStore, tor: tor, settings: settings)
-                    .presentationDetents([.fraction(0.68), .large])
+                    .presentationDetents([.fraction(0.76), .large])
                     .presentationDragIndicator(.visible)
                     .presentationCornerRadius(28)
             }

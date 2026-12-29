@@ -83,12 +83,6 @@ struct StartPageView: View {
                             .frame(width: 40, height: 40)
                         }
                         .buttonStyle(LiquidPressStyle())
-                        .contextMenu {
-                            Button(L10n.t("Управление Tor", "Tor Control"), systemImage: "shield.lefthalf.filled") { onOpenTorSheet() }
-                            Button(L10n.t("Новая цепочка", "New Circuit"), systemImage: "arrow.triangle.2.circlepath") { tor.requestNewCircuit() }
-                            Button(L10n.t("Оффлайн-архив", "Offline Archive"), systemImage: "tray.full") { store.showOfflineArchive = true }
-                            Button(L10n.t("Мосты и пинг", "Bridges & Ping"), systemImage: "antenna.radiowaves.left.and.right") { store.showBridgesSheet = true }
-                        }
                     }
                 }
                 .padding(.top, metrics.isCompact ? 10 : 18)

@@ -180,7 +180,7 @@ struct RootBrowserView: View {
         .sheet(isPresented: $store.showTorSheet) { TorControlSheet(tor: tor, bridgeStore: bridgeStore, settings: settings, browser: store) }
         .sheet(isPresented: $store.showBridgesSheet) {
             BridgesView(bridgeStore: bridgeStore, tor: tor, settings: settings)
-                .presentationDetents([.fraction(0.68), .large])
+                .presentationDetents([.fraction(0.76), .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }

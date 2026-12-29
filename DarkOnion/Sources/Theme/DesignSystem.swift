@@ -452,9 +452,9 @@ struct FavoriteBrandIcon: View {
                         let r1 = min(s.width, s.height) * 0.32
                         let r2 = r1 * 0.58
                         ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r1, y: c.y - r1, width: r1 * 2, height: r1 * 2)),
-                                   with: .color(.white.opacity(0.95)), lineWidth: max(2.4, size * 0.046))
+                                   with: .color(.white.opacity(0.95)), lineWidth: max(1.1, size * 0.046))
                         ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r2, y: c.y - r2, width: r2 * 2, height: r2 * 2)),
-                                   with: .color(Color(hex: "93C5FD").opacity(0.88)), lineWidth: max(1.9, size * 0.038))
+                                   with: .color(Color(hex: "93C5FD").opacity(0.88)), lineWidth: max(0.9, size * 0.038))
                         let core = size * 0.145
                         ctx.fill(Path(ellipseIn: CGRect(x: c.x - core / 2, y: c.y - core / 2, width: core, height: core)),
                                  with: .color(.white))
@@ -564,7 +564,7 @@ struct FavoriteBrandIcon: View {
                     Canvas { ctx, s in
                         let c = CGPoint(x: s.width / 2, y: s.height / 2)
                         let r = min(s.width, s.height) * 0.25
-                        let lw = max(3.6, size * 0.115)
+                        let lw = max(1.8, size * 0.115)
                         let segs: [(Double, Double, String)] = [
                             (-45, 45, "4285F4"),
                             (45, 145, "34A853"),

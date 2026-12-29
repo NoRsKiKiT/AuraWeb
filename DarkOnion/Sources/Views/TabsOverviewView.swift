@@ -422,7 +422,7 @@ struct TabsOverviewView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 50)
 
-            // Right: Blue Accent Done (✓) matching photo-1.jpg
+            // Right: Crisp Solid Blue Done (✓) matching photo-4.jpg
             Button {
                 Haptics.medium()
                 if store.activeScope != .vault { vaultAuth.lockVaultOnly() }
@@ -430,15 +430,14 @@ struct TabsOverviewView: View {
                 dismiss()
             } label: {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 19, weight: .bold))
+                    .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 50, height: 50)
                     .background(
                         Circle()
                             .fill(Color(hex: "3B82F6"))
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8))
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7))
                     )
-                    .shadow(color: Color(hex: "3B82F6").opacity(0.35), radius: 8, y: 3)
             }
             .buttonStyle(LiquidPressStyle())
         }
@@ -447,100 +446,112 @@ struct TabsOverviewView: View {
     private var capsuleScopeSwitcher: some View {
         let regularCount = store.tabs(for: .regular).count
         let activeIdx = scopeOrder.firstIndex(of: selectedScope) ?? 1
+        let labels: [String] = [
+            L10n.t("Частный доступ", "Private"),
+            russianTabsCountLabel(regularCount),
+            "18+"
+        ]
 
         return GeometryReader { geo in
-            let inset: CGFloat = 4
-            let innerW = max(1, geo.size.width - inset * 2)
-            let segW = innerW / 3.0
-            let rawOffset = CGFloat(activeIdx) * segW + capsuleDragOffset
-            let clampedOffset = min(max(0, rawOffset), segW * 2.0)
-            let rubberOffset: CGFloat = {
-                if rawOffset < 0 { return rawOffset * 0.12 }
-                if rawOffset > segW * 2.0 { return segW * 2.0 + (rawOffset - segW * 2.0) * 0.12 }
-                return rawOffset
+            let trackW = max(1, geo.size.width)
+            let trackH = geo.size.height
+            let stepW = trackW * 0.43
+            let lensW = max(116, min(trackW * 0.49, 152))
+            let lensH = trackH - 8
+
+            // Continuous carousel position: dragging RIGHT moves pos toward 0 (left item)
+            let rawPos = CGFloat(activeIdx) - (capsuleDragOffset / stepW)
+            let carouselPos: CGFloat = {
+                if rawPos < 0 { return rawPos * 0.22 }
+                if rawPos > 2 { return 2 + (rawPos - 2) * 0.22 }
+                return rawPos
             }()
             let highlightIdx = dragHoverIndex ?? activeIdx
 
-            ZStack(alignment: .leading) {
+            ZStack {
+                // Outer Liquid Glass Track
                 LiquidGlassBackground(
                     shape: Capsule(),
-                    tintOpacity: max(0.60, settings.glassOpacity),
-                    interactive: false,
-                    specularStrength: isDraggingCapsule ? 1.25 : 1.0
+                    tintOpacity: max(0.56, settings.glassOpacity * 0.90),
+                    interactive: true,
+                    specularStrength: isDraggingCapsule ? 1.15 : 0.92
                 )
 
-                // Silky Liquid Glass sliding lens bubble matching photo-1.jpg
+                // Center Glass Lens Bubble (exact Safari iOS 27 look from photo-4.jpg!)
                 Capsule()
                     .fill(
                         isLight
-                            ? Color.black.opacity(isDraggingCapsule ? 0.14 : 0.10)
-                            : Color.white.opacity(isDraggingCapsule ? 0.28 : 0.21)
+                            ? Color.white.opacity(isDraggingCapsule ? 0.72 : 0.56)
+                            : Color.white.opacity(isDraggingCapsule ? 0.22 : 0.16)
                     )
                     .overlay(
                         Capsule()
                             .strokeBorder(
-                                isLight ? Color.black.opacity(0.10) : Color.white.opacity(isDraggingCapsule ? 0.45 : 0.28),
-                                lineWidth: isDraggingCapsule ? 1.0 : 0.7
+                                LinearGradient(
+                                    colors: isLight
+                                        ? [Color.white.opacity(0.9), Color.black.opacity(0.08)]
+                                        : [Color.white.opacity(isDraggingCapsule ? 0.42 : 0.28), Color.white.opacity(0.08), Color.white.opacity(0.18)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.8
                             )
                     )
-                    .shadow(color: .black.opacity(isDraggingCapsule ? 0.24 : 0.10), radius: isDraggingCapsule ? 8 : 3, y: 2)
-                    .frame(width: segW, height: geo.size.height - inset * 2)
-                    .scaleEffect(x: isDraggingCapsule ? 1.05 : 1.0, y: isDraggingCapsule ? 1.08 : 1.0)
-                    .offset(x: inset + rubberOffset)
-                    .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.80), value: isDraggingCapsule)
+                    .frame(width: lensW, height: lensH)
+                    .scaleEffect(x: isDraggingCapsule ? 1.05 : 1.0, y: isDraggingCapsule ? 1.06 : 1.0)
+                    .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.82), value: isDraggingCapsule)
 
-                HStack(spacing: 0) {
-                    // LEFT: Частный доступ (Private / Incognito — Face ID)
-                    capsuleSegmentLabel(
-                        title: L10n.t("Частный", "Private"),
-                        symbol: (settings.vaultFaceIDEnabled && !vaultAuth.isIncognitoUnlocked) ? "lock.fill" : nil,
-                        isActive: highlightIdx == 0,
-                        width: segW
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.82)) {
-                            capsuleDragOffset = 0
-                            dragHoverIndex = nil
-                            switchScope(to: .incognito)
-                        }
-                    }
-
-                    // CENTER: Regular Tabs ("N вкладок")
-                    capsuleSegmentLabel(
-                        title: russianTabsCountLabel(regularCount),
-                        symbol: nil,
-                        isActive: highlightIdx == 1,
-                        width: segW
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.82)) {
-                            capsuleDragOffset = 0
-                            dragHoverIndex = nil
-                            switchScope(to: .regular)
-                        }
-                    }
-
-                    // RIGHT: 18+ Protected Folder (Face ID)
-                    capsuleSegmentLabel(
-                        title: "18+",
-                        symbol: (settings.vaultFaceIDEnabled && !vaultAuth.isUnlocked) ? "lock.fill" : nil,
-                        isActive: highlightIdx == 2,
-                        width: segW
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.82)) {
-                            capsuleDragOffset = 0
-                            dragHoverIndex = nil
-                            switchScope(to: .vault)
-                        }
+                // Sliding Edge-Masked Scope Labels (neighboring titles fade under curved edges!)
+                ZStack {
+                    ForEach(0..<3, id: \.self) { idx in
+                        let dist = CGFloat(idx) - carouselPos
+                        let absDist = abs(dist)
+                        let isFocused = (idx == highlightIdx) && absDist < 0.55
+                        Text(labels[idx])
+                            .font(ThemePalette.uiFont(isFocused ? 14.5 : 13.5, weight: isFocused ? .semibold : .medium))
+                            .foregroundStyle(isFocused ? primary : primary.opacity(max(0.28, 0.62 - absDist * 0.22)))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.80)
+                            .frame(width: lensW - 14)
+                            .scaleEffect(isFocused ? 1.02 : 0.95)
+                            .offset(x: dist * stepW)
                     }
                 }
-                .padding(.horizontal, inset)
+                .frame(width: trackW, height: trackH)
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .black.opacity(0.55), location: 0.08),
+                            .init(color: .black, location: 0.20),
+                            .init(color: .black, location: 0.80),
+                            .init(color: .black.opacity(0.55), location: 0.92),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .clipShape(Capsule())
+                .allowsHitTesting(false)
             }
             .contentShape(Capsule())
+            .onTapGesture { location in
+                let x = location.x
+                let targetIdx: Int
+                if x < trackW * 0.30 {
+                    targetIdx = max(0, activeIdx - 1)
+                } else if x > trackW * 0.70 {
+                    targetIdx = min(2, activeIdx + 1)
+                } else {
+                    return
+                }
+                withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.84)) {
+                    capsuleDragOffset = 0
+                    dragHoverIndex = nil
+                    switchScope(to: scopeOrder[targetIdx])
+                }
+            }
             .gesture(
                 DragGesture(minimumDistance: 5)
                     .onChanged { value in
@@ -549,16 +560,16 @@ struct TabsOverviewView: View {
                             Haptics.soft()
                         }
                         capsuleDragOffset = value.translation.width
-                        let candidate = min(2, max(0, Int((clampedOffset / segW).rounded())))
+                        let candidate = min(2, max(0, Int((CGFloat(activeIdx) - value.translation.width / stepW).rounded())))
                         if candidate != (dragHoverIndex ?? activeIdx) {
                             dragHoverIndex = candidate
                             Haptics.selection()
                         }
                     }
                     .onEnded { value in
-                        let predictedX = CGFloat(activeIdx) * segW + value.translation.width + (value.predictedEndTranslation.width - value.translation.width) * 0.25
-                        let targetIdx = min(2, max(0, Int((predictedX / segW).rounded())))
-                        withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.80)) {
+                        let predictedShift = value.translation.width + (value.predictedEndTranslation.width - value.translation.width) * 0.28
+                        let targetIdx = min(2, max(0, Int((CGFloat(activeIdx) - predictedShift / stepW).rounded())))
+                        withAnimation(.interactiveSpring(response: 0.32, dampingFraction: 0.82)) {
                             isDraggingCapsule = false
                             capsuleDragOffset = 0
                             dragHoverIndex = nil
@@ -568,27 +579,9 @@ struct TabsOverviewView: View {
             )
         }
     }
-
-    private func capsuleSegmentLabel(title: String, symbol: String?, isActive: Bool, width: CGFloat) -> some View {
-        HStack(spacing: 3.5) {
-            if let symbol {
-                Image(systemName: symbol)
-                    .font(.system(size: 10, weight: .semibold))
-            }
-            Text(title)
-                .font(ThemePalette.uiFont(isActive ? 12.2 : 11.4, weight: isActive ? .bold : .medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.68)
-        }
-        .foregroundStyle(isActive ? primary : primary.opacity(0.58))
-        .scaleEffect(isActive ? 1.03 : 0.96)
-        .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.82), value: isActive)
-        .frame(width: width)
-        .frame(maxHeight: .infinity)
-    }
 }
 
-// MARK: - Safari Variant-A Card (Real Preview + Corner × + Smooth Both-Way Swipe Close + Inline Tag Under Link)
+// MARK: - Safari Variant-A Card (Miniature Start Page + Real Preview + Corner × + Smooth Both-Way Swipe Close + Inline Tag)
 
 private struct SafariTabCard: View {
     let tab: TabItem
@@ -618,6 +611,12 @@ private struct SafariTabCard: View {
                         Image(uiImage: snapshot)
                             .resizable()
                             .scaledToFill()
+                    } else if tab.url == nil {
+                        StartPageMiniPreview(
+                            favorites: store.favorites,
+                            settings: settings,
+                            isLight: isLight
+                        )
                     } else {
                         ZStack {
                             LinearGradient(
@@ -628,10 +627,15 @@ private struct SafariTabCard: View {
                                 endPoint: .bottomTrailing
                             )
                             VStack(spacing: 8) {
-                                Image(systemName: tab.isOnion ? "shield.lefthalf.filled" : (tab.url == nil ? "magnifyingglass" : "globe"))
-                                    .font(.system(size: 30, weight: .light))
-                                    .foregroundStyle(tab.isOnion ? ThemePalette.online.opacity(0.85) : primary.opacity(0.32))
-                                Text(tab.url == nil ? L10n.t("Новая вкладка", "New Tab") : tab.hostDisplay)
+                                ZStack {
+                                    Circle()
+                                        .fill(tab.isOnion ? ThemePalette.online.opacity(0.16) : primary.opacity(0.08))
+                                        .frame(width: 44, height: 44)
+                                    Image(systemName: tab.isOnion ? "shield.lefthalf.filled" : "globe")
+                                        .font(.system(size: 20, weight: .semibold))
+                                        .foregroundStyle(tab.isOnion ? ThemePalette.online : primary.opacity(0.55))
+                                }
+                                Text(tab.hostDisplay)
                                     .font(ThemePalette.uiFont(11, weight: .medium))
                                     .foregroundStyle(secondary)
                                     .lineLimit(1)
@@ -679,11 +683,11 @@ private struct SafariTabCard: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(
-                        isActive ? settings.accentPalette.color : ThemePalette.hairline(),
-                        lineWidth: isActive ? 2.2 : 0.7
+                        isActive ? settings.accentPalette.color.opacity(0.68) : (isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.14)),
+                        lineWidth: isActive ? 1.6 : 0.75
                     )
             )
-            .shadow(color: .black.opacity(isLight ? 0.10 : 0.35), radius: 8, y: 4)
+            .shadow(color: .black.opacity(isLight ? 0.08 : 0.30), radius: 6, y: 3)
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .onTapGesture {
                 guard !isClosing && abs(dragOffsetX) < 8 else { return }
@@ -920,5 +924,133 @@ private struct VaultTagPickerSheet: View {
             }
         }
         .preferredColorScheme(ThemePalette.colorScheme)
+    }
+}
+
+// MARK: - Miniature Start Page Replica (Replaces plain magnifying glass card in Tabs Overview)
+
+private struct StartPageMiniPreview: View {
+    let favorites: [FavoriteItem]
+    @ObservedObject var settings: AppSettings
+    @ObservedObject private var wpCache = WallpaperImageCache.shared
+    let isLight: Bool
+
+    var body: some View {
+        let fg: Color = isLight ? .black : .white
+        let colsCount = settings.favoriteColumns == 3 ? 3 : 4
+        let gridCols = Array(repeating: GridItem(.flexible(), spacing: 6), count: colsCount)
+        let previewFavs = Array(favorites.prefix(colsCount * 2))
+
+        ZStack {
+            // Active Wallpaper Background
+            if settings.wallpaper == .customPhoto,
+               !settings.customWallpaperPath.isEmpty,
+               let img = wpCache.image(forPath: settings.customWallpaperPath) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .opacity(settings.wallpaperOpacity)
+            } else if settings.wallpaper != .pureBlack {
+                Image(settings.wallpaper.rawValue)
+                    .resizable()
+                    .scaledToFill()
+                    .opacity(settings.wallpaperOpacity)
+            } else {
+                ThemePalette.background(mode: settings.themeMode)
+            }
+
+            // Soft vignette for crisp miniature readability
+            LinearGradient(
+                colors: isLight
+                    ? [Color.white.opacity(0.32), Color.white.opacity(0.14), Color.white.opacity(0.36)]
+                    : [Color.black.opacity(0.34), Color.black.opacity(0.18), Color.black.opacity(0.56)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            VStack(alignment: settings.homeHeaderCentered ? .center : .leading, spacing: 10) {
+                // Mini Header
+                ZStack {
+                    if settings.homeHeaderCentered {
+                        Text(settings.effectiveDisguiseLabel)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(fg.opacity(0.95))
+                            .lineLimit(1)
+                            .padding(.horizontal, 18)
+                    }
+                    HStack {
+                        if !settings.homeHeaderCentered {
+                            Text(settings.effectiveDisguiseLabel)
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(fg.opacity(0.95))
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Circle()
+                            .fill(isLight ? Color.white.opacity(0.65) : Color.white.opacity(0.18))
+                            .frame(width: 14, height: 14)
+                            .overlay(
+                                Image(systemName: "gearshape")
+                                    .font(.system(size: 7.5, weight: .semibold))
+                                    .foregroundStyle(fg.opacity(0.85))
+                            )
+                    }
+                }
+                .padding(.top, 10)
+
+                // Mini Favorites Brand Tiles
+                if !previewFavs.isEmpty {
+                    LazyVGrid(columns: gridCols, spacing: 8) {
+                        ForEach(previewFavs) { fav in
+                            FavoriteBrandIcon(
+                                item: fav,
+                                size: colsCount == 3 ? 28 : 24,
+                                iconShape: settings.favoriteIconShape
+                            )
+                        }
+                    }
+                } else {
+                    LazyVGrid(columns: gridCols, spacing: 8) {
+                        ForEach(0..<colsCount, id: \.self) { i in
+                            let palette: [Color] = [Color(hex: "FF5E3A"), Color(hex: "3B82F6"), Color(hex: "22C55E"), Color(hex: "E11D48")]
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(palette[i % palette.count].opacity(0.88))
+                                .frame(width: 24, height: 24)
+                        }
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                // Mini Bottom Liquid Address Bar
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(isLight ? Color.black.opacity(0.14) : Color.white.opacity(0.22))
+                        .frame(width: 13, height: 13)
+                    HStack(spacing: 3) {
+                        Circle()
+                            .fill(settings.accentPalette.color.opacity(0.9))
+                            .frame(width: 4.5, height: 4.5)
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(fg.opacity(0.32))
+                            .frame(width: 34, height: 3)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 14)
+                    .background(
+                        Capsule()
+                            .fill(isLight ? Color.white.opacity(0.70) : Color.black.opacity(0.45))
+                            .overlay(Capsule().strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.20), lineWidth: 0.5))
+                    )
+                    Circle()
+                        .fill(isLight ? Color.black.opacity(0.14) : Color.white.opacity(0.22))
+                        .frame(width: 13, height: 13)
+                }
+                .padding(.bottom, 8)
+            }
+            .padding(.horizontal, 10)
+        }
+        .clipped()
     }
 }

@@ -248,7 +248,13 @@ final class BrowserStore: ObservableObject {
             mediaType: mediaType,
             collectionID: collectionID
         )
-        tabs.insert(tab, at: 0)
+        if AppSettings.shared.openNewTabNextToCurrent,
+           let curID = activeTabID,
+           let curIdx = tabs.firstIndex(where: { $0.id == curID && $0.scope == targetScope }) {
+            tabs.insert(tab, at: min(curIdx + 1, tabs.count))
+        } else {
+            tabs.insert(tab, at: 0)
+        }
         if makeActive {
             activeScope = targetScope
             activeTabID = tab.id

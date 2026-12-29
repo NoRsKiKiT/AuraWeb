@@ -9,8 +9,8 @@ struct BridgesView: View {
     @State private var selectedFilter: BridgeTransport = .all
     @State private var expandCustom = true
     @State private var expandSelected = true
-    @State private var expandOther = false
-    @State private var expandOffline = false
+    @State private var expandOther = true
+    @State private var expandOffline = true
 
     @State private var showAddSheet = false
     @State private var showFeedURLSheet = false
@@ -181,7 +181,7 @@ struct BridgesView: View {
                             }
                         }
                         .padding(.horizontal, 16)
-                        .padding(.bottom, 86)
+                        .padding(.bottom, 98)
                     }
                 }
 
@@ -377,12 +377,17 @@ struct BridgesView: View {
                     Haptics.selection()
                     bridgeStore.setSelectionForAll(matching: selectedFilter, selected: !allShownSelected)
                 } label: {
-                    Text(allShownSelected ? L10n.t("Снять", "None") : L10n.t("Все", "All"))
-                        .font(ThemePalette.uiFont(12, weight: .semibold))
-                        .foregroundStyle(blueAccent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(blueAccent.opacity(isLight ? 0.10 : 0.16)))
+                    HStack(spacing: 3.5) {
+                        Image(systemName: allShownSelected ? "checkmark.circle.fill" : "circle.dashed")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(allShownSelected ? L10n.t("Снять", "None") : L10n.t("Выбр.", "Pick"))
+                            .font(ThemePalette.uiFont(11.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(blueAccent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(blueAccent.opacity(isLight ? 0.10 : 0.16)))
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 16)

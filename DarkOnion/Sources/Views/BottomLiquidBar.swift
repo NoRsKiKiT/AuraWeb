@@ -30,6 +30,11 @@ struct BottomLiquidBar: View {
         guard let url = store.activeTab?.url else {
             return ""
         }
+        if settings.showFullURLInBar {
+            return url.absoluteString
+                .replacingOccurrences(of: "^https?://(www\\.)?", with: "", options: .regularExpression)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        }
         return url.host?.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression) ?? url.absoluteString
     }
 
