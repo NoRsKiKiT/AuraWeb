@@ -600,7 +600,7 @@ struct OnboardingView: View {
                 Text(L10n.t("ПОИСКОВИК ПО УМОЛЧАНИЮ", "DEFAULT SEARCH ENGINE"))
                     .font(ThemePalette.uiFont(10.8, weight: .semibold)).foregroundStyle(secondary)
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    ForEach([SearchEngine.duckDuckGoOnion, .google, .torch, .brave]) { engine in
+                    ForEach([SearchEngine.google, .duckDuckGoOnion, .torch, .brave]) { engine in
                         let active = settings.defaultSearchEngine == engine
                         Button {
                             Haptics.selection()

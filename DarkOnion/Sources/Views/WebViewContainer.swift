@@ -17,7 +17,7 @@ struct WebViewContainer: UIViewRepresentable {
         let initPref = settings.preference(for: url.host)
         context.coordinator.currentTabID = tab.id
         context.coordinator.lastDesktopState = initPref.desktopMode ?? tab.desktopMode
-        context.coordinator.lastMobileAdaptState = initPref.mobileAdaptOverride ?? settings.mobileAdaptOnion
+        context.coordinator.lastMobileAdaptState = !(initPref.desktopMode ?? tab.desktopMode)
         context.coordinator.attachHandlers(to: webView)
         if url.isFileURL {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
@@ -41,7 +41,7 @@ struct WebViewContainer: UIViewRepresentable {
         }
         let pref = settings.preference(for: webView.url?.host ?? url.host)
         let desktop = pref.desktopMode ?? tab.desktopMode
-        let mobileAdapt = !desktop && (pref.mobileAdaptOverride ?? settings.mobileAdaptOnion)
+        let mobileAdapt = !desktop
         if context.coordinator.lastDesktopState != desktop {
             context.coordinator.lastDesktopState = desktop
             context.coordinator.lastMobileAdaptState = mobileAdapt
@@ -98,7 +98,7 @@ struct WebViewContainer: UIViewRepresentable {
 
         let pref = settings.preference(for: url.host)
         let desktop = pref.desktopMode ?? tab.desktopMode
-        let mobileAdapt = !desktop && (pref.mobileAdaptOverride ?? settings.mobileAdaptOnion)
+        let mobileAdapt = !desktop
         let allowJS = (settings.securityLevel != .paranoid) && pref.allowJavaScript
         let effectiveAdBlock = pref.adBlockOverride ?? settings.adBlockMode
         let effectiveCookie = pref.cookieModeOverride ?? settings.cookieBannerMode
@@ -868,7 +868,7 @@ struct WebViewContainer: UIViewRepresentable {
                 }
                 let pref = self.parent.settings.preference(for: webView.url?.host)
                 let desktop = pref.desktopMode ?? self.parent.tab.desktopMode
-                let mobileAdapt = !desktop && (pref.mobileAdaptOverride ?? self.parent.settings.mobileAdaptOnion)
+                let mobileAdapt = !desktop
                 webView.evaluateJavaScript(ContentBlockerService.mobileViewportAdaptScriptSource(enabled: mobileAdapt), completionHandler: nil)
 
                 if pref.autoTranslateRU || shouldLiveTranslate {
@@ -1025,18 +1025,23 @@ struct WebViewContainer: UIViewRepresentable {
             webView.loadHTMLString(html, baseURL: failingURL)
         }
 
-        // Strict Anti-Redirect on popup windows (stops new ad tabs when turning comic pages!)
+        // Anti-Redirect on popup windows: allow genuine link taps, block known ad domains & scripted cross-host popups silently
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             guard navigationAction.targetFrame == nil, let url = navigationAction.request.url else { return nil }
             let pref = parent.settings.preference(for: webView.url?.host)
-            if parent.settings.antiRedirectEnabled && pref.antiRedirectEnabled,
-               let sourceHost = webView.url?.host?.lowercased(),
-               let destHost = url.host?.lowercased(),
-               destHost != sourceHost && !destHost.hasSuffix("." + sourceHost) && !sourceHost.hasSuffix("." + destHost) {
+            let destHost = url.host?.lowercased() ?? ""
+            let isKnownAdHost = !destHost.isEmpty && ContentBlockerService.premiumAdAndAdultPopupDomains.contains(where: {
+                destHost == $0 || destHost.hasSuffix("." + $0)
+            })
+            let isUserLinkTap = navigationAction.navigationType == .linkActivated
+            let isCrossHost: Bool = {
+                guard let sourceHost = webView.url?.host?.lowercased(), !sourceHost.isEmpty, !destHost.isEmpty else { return false }
+                return destHost != sourceHost && !destHost.hasSuffix("." + sourceHost) && !sourceHost.hasSuffix("." + destHost)
+            }()
+            if parent.settings.antiRedirectEnabled && pref.antiRedirectEnabled && (isKnownAdHost || (!isUserLinkTap && isCrossHost)) {
                 Task { @MainActor in
                     self.parent.settings.totalBlockedRedirects += 1
                     self.parent.settings.recordBlockedEvent(1)
-                    self.parent.store.showToast(L10n.t("Заблокирован рекламный редирект", "Ad redirect blocked"), symbol: "hand.raised.fill", style: .info)
                 }
                 return nil
             }

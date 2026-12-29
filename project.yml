@@ -78,7 +78,6 @@ targets:
       - sdk: CryptoKit.framework
       - sdk: Photos.framework
       - sdk: QuickLook.framework
-      - sdk: CoreMotion.framework
       - sdk: Vision.framework
       - sdk: ActivityKit.framework
       - sdk: WidgetKit.framework

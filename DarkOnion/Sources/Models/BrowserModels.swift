@@ -21,7 +21,7 @@ enum SearchEngine: String, CaseIterable, Codable, Identifiable {
     ]
 
     static let selectableSearchEngines: [SearchEngine] = [
-        .duckDuckGoOnion, .brave, .google, .torch, .ahmia, .haystak, .wikipedia
+        .google, .duckDuckGoOnion, .brave, .torch, .ahmia, .haystak, .wikipedia
     ]
 
     var title: String {
@@ -399,7 +399,6 @@ struct SitePreference: Codable, Hashable {
     var adBlockOverride: AdBlockMode? = nil
     var cookieModeOverride: CookieBannerMode? = nil
     var desktopMode: Bool? = nil
-    var mobileAdaptOverride: Bool? = nil
     var antiRedirectEnabled: Bool = true
     var pageZoom: Double? = nil
     var autoReaderMode: Bool = false
@@ -417,7 +416,6 @@ struct SitePreference: Codable, Hashable {
         adBlockOverride: AdBlockMode? = nil,
         cookieModeOverride: CookieBannerMode? = nil,
         desktopMode: Bool? = nil,
-        mobileAdaptOverride: Bool? = nil,
         antiRedirectEnabled: Bool = true,
         pageZoom: Double? = nil,
         autoReaderMode: Bool = false,
@@ -434,7 +432,6 @@ struct SitePreference: Codable, Hashable {
         self.adBlockOverride = adBlockOverride
         self.cookieModeOverride = cookieModeOverride
         self.desktopMode = desktopMode
-        self.mobileAdaptOverride = mobileAdaptOverride
         self.antiRedirectEnabled = antiRedirectEnabled
         self.pageZoom = pageZoom
         self.autoReaderMode = autoReaderMode
@@ -454,7 +451,6 @@ struct SitePreference: Codable, Hashable {
         adBlockOverride = try c.decodeIfPresent(AdBlockMode.self, forKey: .adBlockOverride)
         cookieModeOverride = try c.decodeIfPresent(CookieBannerMode.self, forKey: .cookieModeOverride)
         desktopMode = try c.decodeIfPresent(Bool.self, forKey: .desktopMode)
-        mobileAdaptOverride = try c.decodeIfPresent(Bool.self, forKey: .mobileAdaptOverride)
         antiRedirectEnabled = try c.decodeIfPresent(Bool.self, forKey: .antiRedirectEnabled) ?? true
         pageZoom = try c.decodeIfPresent(Double.self, forKey: .pageZoom)
         autoReaderMode = try c.decodeIfPresent(Bool.self, forKey: .autoReaderMode) ?? false

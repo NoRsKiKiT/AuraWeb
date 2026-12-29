@@ -564,6 +564,34 @@ struct FavoriteBrandIcon: View {
                     }
                     .frame(width: size, height: size)
                 }
+            case SearchEngine.google.rawValue:
+                richTile(
+                    colors: [Color(hex: "FFFFFF"), Color(hex: "F1F5F9"), Color(hex: "E2E8F0")],
+                    corner: corner,
+                    rimColor: Color.black.opacity(0.10)
+                ) {
+                    Canvas { ctx, s in
+                        let c = CGPoint(x: s.width / 2, y: s.height / 2)
+                        let r = min(s.width, s.height) * 0.25
+                        let lw = max(3.6, size * 0.115)
+                        let segs: [(Double, Double, String)] = [
+                            (-45, 45, "4285F4"),
+                            (45, 145, "34A853"),
+                            (145, 225, "FBBC05"),
+                            (225, 315, "EA4335")
+                        ]
+                        for (a0, a1, hex) in segs {
+                            var p = Path()
+                            p.addArc(center: c, radius: r, startAngle: .degrees(a0), endAngle: .degrees(a1), clockwise: false)
+                            ctx.stroke(p, with: .color(Color(hex: hex)), style: StrokeStyle(lineWidth: lw, lineCap: .butt))
+                        }
+                        var bar = Path()
+                        bar.move(to: CGPoint(x: c.x - r * 0.05, y: c.y))
+                        bar.addLine(to: CGPoint(x: c.x + r + lw * 0.45, y: c.y))
+                        ctx.stroke(bar, with: .color(Color(hex: "4285F4")), style: StrokeStyle(lineWidth: lw, lineCap: .butt))
+                    }
+                    .frame(width: size, height: size)
+                }
             case SearchEngine.brave.rawValue:
                 richTile(
                     colors: [Color(hex: "FF6348"), Color(hex: "E11D48"), Color(hex: "881337")],
@@ -652,11 +680,10 @@ struct LatencySparkline: View {
     }
 }
 
-// MARK: - Parallax Wallpaper Backdrop (Custom Photos + Built-in + Light/Dark/OLED)
+// MARK: - Wallpaper Backdrop (Custom Photos + Built-in + Light/Dark/OLED)
 
 struct WallpaperBackdrop: View {
     @ObservedObject var settings: AppSettings
-    @ObservedObject var parallax = MotionParallaxManager.shared
     @ObservedObject private var wpCache = WallpaperImageCache.shared
 
     var body: some View {
@@ -671,9 +698,8 @@ struct WallpaperBackdrop: View {
                         .resizable()
                         .scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
-                        .scaleEffect((settings.gyroParallaxEnabled ? 1.07 : 1.0) + (settings.wallpaperBlur > 0.5 ? 0.06 : 0.0))
+                        .scaleEffect(settings.wallpaperBlur > 0.5 ? 1.06 : 1.0)
                         .blur(radius: settings.wallpaperBlur)
-                        .offset(settings.gyroParallaxEnabled ? parallax.offset : .zero)
                         .opacity(settings.wallpaperOpacity)
                         .clipped()
                     Color(isLight ? .white : .black).opacity(isLight ? 0.25 : 0.42)
@@ -682,9 +708,8 @@ struct WallpaperBackdrop: View {
                         .resizable()
                         .scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
-                        .scaleEffect((settings.gyroParallaxEnabled ? 1.06 : 1.0) + (settings.wallpaperBlur > 0.5 ? 0.06 : 0.0))
+                        .scaleEffect(settings.wallpaperBlur > 0.5 ? 1.06 : 1.0)
                         .blur(radius: settings.wallpaperBlur)
-                        .offset(settings.gyroParallaxEnabled ? parallax.offset : .zero)
                         .opacity(settings.wallpaperOpacity)
                         .clipped()
                     LinearGradient(
@@ -701,8 +726,5 @@ struct WallpaperBackdrop: View {
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
-        .onAppear { parallax.setEnabled(settings.gyroParallaxEnabled) }
-        .onChange(of: settings.gyroParallaxEnabled) { _, on in parallax.setEnabled(on) }
-        .onChange(of: settings.reducedMotionOverride) { _, _ in parallax.setEnabled(settings.gyroParallaxEnabled) }
     }
 }

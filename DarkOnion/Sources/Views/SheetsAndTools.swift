@@ -282,6 +282,16 @@ struct PageMenuSheet: View {
 
                 // Compact Safari-style Essential Rows
                 Section {
+                    safariRow(
+                        store.isPageTranslated
+                            ? L10n.t("Показать оригинал", "Show Original")
+                            : settings.translationTarget.translateActionTitle,
+                        "translate",
+                        accentDot: store.isPageTranslated ? ThemePalette.online : nil
+                    ) {
+                        dismiss()
+                        store.translatePageCommand?(settings.translationTarget.rawValue)
+                    }
                     safariRow(L10n.t("Найти на странице", "Find on Page"), "text.magnifyingglass") {
                         dismiss()
                         withAnimation(Motion.snappy()) { store.showFindInPage = true }
@@ -294,6 +304,16 @@ struct PageMenuSheet: View {
                             store.showReaderMode = true
                         }
                     }
+                    safariRow(
+                        store.isCurrentPageInReadingList
+                            ? L10n.t("Убрать из «Дочитать»", "Remove from Read Later")
+                            : L10n.t("Дочитать позже", "Read Later"),
+                        store.isCurrentPageInReadingList ? "bookmark.fill" : "bookmark",
+                        accentDot: store.isCurrentPageInReadingList ? settings.accentPalette.color : nil
+                    ) {
+                        store.toggleCurrentPageInReadingList()
+                        dismiss()
+                    }
                     safariRow((store.activeTab?.desktopMode ?? false)
                               ? L10n.t("Мобильная версия", "Request Mobile Website")
                               : L10n.t("Версия для ПК", "Request Desktop Website"),
@@ -301,14 +321,34 @@ struct PageMenuSheet: View {
                         store.toggleDesktopModeForActiveTab()
                         dismiss()
                     }
-                    safariRow(L10n.t("Настройки веб-сайта", "Website Settings"), "gearshape") {
-                        dismiss()
-                        store.showPerSiteSheet = true
-                    }
                     safariRow(L10n.t("Сохранить оффлайн", "Save Offline"), "arrow.down.doc") {
                         dismiss()
                         store.saveOfflineArchiveCommand?()
                     }
+                    safariRow(L10n.t("Настройки веб-сайта", "Website Settings"), "gearshape") {
+                        dismiss()
+                        store.showPerSiteSheet = true
+                    }
+                }
+
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { settings.adBlockMode != .off },
+                        set: { on in
+                            settings.adBlockMode = on ? .premium : .off
+                            store.reloadCommand?()
+                        }
+                    )) {
+                        HStack(spacing: 10) {
+                            Image(systemName: settings.adBlockMode == .off ? "hand.raised.slash" : "hand.raised.fill")
+                                .font(.system(size: 16))
+                                .foregroundStyle(settings.adBlockMode == .off ? .secondary : ThemePalette.online)
+                            Text("AdBlock Premium")
+                                .font(ThemePalette.uiFont(15.5))
+                                .foregroundStyle(ThemePalette.primaryText(highContrast: true))
+                        }
+                    }
+                    .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
                 }
             }
             .listStyle(.insetGrouped)
@@ -354,7 +394,7 @@ struct PageMenuSheet: View {
         .buttonStyle(LiquidPressStyle())
     }
 
-    private func safariRow(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    private func safariRow(_ title: String, _ symbol: String, accentDot: Color? = nil, action: @escaping () -> Void) -> some View {
         Button {
             Haptics.light()
             action()
@@ -364,6 +404,9 @@ struct PageMenuSheet: View {
                     .font(ThemePalette.uiFont(15.5, weight: .regular))
                     .foregroundStyle(ThemePalette.primaryText(highContrast: true))
                 Spacer()
+                if let accentDot {
+                    Circle().fill(accentDot).frame(width: 7.5, height: 7.5)
+                }
                 Image(systemName: symbol)
                     .font(.system(size: 17, weight: .regular))
                     .foregroundStyle(ThemePalette.primaryText(highContrast: true).opacity(0.85))

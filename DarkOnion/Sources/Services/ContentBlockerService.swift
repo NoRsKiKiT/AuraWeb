@@ -95,11 +95,21 @@ final class ContentBlockerService {
       if (window.__darkOnionAntiRedirect) return;
       window.__darkOnionAntiRedirect = true;
       var origOpen = window.open;
+      var adHosts = ['popads.net','popcash.net','propellerads.com','exoclick.com','exosrv.com','juicyads.com','trafficjunky.net','trafficstars.com','ero-advertising.com','adsterra.com','highrevenuegate.com','clickadu.com','hilltopads.net','adcash.com','plugrush.com','bongacams.com','chaturbate.com','stripchat.com','tsyndicate.com','realsrv.com','magsrv.com','onclickads.net','onclkds.com','mgid.com','adskeeper.com','revcontent.com','acscdn.com','alwingulla.com','highperformanceformat.com'];
+      function isAdHost(h) {
+        if (!h) return false;
+        h = h.toLowerCase();
+        for (var i = 0; i < adHosts.length; i++) {
+          if (h === adHosts[i] || h.endsWith('.' + adHosts[i])) return true;
+        }
+        return false;
+      }
       window.open = function(url, name, specs) {
         try {
           if (url && typeof url === 'string') {
             var u = new URL(url, location.href);
-            if (u.host && u.host !== location.host) {
+            var userActive = !!(navigator.userActivation && navigator.userActivation.isActive);
+            if (isAdHost(u.host) || (!userActive && u.host && u.host !== location.host)) {
               try { window.webkit.messageHandlers.darkOnionStats.postMessage({ redirect: 1 }); } catch(e) {}
               return null;
             }
@@ -624,13 +634,83 @@ final class ContentBlockerService {
           window.__doOrigTextNodes = [];
           window.__doSeenNodes = new WeakSet();
           window.__doTranslatedImgs = new Set();
+          window.__doOverlayByImg = new Map();
           window.__doWaitingImgs = new WeakSet();
+          window.__doLastHref = location.href;
           window.__doTextBatchSeq = 0;
           window.__doPendingBatches = 0;
           window.__doBatchMap = {};
 
           function notify(payload) {
             try { window.webkit.messageHandlers.darkOnionStats.postMessage(payload); } catch(e) {}
+          }
+
+          function isImgOnScreen(img) {
+            if (!img || !img.isConnected) return false;
+            var r = img.getBoundingClientRect();
+            if (r.width < 110 || r.height < 80) return false;
+            var vh = window.innerHeight || 844;
+            var vw = window.innerWidth || 390;
+            return (r.bottom > -24 && r.top < vh + 24 && r.right > -24 && r.left < vw + 24);
+          }
+
+          function removeOverlayElement(layer) {
+            if (!layer) return;
+            var src = layer.getAttribute('data-src') || '';
+            var owner = layer.__doOwnerImg || null;
+            if (owner && window.__doOverlayByImg && window.__doOverlayByImg.get(owner) === layer) {
+              window.__doOverlayByImg.delete(owner);
+            }
+            if (layer.parentNode) layer.parentNode.removeChild(layer);
+            if (src && window.__doTranslatedImgs) {
+              // Only unmark URL if no other active on-screen overlay uses it
+              var stillActive = false;
+              var all = document.querySelectorAll('.__do-ocr-layer');
+              for (var i = 0; i < all.length; i++) {
+                if (all[i].getAttribute('data-src') === src) { stillActive = true; break; }
+              }
+              if (!stillActive) window.__doTranslatedImgs.delete(src);
+            }
+          }
+
+          function clearOverlayForImg(img) {
+            if (!img) return;
+            if (window.__doOverlayByImg && window.__doOverlayByImg.has(img)) {
+              removeOverlayElement(window.__doOverlayByImg.get(img));
+            }
+          }
+
+          function removeAllOverlays() {
+            var layers = document.querySelectorAll('.__do-ocr-layer');
+            for (var i = layers.length - 1; i >= 0; i--) {
+              if (layers[i].parentNode) layers[i].parentNode.removeChild(layers[i]);
+            }
+            if (window.__doOverlayByImg) window.__doOverlayByImg.clear();
+            if (window.__doTranslatedImgs) window.__doTranslatedImgs.clear();
+          }
+
+          function pruneStaleOverlays() {
+            var layers = document.querySelectorAll('.__do-ocr-layer');
+            for (var i = layers.length - 1; i >= 0; i--) {
+              var layer = layers[i];
+              var owner = layer.__doOwnerImg || null;
+              var layerSrc = layer.getAttribute('data-src') || '';
+              var ownerSrc = owner ? (owner.currentSrc || owner.src || '') : '';
+              if (!owner || !owner.isConnected || !layerSrc || ownerSrc !== layerSrc || !isImgOnScreen(owner)) {
+                removeOverlayElement(layer);
+                continue;
+              }
+              var w = owner.offsetWidth || owner.getBoundingClientRect().width;
+              var h = owner.offsetHeight || owner.getBoundingClientRect().height;
+              if (w < 110 || h < 80) {
+                removeOverlayElement(layer);
+                continue;
+              }
+              layer.style.top = owner.offsetTop + 'px';
+              layer.style.left = owner.offsetLeft + 'px';
+              layer.style.width = w + 'px';
+              layer.style.height = h + 'px';
+            }
           }
 
           var pill = document.getElementById('darkonion-translate-pill');
@@ -669,24 +749,43 @@ final class ContentBlockerService {
 
           window.__doApplyImageOverlay = function(imgUrl, blocks) {
             if (!window.__doTranslateActive || !blocks || !blocks.length) return;
+            if (location.href !== window.__doLastHref) {
+              window.__doLastHref = location.href;
+              removeAllOverlays();
+              return;
+            }
+            pruneStaleOverlays();
             var imgs = document.querySelectorAll('img');
+            var applied = false;
             for (var i = 0; i < imgs.length; i++) {
               var img = imgs[i];
               var src = img.currentSrc || img.src || '';
               if (src !== imgUrl) continue;
+              if (!isImgOnScreen(img)) {
+                clearOverlayForImg(img);
+                continue;
+              }
               var host = img.parentElement;
               if (!host) continue;
               if (window.getComputedStyle(host).position === 'static') host.style.position = 'relative';
+              // Clear any previous layer bound to this img OR stale unowned layers in same container (prevents page 1 + page 2 stacking!)
+              clearOverlayForImg(img);
               var existing = host.querySelectorAll('.__do-ocr-layer');
               for (var k = existing.length - 1; k >= 0; k--) {
-                if (existing[k].getAttribute('data-src') === imgUrl) existing[k].remove();
+                var ex = existing[k];
+                var exOwner = ex.__doOwnerImg || null;
+                var exSrc = ex.getAttribute('data-src') || '';
+                if (!exOwner || exOwner === img || !exOwner.isConnected || (exOwner.currentSrc || exOwner.src || '') !== exSrc || !isImgOnScreen(exOwner)) {
+                  removeOverlayElement(ex);
+                }
               }
               var w = img.offsetWidth || img.getBoundingClientRect().width;
               var h = img.offsetHeight || img.getBoundingClientRect().height;
-              if (w < 120 || h < 80) continue;
+              if (w < 110 || h < 80) continue;
               var layer = document.createElement('div');
               layer.className = '__do-ocr-layer';
               layer.setAttribute('data-src', imgUrl);
+              layer.__doOwnerImg = img;
               layer.style.cssText = 'position:absolute;top:' + img.offsetTop + 'px;left:' + img.offsetLeft + 'px;width:' + w + 'px;height:' + h + 'px;pointer-events:none;overflow:hidden;z-index:2147482000;';
               for (var j = 0; j < blocks.length; j++) {
                 var b = blocks[j];
@@ -710,6 +809,11 @@ final class ContentBlockerService {
                 layer.appendChild(box);
               }
               host.appendChild(layer);
+              if (window.__doOverlayByImg) window.__doOverlayByImg.set(img, layer);
+              applied = true;
+            }
+            if (!applied && window.__doTranslatedImgs) {
+              window.__doTranslatedImgs.delete(imgUrl);
             }
           };
 
@@ -722,13 +826,13 @@ final class ContentBlockerService {
             window.__doOrigTextNodes = [];
             window.__doBatchMap = {};
             window.__doPendingBatches = 0;
-            var layers = document.querySelectorAll('.__do-ocr-layer');
-            for (var j = 0; j < layers.length; j++) layers[j].remove();
+            removeAllOverlays();
             var p = document.getElementById('darkonion-translate-pill');
             if (p) p.remove();
             if (window.__doImgObserver) { window.__doImgObserver.disconnect(); window.__doImgObserver = null; }
             if (window.__doMutObserver) { window.__doMutObserver.disconnect(); window.__doMutObserver = null; }
             if (window.__doScrollHandler) { window.removeEventListener('scroll', window.__doScrollHandler); window.__doScrollHandler = null; }
+            if (window.__doResizeHandler) { window.removeEventListener('resize', window.__doResizeHandler); window.__doResizeHandler = null; }
             if (window.__doPopstateHandler) { window.removeEventListener('popstate', window.__doPopstateHandler); window.__doPopstateHandler = null; }
             notify({ pageTranslateState: false, userToggled: !!userToggled });
           };
@@ -826,8 +930,17 @@ final class ContentBlockerService {
           function queueImage(img) {
             try {
               if (!window.__doTranslateActive || !img) return;
+              if (!isImgOnScreen(img)) {
+                clearOverlayForImg(img);
+                return;
+              }
               var u = img.currentSrc || img.src || '';
               if (!u || !/^https?:\/\//i.test(u)) return;
+              if (window.__doOverlayByImg && window.__doOverlayByImg.has(img)) {
+                var existingLayer = window.__doOverlayByImg.get(img);
+                if (existingLayer && existingLayer.getAttribute('data-src') === u) return;
+                clearOverlayForImg(img);
+              }
               if (window.__doTranslatedImgs.has(u)) return;
               if (!img.complete || img.naturalWidth < 10) {
                 if (!window.__doWaitingImgs.has(img)) {
@@ -836,8 +949,6 @@ final class ContentBlockerService {
                 }
                 return;
               }
-              var r = img.getBoundingClientRect();
-              if (r.width < 130 || r.height < 95) return;
               window.__doTranslatedImgs.add(u);
               var b64 = tryCanvasDataURL(img);
               notify({ translateImageURL: { url: u, target: targetLang, dataURL: b64 || '' } });
@@ -846,16 +957,18 @@ final class ContentBlockerService {
 
           function scanVisibleImages() {
             if (!window.__doTranslateActive) return;
-            var vh = window.innerHeight || 844;
+            pruneStaleOverlays();
             var imgs = document.querySelectorAll('img');
             for (var i = 0; i < imgs.length; i++) {
-              var r = imgs[i].getBoundingClientRect();
-              if (r.bottom >= -250 && r.top <= vh + 1000) {
-                queueImage(imgs[i]);
+              var img = imgs[i];
+              if (isImgOnScreen(img)) {
+                queueImage(img);
+              } else {
+                clearOverlayForImg(img);
               }
-              if (window.__doImgObserver && !imgs[i].__doObserved) {
-                imgs[i].__doObserved = true;
-                window.__doImgObserver.observe(imgs[i]);
+              if (window.__doImgObserver && !img.__doObserved) {
+                img.__doObserved = true;
+                window.__doImgObserver.observe(img);
               }
             }
           }
@@ -864,8 +977,9 @@ final class ContentBlockerService {
             window.__doImgObserver = new IntersectionObserver(function(entries) {
               for (var k = 0; k < entries.length; k++) {
                 if (entries[k].isIntersecting) queueImage(entries[k].target);
+                else clearOverlayForImg(entries[k].target);
               }
-            }, { rootMargin: '1000px' });
+            }, { rootMargin: '120px 0px' });
           }
 
           var scrollTimer = null;
@@ -874,18 +988,28 @@ final class ContentBlockerService {
             scrollTimer = setTimeout(function() {
               scrollTimer = null;
               scanVisibleImages();
-            }, 220);
+            }, 120);
           };
           window.addEventListener('scroll', window.__doScrollHandler, { passive: true });
 
-          // Keep live translation active across SPA tag/image route switches
+          window.__doResizeHandler = function() {
+            pruneStaleOverlays();
+          };
+          window.addEventListener('resize', window.__doResizeHandler, { passive: true });
+
+          // Keep live translation active across SPA tag/comic-page route switches, immediately clearing old overlays
           function rescanForSPARoute() {
             if (!window.__doTranslateActive) return;
+            if (location.href !== window.__doLastHref) {
+              window.__doLastHref = location.href;
+              removeAllOverlays();
+            }
             setTimeout(function() {
               if (!window.__doTranslateActive) return;
+              pruneStaleOverlays();
               scanRoots([document.body || document.documentElement], true);
               scanVisibleImages();
-            }, 280);
+            }, 220);
           }
           window.__doPopstateHandler = rescanForSPARoute;
           window.addEventListener('popstate', rescanForSPARoute);
@@ -903,30 +1027,41 @@ final class ContentBlockerService {
             });
           }
 
-          // Incremental MutationObserver: only scans added nodes (never re-walks full DOM!)
+          // Incremental MutationObserver: immediately removes stale overlays on src swap or DOM replacement
           if (window.MutationObserver) {
             var pendingRoots = [];
             var mutTimer = null;
             window.__doMutObserver = new MutationObserver(function(mutations) {
+              if (location.href !== window.__doLastHref) {
+                window.__doLastHref = location.href;
+                removeAllOverlays();
+              }
+              var needPrune = false;
               for (var i = 0; i < mutations.length; i++) {
                 var m = mutations[i];
-                if (m.type === 'childList' && m.addedNodes) {
-                  for (var j = 0; j < m.addedNodes.length; j++) {
-                    var node = m.addedNodes[j];
-                    if (node.id === 'darkonion-translate-pill' || (node.classList && node.classList.contains('__do-ocr-layer'))) continue;
-                    pendingRoots.push(node);
+                if (m.type === 'childList') {
+                  if (m.removedNodes && m.removedNodes.length) needPrune = true;
+                  if (m.addedNodes) {
+                    for (var j = 0; j < m.addedNodes.length; j++) {
+                      var node = m.addedNodes[j];
+                      if (node.id === 'darkonion-translate-pill' || (node.classList && node.classList.contains('__do-ocr-layer'))) continue;
+                      pendingRoots.push(node);
+                    }
                   }
                 } else if (m.type === 'attributes' && m.target && m.target.tagName === 'IMG') {
+                  clearOverlayForImg(m.target);
+                  needPrune = true;
                   queueImage(m.target);
                 }
               }
+              if (needPrune) pruneStaleOverlays();
               if (mutTimer || !pendingRoots.length) return;
               mutTimer = setTimeout(function() {
                 mutTimer = null;
                 var batch = pendingRoots.splice(0, 60);
                 scanRoots(batch, false);
                 scanVisibleImages();
-              }, 240);
+              }, 180);
             });
             window.__doMutObserver.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset'] });
           }

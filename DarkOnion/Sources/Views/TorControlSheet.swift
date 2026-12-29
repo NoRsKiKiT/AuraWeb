@@ -154,6 +154,13 @@ struct TorControlSheet: View {
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
+                        TelegramSquircleIcon(symbol: "capsule.fill", colors: [Color(hex: "0A84FF")], size: 28)
+                        Toggle("Dynamic Island", isOn: $settings.liveActivityEnabled)
+                            .font(ThemePalette.uiFont(15.5))
+                    }
+                    .listRowBackground(rowBg)
+
+                    HStack(spacing: 12) {
                         TelegramSquircleIcon(symbol: "network", colors: [Color(hex: "8E8E93")], size: 28)
                         Button {
                             withAnimation(Motion.snappy()) {

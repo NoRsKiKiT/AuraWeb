@@ -103,10 +103,6 @@ struct PerSiteSettingsSheet: View {
                         get: { pref.desktopMode ?? settings.defaultDesktopMode },
                         set: { pref.desktopMode = $0 }
                     )).listRowBackground(rowBg)
-                    Toggle(L10n.t("Адаптировать под экран iPhone", "Adapt layout for iPhone"), isOn: Binding(
-                        get: { pref.mobileAdaptOverride ?? settings.mobileAdaptOnion },
-                        set: { pref.mobileAdaptOverride = $0 }
-                    )).listRowBackground(rowBg)
                     Toggle(L10n.t("Автоматический режим чтения", "Use Reader Automatically"), isOn: $pref.autoReaderMode)
                         .listRowBackground(rowBg)
                     Toggle(L10n.t("Авто-перевод сайта и фото", "Auto-translate Site & Photos"), isOn: $pref.autoTranslateRU)

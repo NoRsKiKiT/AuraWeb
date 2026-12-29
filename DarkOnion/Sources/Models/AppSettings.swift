@@ -35,7 +35,6 @@ final class AppSettings: ObservableObject {
     @Published var pullToRefreshEnabled: Bool { didSet { save(pullToRefreshEnabled, "pullToRefreshEnabled") } }
     @Published var swipeBarSwitchesTabs: Bool { didSet { save(swipeBarSwitchesTabs, "swipeBarSwitchesTabs") } }
     @Published var defaultDesktopMode: Bool { didSet { save(defaultDesktopMode, "defaultDesktopMode") } }
-    @Published var mobileAdaptOnion: Bool { didSet { save(mobileAdaptOnion, "mobileAdaptOnion") } }
     @Published var openLinksInBackground: Bool { didSet { save(openLinksInBackground, "openLinksInBackground") } }
     @Published var dataDetectorsEnabled: Bool { didSet { save(dataDetectorsEnabled, "dataDetectorsEnabled") } }
     @Published var restoreScrollPosition: Bool { didSet { save(restoreScrollPosition, "restoreScrollPosition") } }
@@ -98,7 +97,6 @@ final class AppSettings: ObservableObject {
     @Published var wallpaperOpacity: Double { didSet { save(wallpaperOpacity, "wallpaperOpacity") } }
     @Published var wallpaperBlur: Double { didSet { save(wallpaperBlur, "wallpaperBlur") } }
     @Published var glassOpacity: Double { didSet { save(glassOpacity, "glassOpacity") } }
-    @Published var gyroParallaxEnabled: Bool { didSet { save(gyroParallaxEnabled, "gyroParallaxEnabled") } }
     @Published var comicBrightnessDimmer: Double { didSet { save(comicBrightnessDimmer, "comicBrightnessDimmer") } }
     @Published var comicTapTurnPages: Bool { didSet { save(comicTapTurnPages, "comicTapTurnPages") } }
     @Published var selectedAppIcon: AlternateIconChoice { didSet { save(selectedAppIcon.rawValue, "selectedAppIcon") } }
@@ -138,12 +136,11 @@ final class AppSettings: ObservableObject {
             "bridgeFeedURL": "",
             "autoUpdateBridges": true,
             "preferObfs4OverWebTunnel": true,
-            "defaultSearchEngine": SearchEngine.duckDuckGoOnion.rawValue,
+            "defaultSearchEngine": SearchEngine.google.rawValue,
             "autoHideBarOnScroll": true,
             "pullToRefreshEnabled": true,
             "swipeBarSwitchesTabs": true,
             "defaultDesktopMode": false,
-            "mobileAdaptOnion": true,
             "openLinksInBackground": false,
             "dataDetectorsEnabled": true,
             "restoreScrollPosition": true,
@@ -188,7 +185,6 @@ final class AppSettings: ObservableObject {
             "wallpaperOpacity": 0.92,
             "wallpaperBlur": 0.0,
             "glassOpacity": 0.56,
-            "gyroParallaxEnabled": true,
             "comicBrightnessDimmer": 0.0,
             "comicTapTurnPages": false,
             "selectedAppIcon": AlternateIconChoice.obsidian.rawValue,
@@ -228,12 +224,11 @@ final class AppSettings: ObservableObject {
         autoUpdateBridges = defaults.bool(forKey: "autoUpdateBridges")
         preferObfs4OverWebTunnel = defaults.bool(forKey: "preferObfs4OverWebTunnel")
 
-        defaultSearchEngine = SearchEngine(rawValue: defaults.string(forKey: "defaultSearchEngine") ?? "") ?? .duckDuckGoOnion
+        defaultSearchEngine = SearchEngine(rawValue: defaults.string(forKey: "defaultSearchEngine") ?? "") ?? .google
         autoHideBarOnScroll = defaults.bool(forKey: "autoHideBarOnScroll")
         pullToRefreshEnabled = defaults.bool(forKey: "pullToRefreshEnabled")
         swipeBarSwitchesTabs = defaults.bool(forKey: "swipeBarSwitchesTabs")
         defaultDesktopMode = defaults.bool(forKey: "defaultDesktopMode")
-        mobileAdaptOnion = defaults.bool(forKey: "mobileAdaptOnion")
         openLinksInBackground = defaults.bool(forKey: "openLinksInBackground")
         dataDetectorsEnabled = defaults.bool(forKey: "dataDetectorsEnabled")
         restoreScrollPosition = defaults.bool(forKey: "restoreScrollPosition")
@@ -291,7 +286,6 @@ final class AppSettings: ObservableObject {
         wallpaperOpacity = defaults.double(forKey: "wallpaperOpacity")
         wallpaperBlur = defaults.double(forKey: "wallpaperBlur")
         glassOpacity = defaults.double(forKey: "glassOpacity")
-        gyroParallaxEnabled = defaults.bool(forKey: "gyroParallaxEnabled")
         comicBrightnessDimmer = defaults.double(forKey: "comicBrightnessDimmer")
         comicTapTurnPages = defaults.bool(forKey: "comicTapTurnPages")
         selectedAppIcon = AlternateIconChoice(rawValue: defaults.string(forKey: "selectedAppIcon") ?? "") ?? .obsidian
