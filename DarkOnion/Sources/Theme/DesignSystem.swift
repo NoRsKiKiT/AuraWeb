@@ -28,46 +28,54 @@ enum ThemePalette {
     static func background(mode: AppThemeMode? = nil) -> Color {
         switch mode ?? currentMode {
         case .light: return Color(hex: "F5F5F7")
-        case .dark: return Color(hex: "111116")
+        case .dark: return Color(hex: "0A0F18")
         case .oled: return Color.black
         }
     }
 
     static func background(pureOLED: Bool) -> Color {
         if isLight { return Color(hex: "F5F5F7") }
-        return pureOLED ? Color.black : Color(hex: "111116")
+        return pureOLED ? Color.black : Color(hex: "0A0F18")
     }
 
     static func surface(mode: AppThemeMode? = nil) -> Color {
         switch mode ?? currentMode {
         case .light: return Color.white.opacity(0.92)
-        case .dark: return Color(hex: "1B1B22")
-        case .oled: return Color(hex: "0E0E12")
+        case .dark: return Color(hex: "111A29")
+        case .oled: return Color(hex: "0C131E")
         }
     }
 
     static func surface(pureOLED: Bool) -> Color {
         if isLight { return Color.white.opacity(0.92) }
-        return pureOLED ? Color(hex: "0E0E12") : Color(hex: "1B1B22")
+        return pureOLED ? Color(hex: "0C131E") : Color(hex: "111A29")
     }
 
     static func surfaceElevated(pureOLED: Bool) -> Color {
         if isLight { return Color(hex: "E9EBF0") }
-        return pureOLED ? Color(hex: "16161C") : Color(hex: "25252E")
+        return pureOLED ? Color(hex: "141D2D") : Color(hex: "1A2538")
     }
 
     static func hairline() -> Color {
-        isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.11)
+        isLight ? Color.black.opacity(0.10) : Color(hex: "3B82F6").opacity(0.20)
+    }
+
+    static func cardBorder(mode: AppThemeMode? = nil) -> Color {
+        switch mode ?? currentMode {
+        case .light: return Color.black.opacity(0.08)
+        case .dark: return Color(hex: "0A84FF").opacity(0.20)
+        case .oled: return Color(hex: "0A84FF").opacity(0.22)
+        }
     }
 
     static func primaryText(highContrast: Bool) -> Color {
         if isLight { return highContrast ? Color.black : Color(hex: "1C1C1E") }
-        return highContrast ? Color.white : Color(hex: "F3F4F6")
+        return highContrast ? Color.white : Color(hex: "F3F6FA")
     }
 
     static func secondaryText(highContrast: Bool) -> Color {
         if isLight { return highContrast ? Color(hex: "4B5563") : Color(hex: "6B7280") }
-        return highContrast ? Color(hex: "B8BCC8") : Color(hex: "8E929E")
+        return highContrast ? Color(hex: "9AA6B8") : Color(hex: "8390A3")
     }
 
     static let online = Color(hex: "34D399")

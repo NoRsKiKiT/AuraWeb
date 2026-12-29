@@ -2,6 +2,10 @@ import Foundation
 import LocalAuthentication
 import Combine
 
+extension Notification.Name {
+    static let darkOnionLockLocalStorage = Notification.Name("darkOnionLockLocalStorage")
+}
+
 @MainActor
 final class VaultAuthManager: ObservableObject {
     static let shared = VaultAuthManager()
@@ -19,6 +23,7 @@ final class VaultAuthManager: ObservableObject {
         isUnlocked = false
         isIncognitoUnlocked = false
         lastError = nil
+        NotificationCenter.default.post(name: .darkOnionLockLocalStorage, object: nil)
     }
 
     func lockVaultOnly() {
@@ -40,11 +45,14 @@ final class VaultAuthManager: ObservableObject {
             }
             if settings.vaultAutoLockTimeout == .immediate {
                 lock()
+            } else {
+                NotificationCenter.default.post(name: .darkOnionLockLocalStorage, object: nil)
             }
         } else if !isActive {
             if settings.appSwitcherPrivacyBlur {
                 showPrivacyShield = true
             }
+            NotificationCenter.default.post(name: .darkOnionLockLocalStorage, object: nil)
         } else {
             showPrivacyShield = false
             if let bgDate = backgroundedAt, settings.vaultFaceIDEnabled {

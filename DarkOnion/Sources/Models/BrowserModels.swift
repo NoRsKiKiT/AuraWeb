@@ -655,7 +655,52 @@ struct DownloadItem: Codable, Identifiable, Hashable {
     var createdAt: Date = Date()
     var progress: Double = 1.0
     var isCompleted: Bool = true
+    var isPaused: Bool = false
+    var totalBytesExpected: Int64 = 0
     var errorMessage: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, filename, sourceURL, fileSize, createdAt, progress, isCompleted, isPaused, totalBytesExpected, errorMessage
+    }
+
+    init(
+        id: UUID = UUID(),
+        filename: String,
+        sourceURL: String,
+        fileSize: Int64,
+        createdAt: Date = Date(),
+        progress: Double = 1.0,
+        isCompleted: Bool = true,
+        isPaused: Bool = false,
+        totalBytesExpected: Int64 = 0,
+        errorMessage: String? = nil
+    ) {
+        self.id = id
+        self.filename = filename
+        self.sourceURL = sourceURL
+        self.fileSize = fileSize
+        self.createdAt = createdAt
+        self.progress = progress
+        self.isCompleted = isCompleted
+        self.isPaused = isPaused
+        self.totalBytesExpected = totalBytesExpected
+        self.errorMessage = errorMessage
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        filename = try c.decode(String.self, forKey: .filename)
+        sourceURL = try c.decode(String.self, forKey: .sourceURL)
+        fileSize = try c.decodeIfPresent(Int64.self, forKey: .fileSize) ?? 0
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        progress = try c.decodeIfPresent(Double.self, forKey: .progress) ?? 1.0
+        isCompleted = try c.decodeIfPresent(Bool.self, forKey: .isCompleted) ?? true
+        isPaused = try c.decodeIfPresent(Bool.self, forKey: .isPaused) ?? false
+        totalBytesExpected = try c.decodeIfPresent(Int64.self, forKey: .totalBytesExpected) ?? 0
+        errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage)
+    }
+
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
     }

@@ -76,6 +76,7 @@ final class AppSettings: ObservableObject {
     @Published var saveHistory: Bool { didSet { save(saveHistory, "saveHistory") } }
     @Published var stripTrackingParams: Bool { didSet { save(stripTrackingParams, "stripTrackingParams") } }
     @Published var ocrSourceLanguage: OCRSourceLanguage { didSet { save(ocrSourceLanguage.rawValue, "ocrSourceLanguage") } }
+    @Published var ocrQualityAccurate: Bool { didSet { save(ocrQualityAccurate, "ocrQualityAccurate") } }
     @Published var sitePreferences: [String: SitePreference] {
         didSet {
             SecureCryptoBox.saveEncrypted(sitePreferences, forKey: "sitePreferences")
@@ -190,6 +191,7 @@ final class AppSettings: ObservableObject {
             "clearDataOnExit": false,
             "translationTarget": TranslationLanguage.ru.rawValue,
             "ocrSourceLanguage": OCRSourceLanguage.auto.rawValue,
+            "ocrQualityAccurate": true,
             "stripTrackingParams": true,
             "randomizeUserAgent": false,
             "saveHistory": true,
@@ -296,6 +298,7 @@ final class AppSettings: ObservableObject {
         clearDataOnExit = defaults.bool(forKey: "clearDataOnExit")
         translationTarget = TranslationLanguage(rawValue: defaults.string(forKey: "translationTarget") ?? "") ?? .ru
         ocrSourceLanguage = OCRSourceLanguage(rawValue: defaults.string(forKey: "ocrSourceLanguage") ?? "") ?? .auto
+        ocrQualityAccurate = defaults.bool(forKey: "ocrQualityAccurate")
         stripTrackingParams = defaults.bool(forKey: "stripTrackingParams")
         randomizeUserAgent = defaults.bool(forKey: "randomizeUserAgent")
         saveHistory = defaults.bool(forKey: "saveHistory")

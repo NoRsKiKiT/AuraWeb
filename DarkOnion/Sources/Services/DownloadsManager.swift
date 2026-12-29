@@ -7,15 +7,22 @@ final class DownloadsManager: ObservableObject {
     static let shared = DownloadsManager()
 
     @Published var items: [DownloadItem] = []
+    @Published var speedByID: [UUID: Double] = [:]
 
     private let storageKey = "DarkOnion.Downloads.v1"
     let downloadsDirectory: URL
+    private let resumeDirectory: URL
+    private var pauseHandlers: [UUID: () -> Void] = [:]
+    private var resumeHandlers: [UUID: () -> Void] = [:]
 
     private init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
         let dir = docs.appendingPathComponent("Downloads", isDirectory: true)
         FileProtectionHelper.hardenDirectory(dir)
         self.downloadsDirectory = dir
+        let resDir = dir.appendingPathComponent(".resume", isDirectory: true)
+        FileProtectionHelper.hardenDirectory(resDir)
+        self.resumeDirectory = resDir
         load()
     }
 
@@ -23,32 +30,106 @@ final class DownloadsManager: ObservableObject {
         downloadsDirectory.appendingPathComponent(item.filename)
     }
 
+    private func resumeFileURL(for id: UUID) -> URL {
+        resumeDirectory.appendingPathComponent("\(id.uuidString).resume")
+    }
+
+    func saveResumeData(_ data: Data, for id: UUID) {
+        try? data.write(to: resumeFileURL(for: id), options: [.atomic, .completeFileProtection])
+    }
+
+    func loadResumeData(for id: UUID) -> Data? {
+        try? Data(contentsOf: resumeFileURL(for: id))
+    }
+
+    func clearResumeData(for id: UUID) {
+        try? FileManager.default.removeItem(at: resumeFileURL(for: id))
+    }
+
+    func registerControls(id: UUID, onPause: (() -> Void)?, onResume: (() -> Void)?) {
+        if let onPause { pauseHandlers[id] = onPause }
+        if let onResume { resumeHandlers[id] = onResume }
+    }
+
+    func clearControls(id: UUID) {
+        pauseHandlers.removeValue(forKey: id)
+        resumeHandlers.removeValue(forKey: id)
+    }
+
+    func pause(id: UUID) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].isPaused = true
+        speedByID.removeValue(forKey: id)
+        pauseHandlers[id]?()
+        save()
+    }
+
+    func resume(item: DownloadItem) {
+        guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[idx].isPaused = false
+        items[idx].errorMessage = nil
+        save()
+        if let handler = resumeHandlers[item.id] {
+            handler()
+        } else if let url = URL(string: item.sourceURL) {
+            VideoDownloadService.shared.resumeQueuedDownload(item: item, url: url)
+        }
+    }
+
+    func canPause(id: UUID) -> Bool {
+        pauseHandlers[id] != nil
+    }
+
+    func formattedSpeed(for id: UUID) -> String? {
+        guard let bps = speedByID[id], bps > 1024 else { return nil }
+        let mbps = bps / 1_048_576.0
+        if mbps >= 1.0 {
+            return String(format: "%.1f МБ/с", mbps)
+        }
+        return String(format: "%.0f КБ/с", bps / 1024.0)
+    }
+
     func registerCompleted(filename: String, sourceURL: String, fileSize: Int64) {
-        let item = DownloadItem(filename: filename, sourceURL: sourceURL, fileSize: fileSize, progress: 1.0, isCompleted: true)
+        let item = DownloadItem(filename: filename, sourceURL: sourceURL, fileSize: fileSize, progress: 1.0, isCompleted: true, isPaused: false, totalBytesExpected: fileSize)
         items.insert(item, at: 0)
         save()
         Haptics.success()
     }
 
     func registerInProgress(filename: String, sourceURL: String) -> UUID {
-        let item = DownloadItem(filename: filename, sourceURL: sourceURL, fileSize: 0, progress: 0.05, isCompleted: false)
+        let item = DownloadItem(filename: filename, sourceURL: sourceURL, fileSize: 0, progress: 0.02, isCompleted: false, isPaused: false, totalBytesExpected: 0)
         items.insert(item, at: 0)
         save()
         return item.id
     }
 
-    func updateProgress(id: UUID, progress: Double, size: Int64? = nil) {
+    func updateProgress(id: UUID, progress: Double, size: Int64? = nil, expected: Int64? = nil, speedBps: Double? = nil) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         items[idx].progress = progress
         if let size { items[idx].fileSize = size }
+        if let expected, expected > 0 { items[idx].totalBytesExpected = expected }
+        if let speedBps { speedByID[id] = speedBps }
+    }
+
+    func markPaused(id: UUID) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].isPaused = true
+        speedByID.removeValue(forKey: id)
+        save()
     }
 
     func markDone(id: UUID, finalFilename: String? = nil, size: Int64) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         if let finalFilename { items[idx].filename = finalFilename }
         items[idx].fileSize = size
+        items[idx].totalBytesExpected = max(items[idx].totalBytesExpected, size)
         items[idx].progress = 1.0
         items[idx].isCompleted = true
+        items[idx].isPaused = false
+        items[idx].errorMessage = nil
+        speedByID.removeValue(forKey: id)
+        clearResumeData(for: id)
+        clearControls(id: id)
         save()
         Haptics.success()
     }
@@ -57,11 +138,18 @@ final class DownloadsManager: ObservableObject {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         items[idx].errorMessage = message
         items[idx].isCompleted = false
+        items[idx].isPaused = false
+        speedByID.removeValue(forKey: id)
+        pauseHandlers.removeValue(forKey: id)
         save()
         Haptics.error()
     }
 
     func delete(_ item: DownloadItem) {
+        pauseHandlers[item.id]?()
+        clearControls(id: item.id)
+        clearResumeData(for: item.id)
+        speedByID.removeValue(forKey: item.id)
         try? FileManager.default.removeItem(at: fileURL(for: item))
         items.removeAll { $0.id == item.id }
         save()
@@ -69,8 +157,12 @@ final class DownloadsManager: ObservableObject {
 
     func clearAll() {
         for item in items {
+            pauseHandlers[item.id]?()
+            clearControls(id: item.id)
+            clearResumeData(for: item.id)
             try? FileManager.default.removeItem(at: fileURL(for: item))
         }
+        speedByID.removeAll()
         items.removeAll()
         save()
     }

@@ -65,6 +65,36 @@ struct RootBrowserView: View {
                         Spacer()
                     }
                     .transition(.move(edge: .top).combined(with: .opacity))
+                } else if store.isHideElementMode && store.activeTab?.url != nil {
+                    VStack {
+                        HStack(spacing: 10) {
+                            Image(systemName: "eye.slash.circle.fill")
+                                .foregroundStyle(Color(hex: "0A84FF"))
+                            Text(L10n.t("Тапните по элементу", "Tap element to hide"))
+                                .font(ThemePalette.uiFont(13.5, weight: .semibold))
+                                .foregroundStyle(ThemePalette.primaryText(highContrast: true))
+                            Spacer()
+                            Button(L10n.t("Готово", "Done")) {
+                                Haptics.selection()
+                                store.isHideElementMode = false
+                                store.setHideElementModeCommand?(false)
+                            }
+                            .font(ThemePalette.uiFont(13.5, weight: .bold))
+                            .foregroundStyle(Color(hex: "0A84FF"))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(
+                            Capsule()
+                                .fill(ThemePalette.surface(mode: settings.themeMode))
+                                .overlay(Capsule().strokeBorder(ThemePalette.cardBorder(mode: settings.themeMode), lineWidth: 0.9))
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        Spacer()
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(24)
                 }
 
                 // Floating Three-Piece Liquid Glass Bottom Bar
@@ -210,6 +240,16 @@ struct RootBrowserView: View {
         }
         .sheet(isPresented: $store.showSiteSecurity) { SiteSecuritySheet(store: store, tor: tor) }
         .sheet(isPresented: $store.showReaderMode) { ReaderModeView(title: store.readerTitle, blocks: store.readerBlocks) }
+        .fullScreenCover(isPresented: $store.showComicReader) {
+            ComicReaderView(
+                urls: store.comicReaderImages,
+                pageTitle: store.activeTab?.title ?? "",
+                referer: store.activeTab?.urlString,
+                useTor: tor.phase.isConnected,
+                initialTranslate: store.isPageTranslated,
+                settings: settings
+            )
+        }
         .sheet(isPresented: $store.showOfflineArchive) { OfflineArchiveView(store: store, settings: settings) }
         .sheet(isPresented: $store.showVideoDownloader) { VideoDownloaderSheet(store: store, tor: tor, settings: settings) }
         .sheet(isPresented: $store.showQRScanner) {
@@ -578,17 +618,67 @@ struct RootBrowserView: View {
                             closeShieldMenu()
                             store.translatePageCommand?(settings.translationTarget.rawValue)
                         }
+                        // Q7: Compact Translation Quality Toggle (Fast vs Accurate for comics)
+                        HStack(spacing: 6) {
+                            Text(L10n.t("Качество", "Quality"))
+                                .font(ThemePalette.uiFont(12, weight: .medium))
+                                .foregroundStyle(subFg)
+                            Spacer()
+                            Button {
+                                Haptics.selection()
+                                settings.ocrQualityAccurate = false
+                            } label: {
+                                Text(L10n.t("Быстрый", "Fast"))
+                                    .font(ThemePalette.uiFont(11.5, weight: !settings.ocrQualityAccurate ? .semibold : .regular))
+                                    .foregroundStyle(!settings.ocrQualityAccurate ? .white : fg.opacity(0.75))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule().fill(!settings.ocrQualityAccurate ? Color(hex: "0A84FF") : fg.opacity(0.10)))
+                            }
+                            .buttonStyle(.plain)
+                            Button {
+                                Haptics.selection()
+                                settings.ocrQualityAccurate = true
+                            } label: {
+                                Text(L10n.t("Точный", "Accurate"))
+                                    .font(ThemePalette.uiFont(11.5, weight: settings.ocrQualityAccurate ? .semibold : .regular))
+                                    .foregroundStyle(settings.ocrQualityAccurate ? .white : fg.opacity(0.75))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule().fill(settings.ocrQualityAccurate ? Color(hex: "0A84FF") : fg.opacity(0.10)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 5)
+                        // Q11: Fullscreen Vertical Comic Reader right below Translate
+                        safariShieldRow("rectangle.stack.fill", L10n.t("Читалка комиксов", "Comic Reader"), fg: fg) {
+                            closeShieldMenu()
+                            store.extractComicImagesCommand? { urls in
+                                if urls.isEmpty {
+                                    store.showToast(L10n.t("Подходящие картинки не найдены", "No comic images found"), symbol: "photo.on.rectangle.angled", style: .warning)
+                                } else {
+                                    store.comicReaderImages = urls
+                                    store.showComicReader = true
+                                }
+                            }
+                        }
+                        // Q15: Temporary Safari-style Hide Element (restores on reload!)
                         safariShieldRow(
-                            settings.cookieBannerMode == .off ? "eye" : "eye.slash",
-                            settings.cookieBannerMode == .off
-                                ? L10n.t("Скрыть cookie-окна", "Hide Distractions")
-                                : L10n.t("Cookie-окна скрыты", "Distractions Hidden"),
-                            trailingToggleOn: settings.cookieBannerMode != .off,
+                            "eye.slash.circle",
+                            store.isHideElementMode
+                                ? L10n.t("Завершить скрытие элементов", "Done Hiding Elements")
+                                : L10n.t("Скрыть элемент (до перезагрузки)", "Hide Distracting Element"),
+                            trailingToggleOn: store.isHideElementMode,
                             fg: fg
                         ) {
-                            settings.cookieBannerMode = (settings.cookieBannerMode == .off) ? .strict : .off
+                            let next = !store.isHideElementMode
+                            store.isHideElementMode = next
                             closeShieldMenu()
-                            store.reloadCommand?()
+                            store.setHideElementModeCommand?(next)
+                            if next {
+                                store.showToast(L10n.t("Нажмите на любой элемент на сайте", "Tap any element to hide it"), symbol: "eye.slash", style: .info)
+                            }
                         }
 
                         Divider().background(divColor).padding(.horizontal, 16).padding(.vertical, 3)

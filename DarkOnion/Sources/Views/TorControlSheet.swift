@@ -27,7 +27,7 @@ struct TorControlSheet: View {
         case .connected: return Color(hex: "34C759")
         case .connecting: return Color(hex: "FF9500")
         case .error: return Color(hex: "FF3B30")
-        case .disconnected: return tor.isExternalVPNActive ? Color(hex: "007AFF") : Color(hex: "5856D6")
+        case .disconnected: return tor.isExternalVPNActive ? Color(hex: "0A84FF") : Color(hex: "0A84FF").opacity(0.72)
         }
     }
 
@@ -210,19 +210,19 @@ struct TorControlSheet: View {
                             if tor.phase.isConnected {
                                 Task { await tor.runSpeedTest() }
                             } else {
-                                pendingTestActionName = L10n.t("Спидтест", "Speed Test")
+                                pendingTestActionName = L10n.t("Тест скорости", "Speed Test")
                                 showNeedTorForTestAlert = true
                             }
                         } label: {
                             Label(
-                                tor.isSpeedTesting ? L10n.t("Замер…", "Testing…") : (tor.lastSpeedTest?.formattedSpeed ?? L10n.t("Спидтест", "Speed")),
+                                tor.isSpeedTesting ? L10n.t("Замер…", "Testing…") : (tor.lastSpeedTest?.formattedSpeed ?? L10n.t("Тест скорости", "Speed Test")),
                                 systemImage: "speedometer"
                             )
                             .font(ThemePalette.uiFont(13.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: "FF9500"))
+                            .foregroundStyle(Color(hex: "30B0C7"))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 9)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(hex: "FF9500").opacity(isLight ? 0.11 : 0.16)))
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(hex: "30B0C7").opacity(isLight ? 0.11 : 0.16)))
                         }
                         .buttonStyle(.plain)
                     }

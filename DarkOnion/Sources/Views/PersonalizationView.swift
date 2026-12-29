@@ -6,7 +6,6 @@ struct PersonalizationView: View {
     @ObservedObject private var wpCache = WallpaperImageCache.shared
     @State private var selectedTab: PersonalizationTab = .theme
     @State private var selectedPhotoItem: PhotosPickerItem?
-    @Namespace private var tabNamespace
 
     private enum PersonalizationTab: String, CaseIterable, Identifiable {
         case theme, wallpaper, icon, style
@@ -24,21 +23,23 @@ struct PersonalizationView: View {
     private var isLight: Bool { settings.themeMode == .light }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var cardBg: Color { ThemePalette.surface(mode: settings.themeMode) }
+    private var borderCol: Color { ThemePalette.cardBorder(mode: settings.themeMode) }
     private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
     private var textSecondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
     private var accent: Color { settings.accentPalette.color }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 16) {
-                // Compact Live Interactive Preview Banner
+        VStack(spacing: 12) {
+            // Pinned Preview & Tab Switcher OUTSIDE ScrollView -> instant 100% reliable first-tap response!
+            VStack(spacing: 12) {
                 compactLivePreview
-
-                // Single-Tap 4-Tab Pill Switcher (reliable full-area hits + sliding pill)
                 tabSwitcher
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
 
-                // Dynamic Active Panel
-                ZStack(alignment: .top) {
+            ScrollView(.vertical, showsIndicators: false) {
+                Group {
                     switch selectedTab {
                     case .theme:
                         themePanel
@@ -50,13 +51,9 @@ struct PersonalizationView: View {
                         stylePanel
                     }
                 }
-                .id(selectedTab)
-                .transition(.opacity)
-                .animation(Motion.smooth(reduced: settings.reducedMotionOverride), value: selectedTab)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 32)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 32)
         }
         .background(bg.ignoresSafeArea())
         .navigationTitle(L10n.t("Персонализация", "Personalization"))
@@ -211,14 +208,7 @@ struct PersonalizationView: View {
         }
         .padding(13)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
-        .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: settings.themeMode)
-        .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: settings.wallpaper)
-        .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: settings.accentPalette)
-        .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: settings.favoriteIconShape)
-        .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: settings.favoriteColumns)
-        .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: settings.showFavoriteLabels)
-        .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: settings.homeHeaderCentered)
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(borderCol, lineWidth: 0.8))
     }
 
     private func previewStatRow(_ k: String, _ v: String) -> some View {
@@ -234,7 +224,7 @@ struct PersonalizationView: View {
         }
     }
 
-    // MARK: - 4-Tab Pill Bar (Deterministic Full-Area Hit Testing + Silky Sliding Pill)
+    // MARK: - 4-Tab Pill Bar (Pinned Outside ScrollView -> Instant First-Tap Response)
 
     private var tabSwitcher: some View {
         let tabs = PersonalizationTab.allCases
@@ -247,7 +237,7 @@ struct PersonalizationView: View {
                     .fill(isLight ? Color(hex: "1C1C1E") : Color.white)
                     .frame(width: segW, height: geo.size.height - inset * 2)
                     .offset(x: inset + CGFloat(activeIdx) * segW)
-                    .animation(Motion.spring(reduced: settings.reducedMotionOverride), value: selectedTab)
+                    .animation(.spring(response: 0.28, dampingFraction: 0.86), value: activeIdx)
 
                 HStack(spacing: 0) {
                     ForEach(tabs) { tab in
@@ -259,7 +249,7 @@ struct PersonalizationView: View {
                         } label: {
                             Text(tab.title)
                                 .font(ThemePalette.uiFont(13.5, weight: active ? .semibold : .medium))
-                                .foregroundStyle(active ? (isLight ? .white : .black) : textPrimary.opacity(0.86))
+                                .foregroundStyle(active ? (isLight ? .white : .black) : textPrimary.opacity(0.88))
                                 .frame(width: segW, height: geo.size.height)
                                 .contentShape(Rectangle())
                         }
@@ -271,7 +261,7 @@ struct PersonalizationView: View {
         }
         .frame(height: 44)
         .background(Capsule().fill(cardBg))
-        .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+        .overlay(Capsule().strokeBorder(borderCol, lineWidth: 0.8))
     }
 
     // MARK: - Tab 1: Theme & Accent
@@ -284,15 +274,13 @@ struct PersonalizationView: View {
                     let active = settings.themeMode == mode
                     let cardFill: Color = switch mode {
                     case .light: Color(hex: "F5F5F7")
-                    case .dark: Color(hex: "1C1C22")
+                    case .dark: Color(hex: "111A29")
                     case .oled: Color.black
                     }
                     let lineFg: Color = mode == .light ? Color(hex: "1C1C1E") : .white
                     Button {
                         Haptics.selection()
-                        withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
-                            settings.themeMode = mode
-                        }
+                        settings.themeMode = mode
                     } label: {
                         VStack(spacing: 8) {
                             ZStack {
@@ -301,7 +289,7 @@ struct PersonalizationView: View {
                                     .frame(height: 82)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .strokeBorder(active ? accent : ThemePalette.hairline(), lineWidth: active ? 2.2 : 0.8)
+                                            .strokeBorder(active ? accent : borderCol, lineWidth: active ? 2.2 : 0.8)
                                     )
                                 VStack(spacing: 5) {
                                     HStack(spacing: 4) {
@@ -319,12 +307,14 @@ struct PersonalizationView: View {
                                 .foregroundStyle(textPrimary)
                         }
                         .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(LiquidPressStyle())
+                    .buttonStyle(FastCardPressStyle())
                 }
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
 
             // Accent Color Swatches
             VStack(alignment: .leading, spacing: 12) {
@@ -336,9 +326,7 @@ struct PersonalizationView: View {
                         let active = settings.accentPalette == pal
                         Button {
                             Haptics.selection()
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                settings.accentPalette = pal
-                            }
+                            settings.accentPalette = pal
                         } label: {
                             VStack(spacing: 5) {
                                 Circle()
@@ -354,13 +342,16 @@ struct PersonalizationView: View {
                                     .foregroundStyle(textPrimary)
                                     .lineLimit(1)
                             }
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FastCardPressStyle())
                     }
                 }
             }
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
 
             // Contrast Toggle
             VStack(spacing: 0) {
@@ -371,61 +362,8 @@ struct PersonalizationView: View {
                     .padding(.vertical, 12)
             }
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(cardBg))
-
-            // 1-Tap Style Presets
-            VStack(alignment: .leading, spacing: 10) {
-                Text(L10n.t("ГОТОВЫЕ ПРЕСЕТЫ", "QUICK PRESETS"))
-                    .font(ThemePalette.uiFont(11, weight: .semibold))
-                    .foregroundStyle(textSecondary)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 9) {
-                        presetChip(L10n.t("OLED Титан", "OLED Titanium"), mode: .oled, accentPal: .titanium, wp: .titanium, glass: 0.56, swatch: [Color(hex: "09090B"), Color(hex: "D1D5DB")])
-                        presetChip(L10n.t("Кобальт", "Cobalt"), mode: .oled, accentPal: .iosBlue, wp: .cobaltGlass, glass: 0.52, swatch: [Color(hex: "0A2540"), Color(hex: "0A84FF")])
-                        presetChip(L10n.t("Изумруд", "Emerald"), mode: .oled, accentPal: .emerald, wp: .deepEmerald, glass: 0.54, swatch: [Color(hex: "062820"), Color(hex: "34D399")])
-                        presetChip(L10n.t("Аметист", "Amethyst"), mode: .dark, accentPal: .amethyst, wp: .velvetAmethyst, glass: 0.55, swatch: [Color(hex: "241336"), Color(hex: "A78BFA")])
-                        presetChip(L10n.t("Светлый", "Silver Light"), mode: .light, accentPal: .iosBlue, wp: .silverMist, glass: 0.62, swatch: [Color(hex: "E5E7EB"), Color(hex: "0A84FF")])
-                    }
-                }
-            }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
         }
-    }
-
-    private func presetChip(
-        _ title: String,
-        mode: AppThemeMode,
-        accentPal: AppAccentPalette,
-        wp: WallpaperOption,
-        glass: Double,
-        swatch: [Color]
-    ) -> some View {
-        let isMatch = settings.themeMode == mode && settings.accentPalette == accentPal && settings.wallpaper == wp
-        return Button {
-            Haptics.medium()
-            withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
-                settings.themeMode = mode
-                settings.accentPalette = accentPal
-                settings.wallpaper = wp
-                settings.glassOpacity = glass
-            }
-        } label: {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(LinearGradient(colors: swatch, startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 18, height: 18)
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7))
-                Text(title)
-                    .font(ThemePalette.uiFont(12.5, weight: isMatch ? .semibold : .medium))
-                    .foregroundStyle(textPrimary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Capsule().fill(isLight ? Color.black.opacity(isMatch ? 0.10 : 0.05) : Color.white.opacity(isMatch ? 0.16 : 0.08)))
-            .overlay(Capsule().strokeBorder(isMatch ? accent : ThemePalette.hairline(), lineWidth: isMatch ? 1.5 : 0.6))
-        }
-        .buttonStyle(LiquidPressStyle())
     }
 
     // MARK: - Tab 2: Wallpapers (Inline Grid, Zero Extra Screen)
@@ -470,7 +408,7 @@ struct PersonalizationView: View {
                             .lineLimit(1)
                     }
                 }
-                .buttonStyle(LiquidPressStyle())
+                .buttonStyle(FastCardPressStyle())
 
                 ForEach(WallpaperOption.allCases.filter { $0 != .customPhoto }) { wp in
                     let active = settings.wallpaper == wp
@@ -491,7 +429,7 @@ struct PersonalizationView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(active ? accent : ThemePalette.hairline(), lineWidth: active ? 2.2 : 0.7)
+                                        .strokeBorder(active ? accent : borderCol, lineWidth: active ? 2.2 : 0.7)
                                 )
                                 if active {
                                     Image(systemName: "checkmark.circle.fill")
@@ -505,12 +443,14 @@ struct PersonalizationView: View {
                                 .foregroundStyle(textPrimary)
                                 .lineLimit(1)
                         }
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(LiquidPressStyle())
+                    .buttonStyle(FastCardPressStyle())
                 }
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
 
             // Compact Wallpaper Sliders (No Parallax!)
             VStack(spacing: 12) {
@@ -531,6 +471,7 @@ struct PersonalizationView: View {
             }
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
         }
     }
 
@@ -555,9 +496,8 @@ struct PersonalizationView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                            .strokeBorder(active ? accent : ThemePalette.hairline(), lineWidth: active ? 2.4 : 0.7)
+                                            .strokeBorder(active ? accent : borderCol, lineWidth: active ? 2.4 : 0.7)
                                     )
-                                    .shadow(color: .black.opacity(isLight ? 0.12 : 0.35), radius: 6, y: 3)
                                 if active {
                                     Image(systemName: "checkmark.circle.fill")
                                         .font(.system(size: 17))
@@ -570,12 +510,14 @@ struct PersonalizationView: View {
                                 .foregroundStyle(textPrimary)
                                 .lineLimit(1)
                         }
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(LiquidPressStyle())
+                    .buttonStyle(FastCardPressStyle())
                 }
             }
             .padding(16)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(L10n.t("НАЗВАНИЕ НА ГЛАВНОЙ", "HOME TITLE"))
@@ -815,5 +757,13 @@ private struct WallpaperThumbView: View {
                 thumb = generated
             }
         }
+    }
+}
+
+private struct FastCardPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.72 : 1.0)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }

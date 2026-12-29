@@ -355,6 +355,16 @@ struct WebViewContainer: UIViewRepresentable {
                 guard let webView else { return }
                 webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang), completionHandler: nil)
             }
+            store.extractComicImagesCommand = { [weak webView] completion in
+                guard let webView else { completion([]); return }
+                webView.evaluateJavaScript(ContentBlockerService.comicImagesExtractScriptSource) { result, _ in
+                    let urls = (result as? [String]) ?? []
+                    DispatchQueue.main.async { completion(urls) }
+                }
+            }
+            store.setHideElementModeCommand = { [weak webView] enabled in
+                webView?.evaluateJavaScript(ContentBlockerService.hideElementPickerScriptSource(enabled: enabled), completionHandler: nil)
+            }
             store.fillLoginCommand = { [weak webView] user, pass in
                 guard let webView,
                       let data = try? JSONSerialization.data(withJSONObject: [user, pass], options: []),
@@ -922,6 +932,7 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             Task { @MainActor in
+                self.parent.store.isHideElementMode = false
                 let shouldLiveTranslate = self.parent.store.isLiveTranslateEnabled(for: webView.url)
                 self.parent.store.isPageTranslated = shouldLiveTranslate
                 if let tabID = self.currentTabID {

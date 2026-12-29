@@ -587,7 +587,11 @@ final class BridgeStore: ObservableObject {
            let url = URL(string: String(rawURL)) {
             return await measureWebTunnelHTTPS(url: url, timeout: timeout)
         }
-        return await measureTCPLatency(host: bridge.testHost, port: bridge.testPort, timeout: timeout)
+        if bridge.transport == .snowflake,
+           let brokerURL = URL(string: "https://snowflake-broker.torproject.net/") {
+            return await measureWebTunnelHTTPS(url: brokerURL, timeout: timeout)
+        }
+        return await measureObfs4Reachability(host: bridge.testHost, port: bridge.testPort, timeout: timeout)
     }
 
     private static func measureWebTunnelHTTPS(url: URL, timeout: TimeInterval) async -> Int? {
@@ -603,7 +607,7 @@ final class BridgeStore: ObservableObject {
         do {
             let (_, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse else { return nil }
-            // WebTunnel returns 404/400/405/426 on plain GET when healthy; reject 5xx (502/503/504)
+            // WebTunnel / Snowflake broker return 2xx/400/404/405/426 when TLS+server are genuinely healthy; reject 5xx
             guard http.statusCode < 500 else { return nil }
             return max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
         } catch {
@@ -611,7 +615,9 @@ final class BridgeStore: ObservableObject {
         }
     }
 
-    static func measureTCPLatency(host: String, port: UInt16, timeout: TimeInterval) async -> Int? {
+    /// Real 2-stage obfs4 check: TCP connect + 220ms socket-survival read to catch DPI RST/EOF sinkholes and fake HTTP error replies
+    /// (without sending a raw TLS ClientHello, which real obfs4 servers intentionally drop).
+    static func measureObfs4Reachability(host: String, port: UInt16, timeout: TimeInterval) async -> Int? {
         await withCheckedContinuation { continuation in
             guard let nwPort = NWEndpoint.Port(rawValue: port) else { continuation.resume(returning: nil); return }
             let connection = NWConnection(to: NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: nwPort), using: .tcp)
@@ -625,7 +631,23 @@ final class BridgeStore: ObservableObject {
             @Sendable func finish(_ value: Int?) { guard once.claim() else { return }; connection.cancel(); continuation.resume(returning: value) }
             connection.stateUpdateHandler = { state in
                 switch state {
-                case .ready: finish(max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded())))
+                case .ready:
+                    let rtt = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
+                    // Verify socket stays open for 220ms and isn't immediately reset/EOF'd by DPI or returning plaintext HTTP
+                    connection.receive(minimumIncompleteLength: 1, maximumLength: 32) { data, _, isComplete, error in
+                        if error != nil || isComplete {
+                            finish(nil)
+                            return
+                        }
+                        if let data, let prefix = String(data: data, encoding: .ascii), prefix.hasPrefix("HTTP/") {
+                            finish(nil)
+                            return
+                        }
+                        finish(rtt)
+                    }
+                    queue.asyncAfter(deadline: .now() + 0.22) {
+                        finish(rtt)
+                    }
                 case .failed, .cancelled: finish(nil)
                 default: break
                 }
@@ -633,5 +655,9 @@ final class BridgeStore: ObservableObject {
             queue.asyncAfter(deadline: .now() + timeout) { finish(nil) }
             connection.start(queue: queue)
         }
+    }
+
+    static func measureTCPLatency(host: String, port: UInt16, timeout: TimeInterval) async -> Int? {
+        await measureObfs4Reachability(host: host, port: port, timeout: timeout)
     }
 }

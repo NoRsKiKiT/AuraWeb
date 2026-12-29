@@ -575,13 +575,18 @@ final class ContentBlockerService {
         }
         if (!v) return false;
         enablePiPAttrs(v);
+        function keepPlaying() {
+          try { if (v.paused && !v.ended) { var p = v.play(); if (p && p.catch) p.catch(function(){}); } } catch(e) {}
+        }
         try {
           if (typeof v.webkitSetPresentationMode === 'function' && v.webkitPresentationMode !== 'picture-in-picture') {
             v.webkitSetPresentationMode('picture-in-picture');
+            setTimeout(keepPlaying, 120);
+            setTimeout(keepPlaying, 400);
             return true;
           }
           if (!document.pictureInPictureElement && typeof v.requestPictureInPicture === 'function') {
-            v.requestPictureInPicture().catch(function(){});
+            v.requestPictureInPicture().then(keepPlaying).catch(function(){});
             return true;
           }
         } catch(e) {}
@@ -1460,6 +1465,93 @@ final class ContentBlockerService {
           } else {
             run(\#(flag));
           }
+        })();
+        """#
+    }
+
+    // Q11: Extract chapter/comic images in DOM order for clean vertical strip reader
+    static let comicImagesExtractScriptSource = #"""
+    (function() {
+      var seen = {};
+      var urls = [];
+      var imgs = document.querySelectorAll ? document.querySelectorAll('img') : [];
+      function abs(u) {
+        if (!u) return '';
+        u = ('' + u).trim();
+        if (!u || u.indexOf('data:') === 0 || u.indexOf('blob:') === 0 || u.indexOf('javascript:') === 0) return '';
+        try { return new URL(u, location.href).href; } catch(e) { return ''; }
+      }
+      for (var i = 0; i < imgs.length; i++) {
+        var img = imgs[i];
+        var raw = img.getAttribute('data-original') || img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.currentSrc || img.src || '';
+        var url = abs(raw);
+        if (!url) continue;
+        var lower = url.toLowerCase();
+        if (lower.indexOf('favicon') !== -1 || lower.indexOf('avatar') !== -1 || lower.indexOf('logo') !== -1 || lower.indexOf('sprite') !== -1 || lower.indexOf('.svg') !== -1) continue;
+        var rect = img.getBoundingClientRect ? img.getBoundingClientRect() : { width: 0, height: 0 };
+        var w = Math.max(img.naturalWidth || 0, rect.width || 0);
+        var h = Math.max(img.naturalHeight || 0, rect.height || 0);
+        var hasLazy = !!(img.getAttribute('data-original') || img.getAttribute('data-src') || img.getAttribute('data-lazy-src'));
+        if (!hasLazy && w > 0 && w < 220 && h < 220) continue;
+        if (seen[url]) continue;
+        seen[url] = true;
+        urls.push(url);
+        if (urls.length >= 200) break;
+      }
+      return urls;
+    })();
+    """#
+
+    // Q15: Temporary Safari-style Hide Element (reloading restores all hidden elements)
+    static func hideElementPickerScriptSource(enabled: Bool) -> String {
+        let flag = enabled ? "true" : "false"
+        return #"""
+        (function() {
+          var STYLE_ID = '__darkonion-hide-picker-style';
+          if (!window.__doHidePickerState) {
+            window.__doHidePickerState = { active: false, handler: null };
+          }
+          var st = window.__doHidePickerState;
+          function cleanup() {
+            if (st.handler) {
+              document.removeEventListener('click', st.handler, true);
+              st.handler = null;
+            }
+            var old = document.getElementById(STYLE_ID);
+            if (old && old.parentNode) old.parentNode.removeChild(old);
+            st.active = false;
+          }
+          if (!\#(flag)) {
+            cleanup();
+            return false;
+          }
+          cleanup();
+          st.active = true;
+          var style = document.createElement('style');
+          style.id = STYLE_ID;
+          style.textContent = '* { cursor: crosshair !important; }';
+          (document.head || document.documentElement).appendChild(style);
+          st.handler = function(e) {
+            if (!st.active) return;
+            var el = e.target;
+            if (!el || el === document.body || el === document.documentElement) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            try {
+              el.style.transition = 'opacity 0.22s ease, transform 0.22s ease';
+              el.style.outline = '2px dashed #0A84FF';
+              el.style.opacity = '0';
+              el.style.transform = 'scale(0.96)';
+              setTimeout(function() {
+                el.style.display = 'none';
+              }, 220);
+            } catch(err) {
+              el.style.display = 'none';
+            }
+          };
+          document.addEventListener('click', st.handler, true);
+          return true;
         })();
         """#
     }

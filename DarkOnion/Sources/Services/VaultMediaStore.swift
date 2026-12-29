@@ -397,6 +397,12 @@ struct VaultMediaStorageView: View {
                 isLocallyUnlocked = ok
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .darkOnionLockLocalStorage)) { _ in
+            guard settings.vaultFaceIDEnabled else { return }
+            isLocallyUnlocked = false
+            activeViewerItem = nil
+            taggingItem = nil
+        }
         .alert(L10n.t("Новый тег", "New Tag"), isPresented: $showAddTagAlert) {
             TextField(L10n.t("Например: Отпуск или 4K", "e.g. Favorites or 4K"), text: $newTagDraft)
             Button(L10n.t("Создать", "Create")) {

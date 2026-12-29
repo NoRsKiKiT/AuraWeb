@@ -338,7 +338,22 @@ struct HistoryView: View {
         .toolbar {
             if !store.history.isEmpty {
                 ToolbarItem(placement: isEmbedded ? .topBarTrailing : .topBarLeading) {
-                    Button(L10n.t("Очистить", "Clear")) { store.clearHistory() }.foregroundStyle(ThemePalette.danger)
+                    Menu {
+                        Button(L10n.t("За последний час", "Last Hour"), systemImage: "clock") {
+                            store.clearHistory(since: Date().addingTimeInterval(-3600), label: L10n.t("Удалён последний час", "Last hour cleared"))
+                        }
+                        Button(L10n.t("За сегодня", "Today"), systemImage: "calendar") {
+                            let startOfDay = Calendar.current.startOfDay(for: Date())
+                            store.clearHistory(since: startOfDay, label: L10n.t("Удалена история за сегодня", "Today's history cleared"))
+                        }
+                        Divider()
+                        Button(L10n.t("Всю историю", "All History"), systemImage: "trash", role: .destructive) {
+                            store.clearHistory()
+                        }
+                    } label: {
+                        Text(L10n.t("Очистить", "Clear"))
+                            .foregroundStyle(ThemePalette.danger)
+                    }
                 }
             }
             if !isEmbedded {
@@ -383,35 +398,79 @@ struct DownloadsView: View {
             } else {
                 ForEach(manager.items) { item in
                     let isVid = isVideoFile(item.filename)
+                    let liveSpeed = manager.formattedSpeed(for: item.id)
+                    let statusLine: String = {
+                        if let err = item.errorMessage { return err }
+                        if item.isCompleted { return item.formattedSize }
+                        let pct = Int((item.progress * 100).rounded())
+                        let exp = item.totalBytesExpected > 0 ? " / \(ByteCountFormatter.string(fromByteCount: item.totalBytesExpected, countStyle: .file))" : ""
+                        let got = ByteCountFormatter.string(fromByteCount: item.fileSize, countStyle: .file)
+                        if item.isPaused {
+                            return L10n.t("Пауза • \(pct)% (\(got)\(exp))", "Paused • \(pct)%")
+                        }
+                        return "\(pct)% • \(got)\(exp)\(liveSpeed.map { " • \($0)" } ?? "")"
+                    }()
+
                     VStack(alignment: .leading, spacing: 6) {
-                        Button {
-                            if item.isCompleted {
-                                previewURL = manager.fileURL(for: item)
-                            }
-                        } label: {
-                            HStack(spacing: 12) {
-                                TelegramSquircleIcon(
-                                    symbol: isVid ? "film.fill" : "doc.fill",
-                                    colors: isVid
-                                        ? [Color(hex: "0A84FF")]
-                                        : [Color(hex: "5E5CE6")],
-                                    size: 30
-                                )
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.filename)
-                                        .foregroundStyle(ThemePalette.primaryText(highContrast: true))
-                                        .font(ThemePalette.uiFont(14.5, weight: .medium))
-                                        .lineLimit(1)
-                                    Text(item.errorMessage ?? (item.isCompleted ? item.formattedSize : "\(L10n.t("Загрузка", "Downloading")) \(Int(item.progress * 100))%…"))
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(item.errorMessage != nil ? ThemePalette.danger : .secondary)
+                        HStack(spacing: 12) {
+                            Button {
+                                if item.isCompleted {
+                                    previewURL = manager.fileURL(for: item)
                                 }
-                                Spacer()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    TelegramSquircleIcon(
+                                        symbol: isVid ? "film.fill" : "doc.fill",
+                                        colors: isVid ? [Color(hex: "0A84FF")] : [Color(hex: "5E5CE6")],
+                                        size: 30
+                                    )
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.filename)
+                                            .foregroundStyle(ThemePalette.primaryText(highContrast: true))
+                                            .font(ThemePalette.uiFont(14.5, weight: .medium))
+                                            .lineLimit(1)
+                                        Text(statusLine)
+                                            .font(.system(size: 11.5, design: .monospaced))
+                                            .foregroundStyle(item.errorMessage != nil ? ThemePalette.danger : (item.isPaused ? ThemePalette.warning : .secondary))
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 4)
+                                }
+                            }
+                            .buttonStyle(.plain)
+
+                            if !item.isCompleted {
+                                if item.isPaused || item.errorMessage != nil {
+                                    Button {
+                                        Haptics.light()
+                                        manager.resume(item: item)
+                                    } label: {
+                                        Image(systemName: "play.fill")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .foregroundStyle(Color(hex: "0A84FF"))
+                                            .frame(width: 32, height: 32)
+                                            .background(Circle().fill(Color(hex: "0A84FF").opacity(0.15)))
+                                    }
+                                    .buttonStyle(.plain)
+                                } else if manager.canPause(id: item.id) {
+                                    Button {
+                                        Haptics.light()
+                                        manager.pause(id: item.id)
+                                    } label: {
+                                        Image(systemName: "pause.fill")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .foregroundStyle(ThemePalette.warning)
+                                            .frame(width: 32, height: 32)
+                                            .background(Circle().fill(ThemePalette.warning.opacity(0.15)))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                         }
+
                         if !item.isCompleted && item.errorMessage == nil {
                             ProgressView(value: min(1.0, max(0.02, item.progress)))
-                                .tint(ThemePalette.online)
+                                .tint(item.isPaused ? ThemePalette.warning : Color(hex: "0A84FF"))
                         }
                     }
                     .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
@@ -684,5 +743,235 @@ struct SelectableAddressTextField: UIViewRepresentable {
             parent.onSubmit()
             return true
         }
+    }
+}
+
+// MARK: - Q11: Fullscreen Vertical Comic / Manga Strip Reader
+
+struct ComicReaderView: View {
+    let urls: [String]
+    let pageTitle: String
+    let referer: String?
+    let useTor: Bool
+    let initialTranslate: Bool
+    @ObservedObject var settings: AppSettings
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var translateEnabled: Bool = false
+    @State private var showHUD: Bool = true
+    @State private var zoomScale: CGFloat = 1.0
+    @State private var lastZoomScale: CGFloat = 1.0
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(spacing: 4) {
+                    ForEach(Array(urls.enumerated()), id: \.offset) { idx, rawURL in
+                        ComicReaderPageRow(
+                            index: idx,
+                            urlString: rawURL,
+                            referer: referer,
+                            useTor: useTor,
+                            translateEnabled: translateEnabled,
+                            targetLang: settings.translationTarget.rawValue,
+                            ocrSourceLang: settings.ocrSourceLanguage.rawValue
+                        )
+                    }
+                }
+                .scaleEffect(zoomScale)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 56)
+                .padding(.bottom, 40)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showHUD.toggle()
+                }
+            }
+            .simultaneousGesture(
+                MagnificationGesture()
+                    .onChanged { value in
+                        zoomScale = min(3.2, max(1.0, lastZoomScale * value))
+                    }
+                    .onEnded { _ in
+                        if zoomScale < 1.05 {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                zoomScale = 1.0
+                            }
+                            lastZoomScale = 1.0
+                        } else {
+                            lastZoomScale = zoomScale
+                        }
+                    }
+            )
+
+            if showHUD {
+                HStack(spacing: 10) {
+                    Button {
+                        Haptics.light()
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(Color.white.opacity(0.16)))
+                    }
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(pageTitle.isEmpty ? L10n.t("Читалка комиксов", "Comic Reader") : pageTitle)
+                            .font(ThemePalette.uiFont(14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(L10n.t("\(urls.count) стр.", "\(urls.count) pages"))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.65))
+                    }
+
+                    Spacer()
+
+                    Button {
+                        Haptics.selection()
+                        translateEnabled.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "translate")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Text(translateEnabled ? L10n.t("Перевод ВКЛ", "Trans ON") : L10n.t("Перевод", "Translate"))
+                                .font(ThemePalette.uiFont(12, weight: .semibold))
+                        }
+                        .foregroundStyle(translateEnabled ? .white : .white.opacity(0.85))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(translateEnabled ? Color(hex: "0A84FF") : Color.white.opacity(0.16)))
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial.opacity(0.95))
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .preferredColorScheme(.dark)
+        .onAppear {
+            translateEnabled = initialTranslate
+        }
+    }
+}
+
+private struct ComicReaderPageRow: View {
+    let index: Int
+    let urlString: String
+    let referer: String?
+    let useTor: Bool
+    let translateEnabled: Bool
+    let targetLang: String
+    let ocrSourceLang: String
+
+    @State private var image: UIImage?
+    @State private var failed = false
+    @State private var overlays: [OCRTextBlock] = []
+    @State private var didTranslate = false
+
+    var body: some View {
+        ZStack {
+            if let img = image {
+                let aspect = img.size.height > 0 ? img.size.width / img.size.height : 0.72
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .aspectRatio(aspect, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .overlay {
+                        if translateEnabled && !overlays.isEmpty {
+                            GeometryReader { geo in
+                                ForEach(overlays) { blk in
+                                    if let translated = blk.translatedText, !translated.isEmpty {
+                                        let w = max(24, blk.boundingBox.width * geo.size.width)
+                                        let h = max(16, blk.boundingBox.height * geo.size.height)
+                                        let x = blk.boundingBox.midX * geo.size.width
+                                        let y = (1.0 - blk.boundingBox.midY) * geo.size.height
+                                        let fs = max(8.5, min(18, (blk.avgLineHeight * geo.size.height) * 0.92))
+                                        Text(translated)
+                                            .font(.system(size: fs, weight: .semibold))
+                                            .foregroundStyle(Color(hex: blk.fgHex))
+                                            .multilineTextAlignment(.center)
+                                            .minimumScaleFactor(0.45)
+                                            .padding(.horizontal, 3)
+                                            .padding(.vertical, 2)
+                                            .frame(width: w + 8, height: h + 6)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                                    .fill(Color(hex: blk.bgHex).opacity(0.95))
+                                            )
+                                            .position(x: x, y: y)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .contextMenu {
+                        Button(L10n.t("Сохранить в Фото", "Save to Photos"), systemImage: "square.and.arrow.down") {
+                            UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+                            BrowserStore.shared.showToast(L10n.t("Сохранено в Фото", "Saved to Photos"), symbol: "photo.fill", style: .success)
+                        }
+                    }
+            } else if failed {
+                HStack(spacing: 8) {
+                    Image(systemName: "photo.badge.exclamationmark")
+                        .foregroundStyle(.white.opacity(0.45))
+                    Text(L10n.t("Стр. \(index + 1) не загрузилась", "Page \(index + 1) failed"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+                .frame(maxWidth: .infinity, minHeight: 160)
+                .background(Color(hex: "0C131E"))
+            } else {
+                VStack(spacing: 8) {
+                    ProgressView().tint(.white.opacity(0.7))
+                    Text("\(index + 1)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.4))
+                }
+                .frame(maxWidth: .infinity, minHeight: 280)
+                .background(Color(hex: "080C12"))
+            }
+        }
+        .task(id: urlString) {
+            guard image == nil, let url = URL(string: urlString) else { return }
+            if let data = await ImageOCRService.downloadImageData(from: url, usingTor: useTor, referer: referer),
+               let ui = UIImage(data: data) {
+                image = ui
+                if translateEnabled {
+                    await runTranslation(on: ui)
+                }
+            } else {
+                failed = true
+            }
+        }
+        .onChange(of: translateEnabled) { _, on in
+            if on, let ui = image, !didTranslate {
+                Task { await runTranslation(on: ui) }
+            }
+        }
+    }
+
+    private func runTranslation(on ui: UIImage) async {
+        guard !didTranslate else { return }
+        didTranslate = true
+        let blocks = await ImageOCRService.recognizeBlocks(from: ui, sourceLanguageRaw: ocrSourceLang)
+        guard !blocks.isEmpty else { return }
+        let originals = blocks.map(\.text)
+        let translated = await LiveTranslationService.shared.translateBatch(originals, target: targetLang, useTor: useTor)
+        var merged: [OCRTextBlock] = []
+        for (idx, blk) in blocks.enumerated() {
+            var copy = blk
+            if idx < translated.count { copy.translatedText = translated[idx] }
+            merged.append(copy)
+        }
+        overlays = merged
     }
 }

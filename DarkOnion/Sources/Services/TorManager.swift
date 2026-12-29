@@ -1363,16 +1363,16 @@ final class TorManager: ObservableObject {
                 let kbps = (Double(received) / 1024.0) / transferElapsed
                 lastSpeedTest = TorSpeedTestResult(ttfbMs: ttfb, speedKBps: kbps, testedAt: Date())
                 recordLatency(ttfb)
-                appendLog("Спидтест Tor (\(url.host ?? "")): \(lastSpeedTest?.formattedSpeed ?? "") • TTFB \(Self.formatLatency(ttfb)) (\(received/1024) КБ за \(String(format: "%.1f", transferElapsed))с)")
+                appendLog("Тест скорости Tor (\(url.host ?? "")): \(lastSpeedTest?.formattedSpeed ?? "") • TTFB \(Self.formatLatency(ttfb)) (\(received/1024) КБ за \(String(format: "%.1f", transferElapsed))с)")
                 Haptics.success()
                 return
             } catch {
                 lastError = "\(url.host ?? ""): \(error.localizedDescription)"
             }
         }
-        appendLog("Спидтест Tor ошибка: \(lastError)")
+        appendLog("Тест скорости Tor ошибка: \(lastError)")
         BrowserStore.shared.showToast(
-            L10n.t("Спидтест не прошёл (\(lastError.prefix(38)))", "Speed test failed (\(lastError.prefix(38)))"),
+            L10n.t("Тест скорости не прошёл (\(lastError.prefix(38)))", "Speed test failed (\(lastError.prefix(38)))"),
             symbol: "wifi.exclamationmark",
             style: .warning
         )

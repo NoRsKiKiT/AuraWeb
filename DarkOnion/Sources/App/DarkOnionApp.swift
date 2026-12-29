@@ -81,6 +81,7 @@ struct DarkOnionApp: App {
                     isBackground: newPhase == .background
                 )
                 if newPhase == .inactive {
+                    try? AVAudioSession.sharedInstance().setActive(true)
                     browser.autoEnterPiPIfPlayingCommand?()
                 } else if newPhase == .active {
                     tor.refreshVPNStatus()
@@ -89,6 +90,7 @@ struct DarkOnionApp: App {
                         tor.refreshVPNStatus()
                     }
                 } else if newPhase == .background {
+                    try? AVAudioSession.sharedInstance().setActive(true)
                     browser.autoEnterPiPIfPlayingCommand?()
                     browser.flushPendingSaves()
                     PasswordManagerService.shared.lock()

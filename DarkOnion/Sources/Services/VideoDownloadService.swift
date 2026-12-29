@@ -313,6 +313,40 @@ final class VideoDownloadService: NSObject, ObservableObject {
 
     // MARK: - Native Streaming File Download (Full Throughput, Zero Byte-Loop Overhead)
 
+    func resumeQueuedDownload(item: DownloadItem, url: URL) {
+        let useTor = (url.host?.lowercased().hasSuffix(".onion") == true) || TorManager.shared.phase.isConnected
+        let dest = DownloadsManager.shared.fileURL(for: item)
+        let savedResume = DownloadsManager.shared.loadResumeData(for: item.id)
+        let vidID = item.id.uuidString
+        guard !activeVideoIDs.contains(vidID) else { return }
+        activeVideoIDs.insert(vidID)
+        Task {
+            defer {
+                activeVideoIDs.remove(vidID)
+            }
+            do {
+                let bytes = try await downloadDirectNative(
+                    videoID: vidID,
+                    downloadID: item.id,
+                    url: url,
+                    destination: dest,
+                    finalFilename: item.filename,
+                    useTorProxy: useTor,
+                    referer: nil,
+                    cookieHeader: nil,
+                    userAgent: nil,
+                    resumeData: savedResume
+                )
+                try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: dest.path)
+                BrowserStore.shared.showToast(L10n.t("Загрузка завершена (\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))", "Download finished"), symbol: "arrow.down.circle.fill", style: .success)
+            } catch is CancellationError {
+                // Paused cleanly — resumeData already saved
+            } catch {
+                DownloadsManager.shared.markFailed(id: item.id, message: error.localizedDescription)
+            }
+        }
+    }
+
     private func downloadDirectNative(
         videoID: String,
         downloadID: UUID?,
@@ -322,7 +356,8 @@ final class VideoDownloadService: NSObject, ObservableObject {
         useTorProxy: Bool,
         referer: String?,
         cookieHeader: String?,
-        userAgent: String?
+        userAgent: String?,
+        resumeData: Data? = nil
     ) async throws -> Int64 {
         var req = URLRequest(url: url)
         req.timeoutInterval = 90
@@ -331,25 +366,47 @@ final class VideoDownloadService: NSObject, ObservableObject {
         if let userAgent, !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
 
         let cfg = makeSessionConfiguration(useTorProxy: useTorProxy)
-        let delegate = StreamingDownloadDelegate(destination: destination) { [weak self] received, expected in
+        let delegate = StreamingDownloadDelegate(destination: destination) { [weak self] received, expected, speedBps in
             Task { @MainActor in
                 guard let self else { return }
                 let pct = expected > 0 ? min(0.99, Double(received) / Double(expected)) : 0.45
                 let mb = Double(received) / 1_048_576.0
+                let speedStr: String = {
+                    if speedBps >= 1_048_576 { return String(format: " • %.1f МБ/с", speedBps / 1_048_576.0) }
+                    if speedBps >= 1024 { return String(format: " • %.0f КБ/с", speedBps / 1024.0) }
+                    return ""
+                }()
                 self.progressByID[videoID] = pct
-                self.statusByID[videoID] = expected > 0
+                self.statusByID[videoID] = (expected > 0
                     ? String(format: "%.1f / %.1f МБ", mb, Double(expected) / 1_048_576.0)
-                    : String(format: "%.1f МБ", mb)
+                    : String(format: "%.1f МБ", mb)) + speedStr
                 if let downloadID {
-                    DownloadsManager.shared.updateProgress(id: downloadID, progress: pct, size: received)
+                    DownloadsManager.shared.updateProgress(id: downloadID, progress: pct, size: received, expected: expected, speedBps: speedBps)
                 }
             }
         }
         let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
+        if let downloadID {
+            DownloadsManager.shared.registerControls(
+                id: downloadID,
+                onPause: {
+                    delegate.pauseProducingResumeData { data in
+                        Task { @MainActor in
+                            if let data {
+                                DownloadsManager.shared.saveResumeData(data, for: downloadID)
+                            }
+                            DownloadsManager.shared.markPaused(id: downloadID)
+                        }
+                    }
+                },
+                onResume: nil
+            )
+        }
+
         let totalBytes = try await withTaskCancellationHandler {
-            try await delegate.start(request: req, on: session)
+            try await delegate.start(request: req, resumeData: resumeData, on: session)
         } onCancel: {
             delegate.cancelTask()
         }
@@ -540,27 +597,51 @@ final class VideoDownloadService: NSObject, ObservableObject {
 
 private final class StreamingDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let destination: URL
-    private let onProgress: @Sendable (Int64, Int64) -> Void
+    private let onProgress: @Sendable (Int64, Int64, Double) -> Void
     private var continuation: CheckedContinuation<Int64, Error>?
     private var downloadTask: URLSessionDownloadTask?
     private var lastUpdate = Date.distantPast
+    private var lastSampleTime = Date()
+    private var lastSampleBytes: Int64 = 0
+    private var smoothedBps: Double = 0
     private var finalSize: Int64 = 0
+    private var pausedByUser = false
     private let lock = NSLock()
 
-    init(destination: URL, onProgress: @escaping @Sendable (Int64, Int64) -> Void) {
+    init(destination: URL, onProgress: @escaping @Sendable (Int64, Int64, Double) -> Void) {
         self.destination = destination
         self.onProgress = onProgress
     }
 
-    func start(request: URLRequest, on session: URLSession) async throws -> Int64 {
+    func start(request: URLRequest, resumeData: Data? = nil, on session: URLSession) async throws -> Int64 {
         try await withCheckedThrowingContinuation { cont in
             lock.lock()
             self.continuation = cont
-            let task = session.downloadTask(with: request)
+            self.lastSampleTime = Date()
+            self.lastSampleBytes = 0
+            self.smoothedBps = 0
+            self.pausedByUser = false
+            let task: URLSessionDownloadTask
+            if let resumeData, !resumeData.isEmpty {
+                task = session.downloadTask(withResumeData: resumeData)
+            } else {
+                task = session.downloadTask(with: request)
+            }
             self.downloadTask = task
             lock.unlock()
             task.resume()
         }
+    }
+
+    func pauseProducingResumeData(_ completion: @escaping @Sendable (Data?) -> Void) {
+        lock.lock()
+        pausedByUser = true
+        let task = downloadTask
+        lock.unlock()
+        guard let task else { completion(nil); return }
+        task.cancel(byProducingResumeData: { data in
+            completion(data)
+        })
     }
 
     func cancelTask() {
@@ -573,11 +654,25 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDownloadDeleg
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         let now = Date()
         lock.lock()
-        let shouldEmit = now.timeIntervalSince(lastUpdate) > 0.16 || (totalBytesExpectedToWrite > 0 && totalBytesWritten >= totalBytesExpectedToWrite)
+        let elapsed = now.timeIntervalSince(lastSampleTime)
+        if lastSampleBytes == 0 && totalBytesWritten > 0 {
+            lastSampleBytes = max(0, totalBytesWritten - bytesWritten)
+        }
+        var emitSpeed: Double? = nil
+        if elapsed >= 0.30 {
+            let deltaBytes = max(0, totalBytesWritten - lastSampleBytes)
+            let inst = Double(deltaBytes) / elapsed
+            smoothedBps = smoothedBps <= 0 ? inst : (smoothedBps * 0.55 + inst * 0.45)
+            lastSampleTime = now
+            lastSampleBytes = totalBytesWritten
+            emitSpeed = smoothedBps
+        }
+        let shouldEmit = now.timeIntervalSince(lastUpdate) > 0.20 || (totalBytesExpectedToWrite > 0 && totalBytesWritten >= totalBytesExpectedToWrite)
         if shouldEmit { lastUpdate = now }
+        let currentSpeed = emitSpeed ?? smoothedBps
         lock.unlock()
         if shouldEmit {
-            onProgress(totalBytesWritten, totalBytesExpectedToWrite)
+            onProgress(totalBytesWritten, totalBytesExpectedToWrite, currentSpeed)
         }
     }
 
@@ -603,7 +698,10 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDownloadDeleg
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         if let error {
             let ns = error as NSError
-            if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled {
+            lock.lock()
+            let wasPaused = pausedByUser
+            lock.unlock()
+            if wasPaused || (ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled) {
                 finish(with: .failure(CancellationError()))
             } else {
                 finish(with: .failure(error))

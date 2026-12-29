@@ -9,8 +9,8 @@ struct BridgesView: View {
     @State private var selectedFilter: BridgeTransport = .all
     @State private var expandCustom = true
     @State private var expandSelected = true
-    @State private var expandOther = true
-    @State private var expandOffline = true
+    @State private var expandOther = false
+    @State private var expandOffline = false
 
     @State private var showAddSheet = false
     @State private var showFeedURLSheet = false
@@ -318,8 +318,23 @@ struct BridgesView: View {
             }
         }
         .padding(13)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
+        .background {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(cardBg)
+                .overlay {
+                    if !isLight {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [blueAccent.opacity(0.12), .clear],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                    }
+                }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ThemePalette.cardBorder(mode: settings.themeMode), lineWidth: 0.9))
     }
 
     private func metricTile(_ value: String, _ label: String, _ color: Color) -> some View {
@@ -336,11 +351,11 @@ struct BridgesView: View {
         }
     }
 
-    // MARK: - Filter Pill Strip
+    // MARK: - Filter Pill Strip (Zero Overlap!)
 
     private var filterStrip: some View {
         let allShownSelected = !filteredBridges.isEmpty && filteredBridges.allSatisfy(\.isSelected)
-        return HStack(spacing: 6) {
+        return HStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(availableFilterTabs) { transport in
@@ -364,20 +379,34 @@ struct BridgesView: View {
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
                             .background(Capsule().fill(active ? blueAccent : cardBg))
-                            .overlay(Capsule().strokeBorder(active ? Color.clear : ThemePalette.hairline(), lineWidth: 0.6))
+                            .overlay(Capsule().strokeBorder(active ? Color.clear : ThemePalette.cardBorder(mode: settings.themeMode), lineWidth: 0.7))
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .padding(.leading, 16)
+                .padding(.trailing, 14)
             }
+            .frame(maxWidth: .infinity)
+            .clipped()
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0.0),
+                        .init(color: .black, location: 0.89),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
 
             if !filteredBridges.isEmpty {
                 Button {
                     Haptics.selection()
                     bridgeStore.setSelectionForAll(matching: selectedFilter, selected: !allShownSelected)
                 } label: {
-                    HStack(spacing: 3.5) {
+                    HStack(spacing: 4) {
                         Image(systemName: allShownSelected ? "checkmark.circle.fill" : "circle.dashed")
                             .font(.system(size: 11, weight: .semibold))
                         Text(allShownSelected ? L10n.t("Снять", "None") : L10n.t("Выбр.", "Pick"))
@@ -385,11 +414,13 @@ struct BridgesView: View {
                             .lineLimit(1)
                     }
                     .foregroundStyle(blueAccent)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 11)
                     .padding(.vertical, 6)
-                    .background(Capsule().fill(blueAccent.opacity(isLight ? 0.10 : 0.16)))
+                    .background(Capsule().fill(blueAccent.opacity(isLight ? 0.12 : 0.16)))
+                    .overlay(Capsule().strokeBorder(blueAccent.opacity(0.28), lineWidth: 0.6))
                 }
                 .buttonStyle(.plain)
+                .fixedSize()
                 .padding(.trailing, 16)
             }
         }
@@ -462,7 +493,7 @@ struct BridgesView: View {
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(cardBg))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(ThemePalette.hairline(), lineWidth: 0.7)
+                .strokeBorder(ThemePalette.cardBorder(mode: settings.themeMode), lineWidth: 0.8)
         )
     }
 

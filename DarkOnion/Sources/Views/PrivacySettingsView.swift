@@ -74,58 +74,56 @@ struct PrivacySettingsView: View {
                 .listRowBackground(rowBg)
             }
 
-            // 2. Aura Block Shields (Brave + AdBlock Premium parity)
+            // 2. Essential Shields
             Section(L10n.t("ЩИТЫ AURA BLOCK", "AURA BLOCK SHIELDS")) {
                 iconToggle("hand.raised.fill", Color(hex: "FF3B30"), L10n.t("Блокировать всплывающие окна", "Block pop-ups"), isOn: $settings.blockPopups)
-                iconToggle("arrow.uturn.backward.circle.fill", Color(hex: "FF9500"), L10n.t("Анти-редирект и кликджекинг", "Anti-redirect & clickjacking"), isOn: $settings.antiRedirectEnabled)
+                iconToggle("arrow.uturn.backward.circle.fill", Color(hex: "FF9500"), L10n.t("Анти-редирект", "Anti-redirect"), isOn: $settings.antiRedirectEnabled)
                 HStack(spacing: 12) {
                     TelegramSquircleIcon(symbol: "eye.slash.fill", colors: [Color(hex: "5856D6")], size: 28)
-                    Picker(L10n.t("Cookie-баннеры", "Cookie banners"), selection: $settings.cookieBannerMode) {
-                        ForEach(CookieBannerMode.allCases) { c in Text(c.title).tag(c) }
-                    }
-                    .tint(textSecondary)
-                }
-                .listRowBackground(rowBg)
-                HStack(spacing: 12) {
-                    TelegramSquircleIcon(symbol: "bolt.shield.fill", colors: [Color(hex: "AF52DE")], size: 28)
-                    Picker(L10n.t("Скрипты (JS)", "Scripts (JS)"), selection: $settings.securityLevel) {
-                        ForEach(SecurityLevel.allCases) { lvl in Text(lvl.title).tag(lvl) }
-                    }
-                    .tint(textSecondary)
-                }
-                .listRowBackground(rowBg)
-            }
-
-            // 3. Safari & Brave Privacy Controls
-            Section(L10n.t("ПРИВАТНОСТЬ (SAFARI / BRAVE)", "PRIVACY (SAFARI / BRAVE)")) {
-                iconToggle("link.badge.plus", Color(hex: "34C759"), L10n.t("Удалять utm / fbclid из ссылок", "Strip tracking params (utm/fbclid)"), isOn: $settings.stripTrackingParams)
-                iconToggle("network.badge.shield.half.filled", Color(hex: "0A84FF"), L10n.t("Защита от утечки IP (WebRTC)", "Block WebRTC IP leak"), isOn: $settings.blockWebRTC)
-                iconToggle("lock.fill", Color(hex: "34C759"), L10n.t("Всегда HTTPS (кроме .onion)", "HTTPS-Only (except .onion)"), isOn: $settings.httpsOnlyClearnet)
-                iconToggle("theatermasks.fill", Color(hex: "30B0C7"), L10n.t("Скрывать отпечаток браузера", "Fingerprint protection (UA)"), isOn: $settings.randomizeUserAgent)
-                iconToggle("clock.badge.xmark", Color(hex: "8E8E93"), L10n.t("Не писать .onion в историю", "Skip .onion in history"), isOn: $settings.skipHistoryForOnion)
-                iconToggle("key.fill", Color(hex: "007AFF"), L10n.t("Предлагать сохранять пароли", "Offer to save passwords"), isOn: $settings.offerSavePasswords)
-                iconToggle("arrow.up.forward.app.fill", Color(hex: "FF9500"), L10n.t("Спрашивать перед внешними app", "Confirm external apps"), isOn: $settings.confirmExternalApps)
-                iconToggle("trash.circle.fill", Color(hex: "FF3B30"), L10n.t("Очищать данные при выходе", "Clear data on exit"), isOn: $settings.clearDataOnExit)
-                HStack(spacing: 12) {
-                    TelegramSquircleIcon(symbol: "lock.shield.fill", colors: [Color(hex: "34C759")], size: 28)
-                    Text(L10n.t("Локальное шифрование", "Local encryption"))
+                    Text(L10n.t("Cookie-баннеры", "Cookie banners"))
                         .font(ThemePalette.uiFont(15))
                         .foregroundStyle(textPrimary)
-                    Spacer()
-                    Text("AES-256-GCM")
-                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color(hex: "34C759"))
+                    Spacer(minLength: 8)
+                    Menu {
+                        ForEach(CookieBannerMode.allCases) { c in
+                            Button {
+                                Haptics.selection()
+                                settings.cookieBannerMode = c
+                            } label: {
+                                if settings.cookieBannerMode == c {
+                                    Label(c.title, systemImage: "checkmark")
+                                } else {
+                                    Text(c.title)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(settings.cookieBannerMode.title)
+                                .font(ThemePalette.uiFont(14))
+                                .foregroundStyle(textSecondary)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(textSecondary.opacity(0.75))
+                        }
+                    }
                 }
                 .listRowBackground(rowBg)
+                iconToggle("link.badge.plus", Color(hex: "34C759"), L10n.t("Удалять трекинг из ссылок", "Strip tracking params"), isOn: $settings.stripTrackingParams)
+                iconToggle("network.badge.shield.half.filled", Color(hex: "0A84FF"), L10n.t("Защита WebRTC (утечка IP)", "Block WebRTC IP leak"), isOn: $settings.blockWebRTC)
+                iconToggle("lock.fill", Color(hex: "30B0C7"), L10n.t("Только HTTPS (кроме .onion)", "HTTPS-Only (except .onion)"), isOn: $settings.httpsOnlyClearnet)
             }
 
-            // 4. Site Rules & Translation Cache
-            Section {
+            // 3. Key Privacy Controls
+            Section(L10n.t("ПРИВАТНОСТЬ", "PRIVACY")) {
+                iconToggle("key.fill", Color(hex: "0A84FF"), L10n.t("Сохранять пароли", "Offer to save passwords"), isOn: $settings.offerSavePasswords)
+                iconToggle("clock.badge.xmark", Color(hex: "8E8E93"), L10n.t("Не писать .onion в историю", "Skip .onion in history"), isOn: $settings.skipHistoryForOnion)
+                iconToggle("trash.circle.fill", Color(hex: "FF3B30"), L10n.t("Очищать данные при выходе", "Clear data on exit"), isOn: $settings.clearDataOnExit)
                 NavigationLink { siteRulesView } label: {
                     HStack(spacing: 12) {
                         TelegramSquircleIcon(symbol: "slider.horizontal.3", colors: [Color(hex: "636366")], size: 28)
                         Text(L10n.t("Правила для сайтов", "Per-site rules"))
-                            .font(ThemePalette.uiFont(15.5))
+                            .font(ThemePalette.uiFont(15))
                             .foregroundStyle(textPrimary)
                         Spacer()
                         Text("\(settings.sitePreferences.count)")
@@ -134,30 +132,10 @@ struct PrivacySettingsView: View {
                     }
                 }
                 .listRowBackground(rowBg)
-
-                if !browser.activeLiveTranslateHosts.isEmpty {
-                    Button {
-                        browser.activeLiveTranslateHosts.removeAll()
-                        browser.isPageTranslated = false
-                        Haptics.light()
-                    } label: {
-                        HStack(spacing: 12) {
-                            TelegramSquircleIcon(symbol: "translate", colors: [Color(hex: "5856D6")], size: 28)
-                            Text(L10n.t("Сбросить сайты с переводом", "Reset live-translated sites"))
-                                .font(ThemePalette.uiFont(15.5))
-                                .foregroundStyle(textPrimary)
-                            Spacer()
-                            Text("\(browser.activeLiveTranslateHosts.count)")
-                                .font(.system(size: 13.5, design: .monospaced))
-                                .foregroundStyle(textSecondary)
-                        }
-                    }
-                    .listRowBackground(rowBg)
-                }
             }
 
-            // 5. Cache & Clear Browsing Data
-            Section(L10n.t("КЭШ И ОЧИСТКА", "CACHE & DATA")) {
+            // 4. Cache & Clear Browsing Data
+            Section(L10n.t("ОЧИСТКА ДАННЫХ", "CLEAR DATA")) {
                 Button {
                     guard !isClearingCache else { return }
                     isClearingCache = true

@@ -237,6 +237,8 @@ enum ImageOCRService {
     static func recognizeBlocks(from image: UIImage, sourceLanguageRaw: String = "auto") async -> [OCRTextBlock] {
         guard let cgImage = normalizedCGImage(image, maxDimension: 1120),
               cgImage.width > 12, cgImage.height > 12 else { return [] }
+        let useAccurate = await MainActor.run { AppSettings.shared.ocrQualityAccurate }
+        let targetLevel: VNRequestTextRecognitionLevel = useAccurate ? .accurate : .fast
         return await withCheckedContinuation { continuation in
             let lock = NSLock()
             var didResume = false
@@ -286,11 +288,11 @@ enum ImageOCRService {
             DispatchQueue.global(qos: .userInitiated).async {
                 autoreleasepool {
                     if sourceLanguageRaw != "auto" && !sourceLanguageRaw.isEmpty {
-                        finish(runPass(languages: [sourceLanguageRaw], level: .accurate))
+                        finish(runPass(languages: [sourceLanguageRaw], level: targetLevel))
                         return
                     }
                     // Fast single-decoder pass (3-5x faster than loading 5 CJK/Cyrillic models at once)
-                    let latinBlocks = runPass(languages: ["en-US"], level: .accurate)
+                    let latinBlocks = runPass(languages: ["en-US"], level: targetLevel)
                     let totalLatinLetters = latinBlocks.reduce(0) { acc, blk in
                         acc + blk.text.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
                     }
@@ -299,7 +301,7 @@ enum ImageOCRService {
                         return
                     }
                     // Fallback only if page isn't English (Japanese/Korean/Chinese/Russian manga)
-                    let extraBlocks = runPass(languages: ["ja-JP", "ko-KR", "zh-Hans", "ru-RU"], level: .accurate)
+                    let extraBlocks = runPass(languages: ["ja-JP", "ko-KR", "zh-Hans", "ru-RU"], level: targetLevel)
                     finish(extraBlocks.isEmpty ? latinBlocks : extraBlocks)
                 }
             }

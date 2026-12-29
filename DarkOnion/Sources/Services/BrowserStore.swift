@@ -51,6 +51,9 @@ final class BrowserStore: ObservableObject {
     @Published var showReaderMode: Bool = false
     @Published var readerTitle: String = ""
     @Published var readerBlocks: [String] = []
+    @Published var showComicReader: Bool = false
+    @Published var comicReaderImages: [String] = []
+    @Published var isHideElementMode: Bool = false
     @Published var showOfflineArchive: Bool = false
     @Published var showVideoDownloader: Bool = false
     @Published var showQRScanner: Bool = false
@@ -80,6 +83,8 @@ final class BrowserStore: ObservableObject {
     var navigateCommand: ((URL) -> Void)?
     var findCommand: ((String, Bool) -> Void)?
     var extractReaderCommand: ((@escaping (String, [String]) -> Void) -> Void)?
+    var extractComicImagesCommand: ((@escaping ([String]) -> Void) -> Void)?
+    var setHideElementModeCommand: ((Bool) -> Void)?
     var saveOfflineArchiveCommand: (() -> Void)?
     var fetchCookiesForURLCommand: ((URL, @escaping (String?, String?, String?) -> Void) -> Void)?
     var videoSeekCommand: ((Double) -> Void)?
@@ -423,6 +428,67 @@ final class BrowserStore: ObservableObject {
         syncActiveAddress()
         saveTabs()
         showToast("Вкладки очищены", symbol: "trash.fill", style: .info)
+    }
+
+    func duplicateTab(_ tab: TabItem) {
+        guard let url = tab.url else { return }
+        newTab(scope: tab.scope, url: url, makeActive: false)
+        showToast(L10n.t("Вкладка продублирована", "Tab duplicated"), symbol: "plus.square.on.square", style: .success)
+    }
+
+    func moveTabToScope(_ tab: TabItem, targetScope: TabScope) {
+        guard tab.scope != targetScope, let idx = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        tabs[idx].scope = targetScope
+        tabs[idx].lastAccessedAt = Date()
+        if activeTabID == tab.id {
+            activeScope = targetScope
+        }
+        saveTabs()
+        Haptics.success()
+        showToast(
+            targetScope == .incognito
+                ? L10n.t("Перемещено в Частный доступ", "Moved to Private")
+                : L10n.t("Перемещено в Вкладки", "Moved to Tabs"),
+            symbol: "arrow.right.circle.fill",
+            style: .success
+        )
+    }
+
+    func closeOtherTabs(except keepTab: TabItem, in scope: TabScope) {
+        let doomed = tabs.filter { $0.scope == scope && $0.id != keepTab.id && !$0.isPinned && $0.url != nil }
+        guard !doomed.isEmpty else { return }
+        closeTabs(ids: Set(doomed.map(\.id)))
+    }
+
+    func closeTabs(ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        let removedActive = activeTabID.map { ids.contains($0) } ?? false
+        let prevScope = activeScope
+        for id in ids {
+            tabSnapshots.removeValue(forKey: id)
+            pendingScrollProgress.removeValue(forKey: id)
+            tabsPendingScrollRestore.removeValue(forKey: id)
+        }
+        tabs.removeAll { ids.contains($0.id) }
+        if tabs(for: .regular).isEmpty {
+            let fresh = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
+            tabs.append(fresh)
+            if removedActive && prevScope == .regular {
+                activeScope = .regular
+                activeTabID = fresh.id
+            }
+        } else if removedActive {
+            if let next = tabs.first(where: { $0.scope == prevScope }) {
+                activeTabID = next.id
+            } else {
+                activeScope = .regular
+                activeTabID = tabs(for: .regular).first?.id
+            }
+        }
+        syncActiveAddress()
+        saveTabs()
+        Haptics.soft()
+        showToast(L10n.t("Закрыто вкладок: \(ids.count)", "Closed \(ids.count) tabs"), symbol: "trash.fill", style: .info)
     }
 
     func switchTabByOffset(_ offset: Int) {
@@ -770,6 +836,15 @@ final class BrowserStore: ObservableObject {
         history.removeAll()
         saveHistory()
         showToast("История очищена", symbol: "clock.arrow.circlepath", style: .success)
+    }
+
+    func clearHistory(since cutoff: Date, label: String) {
+        let before = history.count
+        history.removeAll { $0.visitedAt >= cutoff }
+        if history.count != before {
+            saveHistory()
+        }
+        showToast(label, symbol: "clock.arrow.circlepath", style: .success)
     }
 
     func wipeAllBrowsingData(includeVault: Bool = false) async {

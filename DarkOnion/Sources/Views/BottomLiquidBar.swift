@@ -195,7 +195,8 @@ struct BottomLiquidBar: View {
                     }
             )
 
-            // RIGHT: Tabs Button (clean Safari circle, no count badge)
+            // RIGHT: Tabs Button (shows count only for real open webpage tabs)
+            let realTabCount = store.tabs(for: store.activeScope == .vault ? .regular : store.activeScope).filter { $0.url != nil }.count
             Button {
                 Haptics.medium(); store.showTabsOverview = true
             } label: {
@@ -204,6 +205,15 @@ struct BottomLiquidBar: View {
                     Image(systemName: "square.on.square")
                         .font(.system(size: collapsed ? 16 : (metrics.isCompact ? 17 : 18.5), weight: .medium))
                         .foregroundStyle(iconTint.opacity(0.94))
+                    if realTabCount > 0 {
+                        Text(realTabCount > 99 ? "99" : "\(realTabCount)")
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(isLight ? .white : .black)
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(iconTint))
+                            .offset(x: collapsed ? 11 : 13, y: collapsed ? -10 : -12)
+                    }
                 }
                 .frame(width: collapsed ? 38 : metrics.bottomBarButtonSize, height: collapsed ? 38 : metrics.bottomBarButtonSize)
             }
@@ -211,10 +221,7 @@ struct BottomLiquidBar: View {
             .contextMenu {
                 Button(L10n.t("Новая вкладка", "New Tab"), systemImage: "plus") { store.newTab(scope: .regular) }
                 Button(L10n.t("Поиск вкладок", "Search Tabs"), systemImage: "magnifyingglass") { store.showTabSearch = true }
-                Button(L10n.t("Инкогнито", "Incognito"), systemImage: "eyeglasses") { store.newTab(scope: .incognito) }
-                Button(settings.neutralVaultLabel, systemImage: "lock.fill") {
-                    store.showTabsOverview = true
-                }
+                Button(L10n.t("Частный доступ", "Private"), systemImage: "eyeglasses") { store.newTab(scope: .incognito) }
             }
         }
         .padding(.horizontal, metrics.horizontalPadding)
