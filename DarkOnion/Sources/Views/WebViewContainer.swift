@@ -356,9 +356,9 @@ struct WebViewContainer: UIViewRepresentable {
             store.autoEnterPiPIfPlayingCommand = { [weak webView] in
                 webView?.evaluateJavaScript("window.__darkOnionEnterPiPIfPlaying && window.__darkOnionEnterPiPIfPlaying();", completionHandler: nil)
             }
-            store.translatePageCommand = { [weak webView, weak settings] lang in
+            store.translatePageCommand = { [weak webView, weak self] lang in
                 guard let webView else { return }
-                let useAcc = settings?.ocrQualityAccurate ?? true
+                let useAcc = self?.parent.settings.ocrQualityAccurate ?? AppSettings.shared.ocrQualityAccurate
                 webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: useAcc), completionHandler: nil)
             }
             store.setHideElementModeCommand = { [weak webView] enabled in
