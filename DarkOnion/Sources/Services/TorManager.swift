@@ -154,7 +154,7 @@ final class TorManager: ObservableObject {
         switch phase {
         case .connected: return "\(activeTransportLabel) • \(currentNetworkKind.title)"
         case .connecting(let p, _): return "Подключение \(p)%"
-        case .disconnected: return isExternalVPNActive ? "VPN активен • Нажмите" : "Нажмите для запуска"
+        case .disconnected: return isExternalVPNActive ? L10n.t("Tor OFF • VPN обнаружен", "Tor OFF • VPN detected") : "Tor OFF"
         case .error(let msg): return msg
         }
     }

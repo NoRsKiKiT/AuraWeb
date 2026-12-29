@@ -40,7 +40,7 @@ struct TorControlSheet: View {
         case .error:
             return L10n.t("Ошибка", "Error")
         case .disconnected:
-            return tor.isExternalVPNActive ? L10n.t("VPN активен", "VPN Active") : L10n.t("Tor выключен", "Tor Off")
+            return "Tor OFF"
         }
     }
 
@@ -54,8 +54,8 @@ struct TorControlSheet: View {
             return msg
         case .disconnected:
             return tor.isExternalVPNActive
-                ? "\(tor.detectedVPNInterface) • \(L10n.t("нажмите питание", "tap power"))"
-                : L10n.t("Нажмите кнопку для запуска", "Tap power to start")
+                ? L10n.t("VPN обнаружен", "VPN detected")
+                : L10n.t("Нажмите, чтобы включить", "Tap to connect")
         }
     }
 

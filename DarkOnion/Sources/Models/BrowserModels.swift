@@ -933,3 +933,70 @@ struct DetectedVideoItem: Identifiable, Hashable {
 
     var url: URL? { URL(string: urlString) }
 }
+
+// MARK: - Customization & OCR Enums (Aura Web)
+
+enum BottomBarSize: String, Codable, CaseIterable, Identifiable {
+    case compact
+    case standard
+    case large
+
+    var id: String { rawValue }
+
+    @MainActor
+    var title: String {
+        switch self {
+        case .compact: return L10n.t("Компактная", "Compact")
+        case .standard: return L10n.t("Стандарт", "Standard")
+        case .large: return L10n.t("Крупная", "Large")
+        }
+    }
+
+    var heightDelta: CGFloat {
+        switch self {
+        case .compact: return -5
+        case .standard: return 0
+        case .large: return 6
+        }
+    }
+}
+
+enum HapticsStrength: String, Codable, CaseIterable, Identifiable {
+    case off
+    case soft
+    case sharp
+
+    var id: String { rawValue }
+
+    @MainActor
+    var title: String {
+        switch self {
+        case .off: return L10n.t("Выкл", "Off")
+        case .soft: return L10n.t("Мягкий", "Soft")
+        case .sharp: return L10n.t("Чёткий", "Crisp")
+        }
+    }
+}
+
+enum OCRSourceLanguage: String, Codable, CaseIterable, Identifiable {
+    case auto = "auto"
+    case en = "en-US"
+    case ja = "ja-JP"
+    case ko = "ko-KR"
+    case zh = "zh-Hans"
+    case ru = "ru-RU"
+
+    var id: String { rawValue }
+
+    @MainActor
+    var title: String {
+        switch self {
+        case .auto: return L10n.t("Авто (EN → CJK)", "Auto (EN → CJK)")
+        case .en: return "English"
+        case .ja: return "日本語"
+        case .ko: return "한국어"
+        case .zh: return "中文"
+        case .ru: return "Русский"
+        }
+    }
+}

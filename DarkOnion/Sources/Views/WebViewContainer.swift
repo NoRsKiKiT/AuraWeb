@@ -195,6 +195,7 @@ struct WebViewContainer: UIViewRepresentable {
         var lastMobileAdaptState = true
         private var progressObs: NSKeyValueObservation?
         private var titleObs: NSKeyValueObservation?
+        private var urlObs: NSKeyValueObservation?
         private var backObs: NSKeyValueObservation?
         private var forwardObs: NSKeyValueObservation?
         private var loadingObs: NSKeyValueObservation?
@@ -214,6 +215,7 @@ struct WebViewContainer: UIViewRepresentable {
             backObs?.invalidate(); backObs = nil
             forwardObs?.invalidate(); forwardObs = nil
             titleObs?.invalidate(); titleObs = nil
+            urlObs?.invalidate(); urlObs = nil
             if let obs = comicScrollObserver {
                 NotificationCenter.default.removeObserver(obs)
                 comicScrollObserver = nil
@@ -258,6 +260,14 @@ struct WebViewContainer: UIViewRepresentable {
                     self.parent.store.updateTabMeta(tabID: tabID, url: u, title: t)
                 }
             }
+            urlObs = webView.observe(\.url, options: [.new]) { [weak self] wv, _ in
+                let u = wv.url
+                let t = wv.title
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let tabID = self.currentTabID, let u else { return }
+                    self.parent.store.updateTabMeta(tabID: tabID, url: u, title: t)
+                }
+            }
             if let old = comicScrollObserver {
                 NotificationCenter.default.removeObserver(old)
             }
@@ -293,6 +303,26 @@ struct WebViewContainer: UIViewRepresentable {
                 guard let webView else { return }
                 let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeOfflineWebApplicationCache]
                 webView.configuration.websiteDataStore.removeData(ofTypes: types, modifiedSince: .distantPast) {}
+            }
+            store.exportFullPagePDFCommand = { [weak webView] completion in
+                guard let webView else { completion(nil); return }
+                let config = WKPDFConfiguration()
+                let host = (webView.url?.host ?? "page").replacingOccurrences(of: "[^a-zA-Z0-9._-]", with: "_", options: .regularExpression)
+                let df = DateFormatter(); df.dateFormat = "yyyyMMdd_HHmmss"
+                let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("AuraWeb_\(host)_\(df.string(from: Date())).pdf")
+                webView.createPDF(configuration: config) { result in
+                    switch result {
+                    case .success(let data):
+                        do {
+                            try data.write(to: outURL, options: .atomic)
+                            Task { @MainActor in completion(outURL) }
+                        } catch {
+                            Task { @MainActor in completion(nil) }
+                        }
+                    case .failure:
+                        Task { @MainActor in completion(nil) }
+                    }
+                }
             }
             store.clearSiteDataCommand = { [weak webView] rawHost in
                 guard let webView else { return }
@@ -704,10 +734,11 @@ struct WebViewContainer: UIViewRepresentable {
                         return
                     }
 
+                    let ocrLang = self.parent.settings.ocrSourceLanguage.rawValue
                     let processImage: (UIImage) -> Void = { [weak wv] image in
                         guard wv != nil else { return }
                         Task {
-                            var blocks = await ImageOCRService.recognizeBlocks(from: image)
+                            var blocks = await ImageOCRService.recognizeBlocks(from: image, sourceLanguageRaw: ocrLang)
                             guard !blocks.isEmpty else { return }
                             let translated = await LiveTranslationService.shared.translateBatch(blocks.map(\.text), target: target, useTor: useTor)
                             for i in 0..<min(blocks.count, translated.count) {

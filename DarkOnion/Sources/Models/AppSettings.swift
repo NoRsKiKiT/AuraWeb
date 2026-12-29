@@ -72,11 +72,11 @@ final class AppSettings: ObservableObject {
     @Published var translationTarget: TranslationLanguage { didSet { save(translationTarget.rawValue, "translationTarget") } }
     @Published var randomizeUserAgent: Bool { didSet { save(randomizeUserAgent, "randomizeUserAgent") } }
     @Published var saveHistory: Bool { didSet { save(saveHistory, "saveHistory") } }
+    @Published var stripTrackingParams: Bool { didSet { save(stripTrackingParams, "stripTrackingParams") } }
+    @Published var ocrSourceLanguage: OCRSourceLanguage { didSet { save(ocrSourceLanguage.rawValue, "ocrSourceLanguage") } }
     @Published var sitePreferences: [String: SitePreference] {
         didSet {
-            if let data = try? JSONEncoder().encode(sitePreferences) {
-                defaults.set(data, forKey: "sitePreferences")
-            }
+            SecureCryptoBox.saveEncrypted(sitePreferences, forKey: "sitePreferences")
         }
     }
 
@@ -97,10 +97,20 @@ final class AppSettings: ObservableObject {
     @Published var wallpaperOpacity: Double { didSet { save(wallpaperOpacity, "wallpaperOpacity") } }
     @Published var wallpaperBlur: Double { didSet { save(wallpaperBlur, "wallpaperBlur") } }
     @Published var glassOpacity: Double { didSet { save(glassOpacity, "glassOpacity") } }
+    @Published var bottomBarSize: BottomBarSize { didSet { save(bottomBarSize.rawValue, "bottomBarSize") } }
+    @Published var favoriteColumns: Int { didSet { save(favoriteColumns, "favoriteColumns") } }
     @Published var comicBrightnessDimmer: Double { didSet { save(comicBrightnessDimmer, "comicBrightnessDimmer") } }
     @Published var comicTapTurnPages: Bool { didSet { save(comicTapTurnPages, "comicTapTurnPages") } }
     @Published var selectedAppIcon: AlternateIconChoice { didSet { save(selectedAppIcon.rawValue, "selectedAppIcon") } }
+    @Published var hapticsStrength: HapticsStrength {
+        didSet {
+            save(hapticsStrength.rawValue, "hapticsStrength")
+            let on = (hapticsStrength != .off)
+            if hapticsEnabled != on { hapticsEnabled = on }
+        }
+    }
     @Published var hapticsEnabled: Bool { didSet { save(hapticsEnabled, "hapticsEnabled") } }
+    @Published var uiSoundEnabled: Bool { didSet { save(uiSoundEnabled, "uiSoundEnabled") } }
     @Published var reducedMotionOverride: Bool { didSet { save(reducedMotionOverride, "reducedMotionOverride") } }
     @Published var showTorReportCard: Bool { didSet { save(showTorReportCard, "showTorReportCard") } }
     @Published var videoHUDEnabled: Bool { didSet { save(videoHUDEnabled, "videoHUDEnabled") } }
@@ -111,9 +121,7 @@ final class AppSettings: ObservableObject {
     @Published var totalBlockedRedirects: Int { didSet { save(totalBlockedRedirects, "totalBlockedRedirects") } }
     @Published var dailyBlockedStats: [String: Int] {
         didSet {
-            if let data = try? JSONEncoder().encode(dailyBlockedStats) {
-                defaults.set(data, forKey: "dailyBlockedStats")
-            }
+            SecureCryptoBox.saveEncrypted(dailyBlockedStats, forKey: "dailyBlockedStats")
         }
     }
 
@@ -172,6 +180,8 @@ final class AppSettings: ObservableObject {
             "httpsOnlyClearnet": false,
             "clearDataOnExit": false,
             "translationTarget": TranslationLanguage.ru.rawValue,
+            "ocrSourceLanguage": OCRSourceLanguage.auto.rawValue,
+            "stripTrackingParams": true,
             "randomizeUserAgent": false,
             "saveHistory": true,
             "themeMode": AppThemeMode.oled.rawValue,
@@ -185,10 +195,14 @@ final class AppSettings: ObservableObject {
             "wallpaperOpacity": 0.92,
             "wallpaperBlur": 0.0,
             "glassOpacity": 0.56,
+            "bottomBarSize": BottomBarSize.standard.rawValue,
+            "favoriteColumns": 4,
             "comicBrightnessDimmer": 0.0,
             "comicTapTurnPages": false,
             "selectedAppIcon": AlternateIconChoice.obsidian.rawValue,
+            "hapticsStrength": HapticsStrength.sharp.rawValue,
             "hapticsEnabled": true,
+            "uiSoundEnabled": false,
             "reducedMotionOverride": false,
             "showTorReportCard": false,
             "videoHUDEnabled": true,
@@ -265,10 +279,11 @@ final class AppSettings: ObservableObject {
         httpsOnlyClearnet = defaults.bool(forKey: "httpsOnlyClearnet")
         clearDataOnExit = defaults.bool(forKey: "clearDataOnExit")
         translationTarget = TranslationLanguage(rawValue: defaults.string(forKey: "translationTarget") ?? "") ?? .ru
+        ocrSourceLanguage = OCRSourceLanguage(rawValue: defaults.string(forKey: "ocrSourceLanguage") ?? "") ?? .auto
+        stripTrackingParams = defaults.bool(forKey: "stripTrackingParams")
         randomizeUserAgent = defaults.bool(forKey: "randomizeUserAgent")
         saveHistory = defaults.bool(forKey: "saveHistory")
-        if let data = defaults.data(forKey: "sitePreferences"),
-           let decoded = try? JSONDecoder().decode([String: SitePreference].self, from: data) {
+        if let decoded = SecureCryptoBox.loadEncrypted([String: SitePreference].self, forKey: "sitePreferences") {
             sitePreferences = decoded
         } else {
             sitePreferences = [:]
@@ -287,18 +302,23 @@ final class AppSettings: ObservableObject {
         wallpaperOpacity = defaults.double(forKey: "wallpaperOpacity")
         wallpaperBlur = defaults.double(forKey: "wallpaperBlur")
         glassOpacity = defaults.double(forKey: "glassOpacity")
+        bottomBarSize = BottomBarSize(rawValue: defaults.string(forKey: "bottomBarSize") ?? "") ?? .standard
+        let storedCols = defaults.integer(forKey: "favoriteColumns")
+        favoriteColumns = (storedCols == 3) ? 3 : 4
         comicBrightnessDimmer = defaults.double(forKey: "comicBrightnessDimmer")
         comicTapTurnPages = defaults.bool(forKey: "comicTapTurnPages")
         selectedAppIcon = AlternateIconChoice(rawValue: defaults.string(forKey: "selectedAppIcon") ?? "") ?? .obsidian
-        hapticsEnabled = defaults.bool(forKey: "hapticsEnabled")
+        let loadedHaptics = defaults.bool(forKey: "hapticsEnabled")
+        hapticsEnabled = loadedHaptics
+        hapticsStrength = HapticsStrength(rawValue: defaults.string(forKey: "hapticsStrength") ?? "") ?? (loadedHaptics ? .sharp : .off)
+        uiSoundEnabled = defaults.bool(forKey: "uiSoundEnabled")
         reducedMotionOverride = defaults.bool(forKey: "reducedMotionOverride")
         showTorReportCard = defaults.bool(forKey: "showTorReportCard")
         videoHUDEnabled = defaults.bool(forKey: "videoHUDEnabled")
         updateCheckViaTor = defaults.bool(forKey: "updateCheckViaTor")
         totalBlockedTrackers = defaults.integer(forKey: "totalBlockedTrackers")
         totalBlockedRedirects = defaults.integer(forKey: "totalBlockedRedirects")
-        if let data = defaults.data(forKey: "dailyBlockedStats"),
-           let decoded = try? JSONDecoder().decode([String: Int].self, from: data) {
+        if let decoded = SecureCryptoBox.loadEncrypted([String: Int].self, forKey: "dailyBlockedStats") {
             dailyBlockedStats = decoded
         } else {
             dailyBlockedStats = [:]

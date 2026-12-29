@@ -42,6 +42,22 @@ actor LiveTranslationService {
 
         guard !uniqueOrder.isEmpty else { return output }
 
+        // Prefer Apple's on-device Neural Engine Translation framework (exact Safari engine) when installed
+        if !useTor, let nativeTranslated = await AppleTranslationBridge.shared.translateIfInstalled(uniqueOrder, target: target),
+           nativeTranslated.count == uniqueOrder.count {
+            for (idx, orig) in uniqueOrder.enumerated() {
+                let clean = nativeTranslated[idx].trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !clean.isEmpty else { continue }
+                cache["\(target)|\(orig)"] = clean
+                if let indices = uniqueToIndices[orig] {
+                    for outIdx in indices {
+                        output[outIdx] = Self.applyOriginalPadding(from: texts[outIdx], translated: clean)
+                    }
+                }
+            }
+            return output
+        }
+
         let session = await activeSession(useTor: useTor)
         let chunks = Self.buildChunks(
             indices: Array(0..<uniqueOrder.count),

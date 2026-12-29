@@ -546,15 +546,58 @@ struct PersonalizationView: View {
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
 
-            // Controls & Feedback
+            // Controls & Feedback (Letters A, B, D, E)
+            VStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(L10n.t("Размер нижней панели", "Bottom Bar Size"))
+                        .font(ThemePalette.uiFont(13.5, weight: .medium))
+                        .foregroundStyle(textPrimary)
+                    Picker("", selection: $settings.bottomBarSize) {
+                        ForEach(BottomBarSize.allCases) { sz in
+                            Text(sz.title).tag(sz)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Divider().overlay(ThemePalette.hairline())
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(L10n.t("Сетка избранного", "Favorites Grid"))
+                        .font(ThemePalette.uiFont(13.5, weight: .medium))
+                        .foregroundStyle(textPrimary)
+                    Picker("", selection: $settings.favoriteColumns) {
+                        Text(L10n.t("3 в ряд", "3 columns")).tag(3)
+                        Text(L10n.t("4 в ряд", "4 columns")).tag(4)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Divider().overlay(ThemePalette.hairline())
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(L10n.t("Тактильный отклик (Haptics)", "Haptics Strength"))
+                        .font(ThemePalette.uiFont(13.5, weight: .medium))
+                        .foregroundStyle(textPrimary)
+                    Picker("", selection: $settings.hapticsStrength) {
+                        ForEach(HapticsStrength.allCases) { hs in
+                            Text(hs.title).tag(hs)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
+
             VStack(spacing: 0) {
+                compactToggleRow(L10n.t("Звук нажатий интерфейса", "UI tap sounds"), isOn: $settings.uiSoundEnabled)
+                Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
+                compactToggleRow(L10n.t("Свайп по краю назад / вперёд", "Edge swipe back / forward"), isOn: $settings.edgeSwipeNavigation)
+                Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
+                compactToggleRow(L10n.t("Свайп по строке меняет вкладки", "Swipe bar switches tabs"), isOn: $settings.swipeBarSwitchesTabs)
+                Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
                 compactToggleRow(L10n.t("Тап по краям листает страницы", "Tap edges to scroll"), isOn: $settings.comicTapTurnPages)
                 Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
                 compactToggleRow(L10n.t("Встряхнуть iPhone → паника", "Shake → panic shield"), isOn: $settings.panicShakeEnabled)
                 Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
                 compactToggleRow(L10n.t("Двойной тап по шапке → паника", "Double-tap header → panic"), isOn: $settings.doubleTapPanicAction)
-                Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
-                compactToggleRow(L10n.t("Тактильный отклик (Haptics)", "Haptics"), isOn: $settings.hapticsEnabled)
                 Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
                 compactToggleRow(L10n.t("Быстрые анимации", "Reduced motion"), isOn: $settings.reducedMotionOverride)
             }

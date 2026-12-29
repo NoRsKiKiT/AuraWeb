@@ -1,5 +1,7 @@
 import SwiftUI
 import UIKit
+import CoreImage
+import AudioToolbox
 
 extension Color {
     init(hex: String) {
@@ -208,34 +210,74 @@ struct LiveThemeMiniPreview: View {
 final class WallpaperImageCache: ObservableObject {
     static let shared = WallpaperImageCache()
     @Published private(set) var cachedImage: UIImage?
-    private var cachedPath: String = ""
-    private var loadingPath: String = ""
+    private var cachedKey: String = ""
+    private var loadingKey: String = ""
+    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
     private init() {}
 
-    func image(forPath path: String) -> UIImage? {
+    func image(forPath path: String, blurRadius: Double = 0) -> UIImage? {
         guard !path.isEmpty else {
             cachedImage = nil
-            cachedPath = ""
+            cachedKey = ""
             return nil
         }
-        if path == cachedPath, let img = cachedImage {
+        let roundedBlur = (blurRadius * 2).rounded() / 2
+        let key = "file:\(path)|b:\(roundedBlur)"
+        return resolve(key: key, sourcePath: path, assetName: nil, blurRadius: roundedBlur)
+    }
+
+    func assetImage(named name: String, blurRadius: Double = 0) -> UIImage? {
+        guard !name.isEmpty else { return nil }
+        let roundedBlur = (blurRadius * 2).rounded() / 2
+        if roundedBlur < 0.5 { return UIImage(named: name) }
+        let key = "asset:\(name)|b:\(roundedBlur)"
+        return resolve(key: key, sourcePath: nil, assetName: name, blurRadius: roundedBlur)
+    }
+
+    private func resolve(key: String, sourcePath: String?, assetName: String?, blurRadius: Double) -> UIImage? {
+        if key == cachedKey, let img = cachedImage {
             return img
         }
-        if path != loadingPath {
-            loadingPath = path
+        if key != loadingKey {
+            loadingKey = key
             DispatchQueue.global(qos: .userInitiated).async {
-                let decoded = UIImage(contentsOfFile: path)
-                let prepared = decoded?.preparingForDisplay() ?? decoded
+                let raw: UIImage? = sourcePath.flatMap { UIImage(contentsOfFile: $0) }
+                    ?? assetName.flatMap { UIImage(named: $0) }
+                guard let base = raw else {
+                    DispatchQueue.main.async { [weak self] in
+                        if self?.loadingKey == key { self?.loadingKey = "" }
+                    }
+                    return
+                }
+                let output: UIImage
+                if blurRadius >= 0.5, let ci = CIImage(image: base) {
+                    let clamped = ci.clampedToExtent()
+                    if let filter = CIFilter(name: "CIGaussianBlur") {
+                        filter.setValue(clamped, forKey: kCIInputImageKey)
+                        filter.setValue(blurRadius * 1.4, forKey: kCIInputRadiusKey)
+                        if let outCI = filter.outputImage?.cropped(to: ci.extent),
+                           let cg = Self.ciContext.createCGImage(outCI, from: ci.extent) {
+                            output = UIImage(cgImage: cg, scale: base.scale, orientation: base.imageOrientation)
+                        } else {
+                            output = base
+                        }
+                    } else {
+                        output = base
+                    }
+                } else {
+                    output = base
+                }
+                let prepared = output.preparingForDisplay() ?? output
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.loadingPath == path else { return }
-                    self.cachedPath = path
+                    guard let self, self.loadingKey == key else { return }
+                    self.cachedKey = key
                     self.cachedImage = prepared
-                    self.loadingPath = ""
+                    self.loadingKey = ""
                 }
             }
         }
-        return path == cachedPath ? cachedImage : nil
+        return key == cachedKey ? cachedImage : nil
     }
 }
 
@@ -250,11 +292,25 @@ struct DeviceMetrics {
     var isPad: Bool { width >= 700 }
 
     var horizontalPadding: CGFloat { isPad ? 36 : (isCompact ? 16 : (isMax ? 24 : 20)) }
-    var favoriteColumns: Int { isPad ? 6 : 4 }
-    var favoriteIconSize: CGFloat { isPad ? 74 : (isCompact ? 62 : (isMax ? 72 : 68)) }
+    @MainActor var favoriteColumns: Int {
+        if isPad { return 6 }
+        return AppSettings.shared.favoriteColumns == 3 ? 3 : 4
+    }
+    @MainActor var favoriteIconSize: CGFloat {
+        if isPad { return 74 }
+        let cols = AppSettings.shared.favoriteColumns
+        let base: CGFloat = isCompact ? 62 : (isMax ? 72 : 68)
+        return cols == 3 ? base + 8 : base
+    }
     var favoriteSpacing: CGFloat { isPad ? 26 : (isCompact ? 12 : 16) }
-    var bottomBarButtonSize: CGFloat { isCompact ? 46 : 50 }
-    var bottomBarCapsuleHeight: CGFloat { isCompact ? 46 : 50 }
+    @MainActor var bottomBarButtonSize: CGFloat {
+        let base: CGFloat = isCompact ? 46 : 50
+        return max(40, min(58, base + AppSettings.shared.bottomBarSize.heightDelta))
+    }
+    @MainActor var bottomBarCapsuleHeight: CGFloat {
+        let base: CGFloat = isCompact ? 46 : 50
+        return max(40, min(58, base + AppSettings.shared.bottomBarSize.heightDelta))
+    }
     var bottomBarPaddingBottom: CGFloat { isCompact ? 6 : 8 }
     var titleFontSize: CGFloat { isPad ? 38 : (isCompact ? 29 : 33) }
 }
@@ -269,21 +325,46 @@ enum Haptics {
     private static let selectGen = UISelectionFeedbackGenerator()
     private static let notifyGen = UINotificationFeedbackGenerator()
 
-    static func light() { guard AppSettings.shared.hapticsEnabled else { return }; lightGen.impactOccurred() }
-    static func medium() { guard AppSettings.shared.hapticsEnabled else { return }; mediumGen.impactOccurred() }
-    static func soft() { guard AppSettings.shared.hapticsEnabled else { return }; softGen.impactOccurred() }
-    static func selection() { guard AppSettings.shared.hapticsEnabled else { return }; selectGen.selectionChanged() }
-    static func success() { guard AppSettings.shared.hapticsEnabled else { return }; notifyGen.notificationOccurred(.success) }
-    static func warning() { guard AppSettings.shared.hapticsEnabled else { return }; notifyGen.notificationOccurred(.warning) }
-    static func error() { guard AppSettings.shared.hapticsEnabled else { return }; notifyGen.notificationOccurred(.error) }
+    private static func playClickIfEnabled() {
+        if AppSettings.shared.uiSoundEnabled {
+            AudioServicesPlaySystemSound(1104)
+        }
+    }
+
+    static func light() {
+        playClickIfEnabled()
+        let s = AppSettings.shared.hapticsStrength
+        guard s != .off else { return }
+        if s == .soft { softGen.impactOccurred(intensity: 0.55) }
+        else { lightGen.impactOccurred(intensity: 0.85) }
+    }
+    static func medium() {
+        playClickIfEnabled()
+        let s = AppSettings.shared.hapticsStrength
+        guard s != .off else { return }
+        if s == .soft { lightGen.impactOccurred(intensity: 0.65) }
+        else { mediumGen.impactOccurred(intensity: 0.95) }
+    }
+    static func soft() {
+        let s = AppSettings.shared.hapticsStrength
+        guard s != .off else { return }
+        softGen.impactOccurred(intensity: s == .soft ? 0.45 : 0.75)
+    }
+    static func selection() {
+        guard AppSettings.shared.hapticsStrength != .off else { return }
+        selectGen.selectionChanged()
+    }
+    static func success() { guard AppSettings.shared.hapticsStrength != .off else { return }; notifyGen.notificationOccurred(.success) }
+    static func warning() { guard AppSettings.shared.hapticsStrength != .off else { return }; notifyGen.notificationOccurred(.warning) }
+    static func error() { guard AppSettings.shared.hapticsStrength != .off else { return }; notifyGen.notificationOccurred(.error) }
 }
 
 enum Motion {
     static func spring(reduced: Bool = false) -> Animation {
-        reduced ? .easeOut(duration: 0.14) : .spring(response: 0.32, dampingFraction: 0.82, blendDuration: 0.08)
+        reduced ? .easeOut(duration: 0.12) : .smooth(duration: 0.24)
     }
     static func snappy(reduced: Bool = false) -> Animation {
-        reduced ? .easeOut(duration: 0.10) : .spring(response: 0.23, dampingFraction: 0.86)
+        reduced ? .easeOut(duration: 0.08) : .snappy(duration: 0.20, extraBounce: 0.0)
     }
 }
 
@@ -312,14 +393,14 @@ struct LiquidGlassBackground<S: InsettableShape>: View {
                 .overlay { specularBorder(light: light) }
         } else {
             let overlayColor: Color = light
-                ? Color.white.opacity(max(0.45, tintOpacity * 0.78))
-                : Color(hex: "0A0B0E").opacity(max(0.45, tintOpacity))
-            let shadowColor: Color = light ? Color.black.opacity(0.08) : Color.black.opacity(0.48)
+                ? Color.white.opacity(max(0.50, tintOpacity * 0.80))
+                : Color(hex: "0A0B0E").opacity(max(0.48, tintOpacity))
+            let shadowColor: Color = light ? Color.black.opacity(0.06) : Color.black.opacity(0.36)
             shape
                 .fill(.ultraThinMaterial)
                 .overlay { shape.fill(overlayColor) }
                 .overlay { specularBorder(light: light) }
-                .shadow(color: shadowColor, radius: 12, x: 0, y: 6)
+                .shadow(color: shadowColor, radius: 8, x: 0, y: 3)
         }
     }
 
@@ -693,25 +774,27 @@ struct WallpaperBackdrop: View {
                 ThemePalette.background(mode: settings.themeMode)
                 if settings.wallpaper == .customPhoto,
                    !settings.customWallpaperPath.isEmpty,
-                   let uiImg = wpCache.image(forPath: settings.customWallpaperPath) {
+                   let uiImg = wpCache.image(forPath: settings.customWallpaperPath, blurRadius: settings.wallpaperBlur) {
                     Image(uiImage: uiImg)
                         .resizable()
                         .scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
-                        .scaleEffect(settings.wallpaperBlur > 0.5 ? 1.06 : 1.0)
-                        .blur(radius: settings.wallpaperBlur)
                         .opacity(settings.wallpaperOpacity)
                         .clipped()
                     Color(isLight ? .white : .black).opacity(isLight ? 0.25 : 0.42)
                 } else if settings.wallpaper != .pureBlack {
-                    Image(settings.wallpaper.rawValue)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                        .scaleEffect(settings.wallpaperBlur > 0.5 ? 1.06 : 1.0)
-                        .blur(radius: settings.wallpaperBlur)
-                        .opacity(settings.wallpaperOpacity)
-                        .clipped()
+                    Group {
+                        if settings.wallpaperBlur >= 0.5,
+                           let blurred = wpCache.assetImage(named: settings.wallpaper.rawValue, blurRadius: settings.wallpaperBlur) {
+                            Image(uiImage: blurred).resizable()
+                        } else {
+                            Image(settings.wallpaper.rawValue).resizable()
+                        }
+                    }
+                    .scaledToFill()
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .opacity(settings.wallpaperOpacity)
+                    .clipped()
                     LinearGradient(
                         colors: isLight
                             ? [Color.white.opacity(0.25), Color.clear, Color.white.opacity(0.32)]

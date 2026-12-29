@@ -30,7 +30,7 @@ struct StartPageView: View {
         case .connecting(let progress, _): return "\(progress)%"
         case .error: return L10n.t("Ошибка", "Error")
         case .disconnected:
-            return tor.isExternalVPNActive ? L10n.t("VPN готов", "VPN Ready") : L10n.t("Оффлайн", "Offline")
+            return "Tor OFF"
         }
     }
 
@@ -43,8 +43,8 @@ struct StartPageView: View {
         case .error: return L10n.t("Нажмите для настройки мостов", "Tap to configure bridges")
         case .disconnected:
             return tor.isExternalVPNActive
-                ? L10n.t("Нажмите, чтобы включить Tor поверх VPN", "Tap to start Tor over VPN")
-                : "\(L10n.t("Нажмите для Tor • Блок:", "Tap for Tor • Blocked:")) \(trackers)"
+                ? L10n.t("VPN обнаружен • Блок: \(trackers)", "VPN detected • Blocked: \(trackers)")
+                : L10n.t("Нажмите, чтобы включить • Блок: \(trackers)", "Tap to connect • Blocked: \(trackers)")
         }
     }
 
@@ -117,9 +117,6 @@ struct StartPageView: View {
                                 .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(LiquidPressStyle())
-                            .opacity(appearAnimated ? 1 : 0)
-                            .offset(y: appearAnimated ? 0 : 12)
-                            .animation(settings.reducedMotionOverride ? .none : .spring(response: 0.42, dampingFraction: 0.84).delay(Double(min(index, 8)) * 0.03), value: appearAnimated)
                             .contextMenu {
                                 Button(L10n.t("Открыть", "Open"), systemImage: "safari") { store.openInput(fav.urlString) }
                                 Button(L10n.t("В новой вкладке", "New Tab"), systemImage: "plus.square.on.square") { store.openInput(fav.urlString, inNewTab: true) }

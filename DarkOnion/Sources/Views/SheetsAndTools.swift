@@ -190,6 +190,8 @@ struct PageMenuSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showShare = false
+    @State private var exportedPDFURL: URL?
+    @State private var isExportingPDF = false
 
     var body: some View {
         NavigationStack {
@@ -251,6 +253,23 @@ struct PageMenuSheet: View {
                         store.toggleDesktopModeForActiveTab()
                         dismiss()
                     }
+                    safariRow(
+                        isExportingPDF
+                            ? L10n.t("Создание PDF…", "Creating PDF…")
+                            : L10n.t("Скриншот всей страницы (PDF)", "Full-Page Screenshot (PDF)"),
+                        "doc.richtext"
+                    ) {
+                        guard !isExportingPDF else { return }
+                        isExportingPDF = true
+                        store.exportFullPagePDFCommand? { url in
+                            isExportingPDF = false
+                            if let url {
+                                exportedPDFURL = url
+                            } else {
+                                store.showToast(L10n.t("Не удалось создать PDF", "Failed to create PDF"), symbol: "exclamationmark.triangle", style: .warning)
+                            }
+                        }
+                    }
                     safariRow(L10n.t("Сохранить оффлайн", "Save Offline"), "arrow.down.doc") {
                         dismiss()
                         store.saveOfflineArchiveCommand?()
@@ -273,6 +292,14 @@ struct PageMenuSheet: View {
             .sheet(isPresented: $showShare) {
                 if let url = store.activeTab?.url {
                     ShareSheet(items: [url])
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { exportedPDFURL != nil },
+                set: { if !$0 { exportedPDFURL = nil } }
+            )) {
+                if let pdf = exportedPDFURL {
+                    ShareSheet(items: [pdf])
                 }
             }
         }

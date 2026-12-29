@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
@@ -11,8 +12,16 @@ struct SettingsView: View {
     @State private var showBridgesModal = false
     @State private var showUpdatesSheet = false
     @State private var showDiagnosticsSheet = false
+    @State private var showExportPassAlert = false
+    @State private var exportPassphrase = ""
+    @State private var exportedBackupURL: URL?
+    @State private var showBackupImporter = false
+    @State private var pendingImportURL: URL?
+    @State private var showImportPassAlert = false
+    @State private var importPassphrase = ""
     @ObservedObject private var updateChecker = UpdateCheckerService.shared
     @ObservedObject private var archive = OfflineArchiveManager.shared
+    @ObservedObject private var appleTranslation = AppleTranslationBridge.shared
 
     private var isLight: Bool { settings.themeMode == .light }
     private var rowBg: Color { ThemePalette.surface(mode: settings.themeMode) }
@@ -402,6 +411,41 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
             }
 
+            Section(L10n.t("Перевод (как в Safari)", "Translation (Safari-style)")) {
+                Picker(L10n.t("OCR язык комиксов", "Comic OCR language"), selection: $settings.ocrSourceLanguage) {
+                    ForEach(OCRSourceLanguage.allCases) { lang in
+                        Text(lang.title).tag(lang)
+                    }
+                }
+                .listRowBackground(rowBg)
+
+                if #available(iOS 18.0, *) {
+                    Button {
+                        Haptics.light()
+                        appleTranslation.requestLanguagePackDownload(source: "en", target: settings.translationTarget.rawValue)
+                    } label: {
+                        HStack {
+                            Text(L10n.t("Оффлайн-пакет перевода iOS", "iOS Offline Translation Pack"))
+                                .foregroundStyle(textPrimary)
+                            Spacer()
+                            if appleTranslation.isCheckingPack {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text(appleTranslation.isPackInstalledForCurrentTarget
+                                     ? L10n.t("Установлен", "Installed")
+                                     : L10n.t("Скачать", "Download"))
+                                    .font(ThemePalette.uiFont(13.5, weight: .medium))
+                                    .foregroundStyle(appleTranslation.isPackInstalledForCurrentTarget ? Color(hex: "34C759") : Color(hex: "007AFF"))
+                            }
+                        }
+                    }
+                    .listRowBackground(rowBg)
+                    .task {
+                        await appleTranslation.refreshPackStatus(source: "en", target: settings.translationTarget.rawValue)
+                    }
+                }
+            }
+
             Section {
                 Button(L10n.t("Вернуть стандартное избранное", "Restore default favorites")) {
                     browser.resetDefaultFavorites()
@@ -511,6 +555,41 @@ struct SettingsView: View {
                 aboutInfoRow("Tor", "CTor 0.4.9.18")
             }
 
+            Section(L10n.t("РЕЗЕРВНАЯ КОПИЯ", "BACKUP")) {
+                Button {
+                    Haptics.light()
+                    exportPassphrase = ""
+                    showExportPassAlert = true
+                } label: {
+                    HStack(spacing: 12) {
+                        TelegramSquircleIcon(symbol: "square.and.arrow.up.fill", colors: [Color(hex: "34C759")], size: 28)
+                        Text(L10n.t("Экспорт резервной копии", "Export Backup"))
+                            .font(ThemePalette.uiFont(15))
+                            .foregroundStyle(textPrimary)
+                        Spacer()
+                        Text("AES-256")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(textSecondary)
+                    }
+                }
+                .listRowBackground(rowBg)
+
+                Button {
+                    Haptics.light()
+                    showBackupImporter = true
+                } label: {
+                    HStack(spacing: 12) {
+                        TelegramSquircleIcon(symbol: "square.and.arrow.down.fill", colors: [Color(hex: "0A84FF")], size: 28)
+                        Text(L10n.t("Импорт резервной копии", "Import Backup"))
+                            .font(ThemePalette.uiFont(15))
+                            .foregroundStyle(textPrimary)
+                        Spacer()
+                        chevron
+                    }
+                }
+                .listRowBackground(rowBg)
+            }
+
             Section(L10n.t("ИСХОДНЫЙ КОД", "SOURCE CODE")) {
                 if let repoURL = URL(string: "https://github.com/NoRsKiKiT/DarkOnion") {
                     Link(destination: repoURL) {
@@ -535,6 +614,68 @@ struct SettingsView: View {
         .background(bg.ignoresSafeArea())
         .navigationTitle(L10n.t("О приложении", "About"))
         .navigationBarTitleDisplayMode(.inline)
+        .alert(L10n.t("Экспорт копии", "Export Backup"), isPresented: $showExportPassAlert) {
+            SecureField(L10n.t("Пароль шифрования (необязательно)", "Password (optional)"), text: $exportPassphrase)
+            Button(L10n.t("Экспорт", "Export")) {
+                do {
+                    exportedBackupURL = try AuraBackupService.exportBackupFile(passphrase: exportPassphrase)
+                } catch {
+                    browser.showToast(error.localizedDescription, symbol: "exclamationmark.triangle", style: .error)
+                }
+            }
+            Button(L10n.t("Отмена", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(L10n.t(
+                "Сохраняются избранное, правила Aura Block, свои мосты и настройки. С паролем файл шифруется AES-256-GCM.",
+                "Saves favorites, Aura Block rules, custom bridges, and settings. Adding a password encrypts with AES-256-GCM."
+            ))
+        }
+        .alert(L10n.t("Пароль копии", "Backup Password"), isPresented: $showImportPassAlert) {
+            SecureField(L10n.t("Пароль расшифровки", "Decryption password"), text: $importPassphrase)
+            Button(L10n.t("Импорт", "Import")) {
+                guard let url = pendingImportURL else { return }
+                do {
+                    let msg = try AuraBackupService.importBackupFile(url: url, passphrase: importPassphrase)
+                    browser.showToast(msg, symbol: "checkmark.circle.fill", style: .success)
+                } catch {
+                    browser.showToast(L10n.t("Неверный пароль или файл", "Wrong password or invalid file"), symbol: "exclamationmark.triangle", style: .error)
+                }
+                pendingImportURL = nil
+            }
+            Button(L10n.t("Отмена", "Cancel"), role: .cancel) { pendingImportURL = nil }
+        }
+        .sheet(isPresented: Binding(
+            get: { exportedBackupURL != nil },
+            set: { if !$0 { exportedBackupURL = nil } }
+        )) {
+            if let fileURL = exportedBackupURL {
+                ShareSheet(items: [fileURL])
+            }
+        }
+        .fileImporter(
+            isPresented: $showBackupImporter,
+            allowedContentTypes: [.data, .json, .item],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let first = urls.first else { return }
+                if AuraBackupService.peekIsEncrypted(url: first) {
+                    pendingImportURL = first
+                    importPassphrase = ""
+                    showImportPassAlert = true
+                } else {
+                    do {
+                        let msg = try AuraBackupService.importBackupFile(url: first, passphrase: "")
+                        browser.showToast(msg, symbol: "checkmark.circle.fill", style: .success)
+                    } catch {
+                        browser.showToast(L10n.t("Не удалось прочитать файл копии", "Could not read backup file"), symbol: "exclamationmark.triangle", style: .error)
+                    }
+                }
+            case .failure:
+                break
+            }
+        }
     }
 
     private func aboutInfoRow(_ title: String, _ value: String) -> some View {

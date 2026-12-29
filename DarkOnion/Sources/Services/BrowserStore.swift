@@ -100,6 +100,7 @@ final class BrowserStore: ObservableObject {
     var pickActiveVideoCommand: (() -> Void)?
     var listAllVideosCommand: (() -> Void)?
     var clearCacheCommand: (() -> Void)?
+    var exportFullPagePDFCommand: ((@escaping (URL?) -> Void) -> Void)?
     @Published var isPageTranslated: Bool = false
     @Published var activeLiveTranslateHosts: Set<String> = []
     private var pendingScrollProgress: [UUID: Double] = [:]
@@ -440,22 +441,25 @@ final class BrowserStore: ObservableObject {
     }
 
     func openResolvedURL(_ targetURL: URL, rawTitle: String? = nil, inNewTab: Bool = false) {
+        let cleanURL = AppSettings.shared.stripTrackingParams
+            ? URLSanitizer.stripTrackingParameters(from: targetURL)
+            : targetURL
         isEditingAddress = false
         isBarCollapsed = false
         isLoading = true
         loadProgress = 0.08
 
         if inNewTab || activeTab == nil {
-            newTab(scope: activeScope, url: targetURL, makeActive: true)
+            newTab(scope: activeScope, url: cleanURL, makeActive: true)
         } else if let idx = tabs.firstIndex(where: { $0.id == activeTabID }) {
             let hadURL = tabs[idx].urlString != nil
-            tabs[idx].urlString = targetURL.absoluteString
-            tabs[idx].title = targetURL.host ?? rawTitle ?? "Aura Web"
+            tabs[idx].urlString = cleanURL.absoluteString
+            tabs[idx].title = cleanURL.host ?? rawTitle ?? "Aura Web"
             tabs[idx].lastAccessedAt = Date()
-            addressInput = targetURL.absoluteString
+            addressInput = cleanURL.absoluteString
             saveTabs()
             if hadURL {
-                navigateCommand?(targetURL)
+                navigateCommand?(cleanURL)
             }
         }
         Haptics.light()
@@ -951,7 +955,7 @@ final class BrowserStore: ObservableObject {
         SecureCryptoBox.saveEncrypted(persistable, forKey: tabsKey)
     }
 
-    private func saveFavorites() {
+    func saveFavorites() {
         SecureCryptoBox.saveEncrypted(favorites, forKey: favoritesKey)
     }
 
@@ -965,7 +969,7 @@ final class BrowserStore: ObservableObject {
         SecureCryptoBox.saveEncrypted(vaultCollections, forKey: collectionsKey)
     }
 
-    private func saveReadingList() {
+    func saveReadingList() {
         SecureCryptoBox.saveEncrypted(readingList, forKey: readingListKey)
     }
 }

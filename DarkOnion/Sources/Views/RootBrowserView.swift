@@ -155,6 +155,9 @@ struct RootBrowserView: View {
                     .transition(.opacity)
                     .zIndex(100)
                 }
+
+                // Invisible iOS 18+/26+ Apple on-device Translation engine host
+                AppleTranslationHostView()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
@@ -435,7 +438,7 @@ struct RootBrowserView: View {
             if case .error = tor.phase {
                 return L10n.t("Ошибка Tor", "Tor Error")
             }
-            return tor.isExternalVPNActive ? L10n.t("VPN активен", "VPN Ready") : L10n.t("Tor выключен", "Tor Off")
+            return "Tor OFF"
         }()
         let subtitleText: String = {
             if tor.phase.isConnected {
@@ -445,10 +448,9 @@ struct RootBrowserView: View {
             if case .connecting(_, let summary) = tor.phase {
                 return summary
             }
-            if tor.isExternalVPNActive {
-                return L10n.t("Нажмите переключатель для Tor", "Toggle to connect Tor")
-            }
-            return settings.torMode.title
+            return tor.isExternalVPNActive
+                ? L10n.t("VPN обнаружен", "VPN detected")
+                : L10n.t("Нажмите, чтобы включить", "Tap to connect")
         }()
         let menuShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         let selectedBridgesCount = bridgeStore.bridges.filter(\.isSelected).count
@@ -574,6 +576,26 @@ struct RootBrowserView: View {
                         closeShieldMenu()
                         store.reloadCommand?()
                     }
+
+                    // In-app OLED Night Dimmer (0–75%, never changes system iOS brightness)
+                    VStack(spacing: 4) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "sun.min.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(subFg)
+                            Text(L10n.t("Затемнение", "Dimmer"))
+                                .font(ThemePalette.uiFont(12.5, weight: .medium))
+                                .foregroundStyle(fg.opacity(0.9))
+                            Spacer()
+                            Text("\(Int((settings.comicBrightnessDimmer * 100).rounded()))%")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(subFg)
+                        }
+                        Slider(value: $settings.comicBrightnessDimmer, in: 0...0.75)
+                            .tint(settings.accentPalette.color)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
 
                     if tor.phase.isConnected {
                         shieldMenuRow(

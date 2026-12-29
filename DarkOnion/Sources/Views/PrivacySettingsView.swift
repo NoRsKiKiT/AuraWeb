@@ -6,6 +6,8 @@ struct PrivacySettingsView: View {
 
     @State private var showWipeConfirm = false
     @State private var showFullWipeConfirm = false
+    @State private var cacheSizeBytes: Int64 = 0
+    @State private var isClearingCache = false
 
     private var isLight: Bool { settings.themeMode == .light }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
@@ -96,6 +98,7 @@ struct PrivacySettingsView: View {
 
             // 3. Safari & Brave Privacy Controls
             Section(L10n.t("ПРИВАТНОСТЬ (SAFARI / BRAVE)", "PRIVACY (SAFARI / BRAVE)")) {
+                iconToggle("link.badge.plus", Color(hex: "34C759"), L10n.t("Удалять utm / fbclid из ссылок", "Strip tracking params (utm/fbclid)"), isOn: $settings.stripTrackingParams)
                 iconToggle("network.badge.shield.half.filled", Color(hex: "0A84FF"), L10n.t("Защита от утечки IP (WebRTC)", "Block WebRTC IP leak"), isOn: $settings.blockWebRTC)
                 iconToggle("lock.fill", Color(hex: "34C759"), L10n.t("Всегда HTTPS (кроме .onion)", "HTTPS-Only (except .onion)"), isOn: $settings.httpsOnlyClearnet)
                 iconToggle("theatermasks.fill", Color(hex: "30B0C7"), L10n.t("Скрывать отпечаток браузера", "Fingerprint protection (UA)"), isOn: $settings.randomizeUserAgent)
@@ -103,6 +106,17 @@ struct PrivacySettingsView: View {
                 iconToggle("key.fill", Color(hex: "007AFF"), L10n.t("Предлагать сохранять пароли", "Offer to save passwords"), isOn: $settings.offerSavePasswords)
                 iconToggle("arrow.up.forward.app.fill", Color(hex: "FF9500"), L10n.t("Спрашивать перед внешними app", "Confirm external apps"), isOn: $settings.confirmExternalApps)
                 iconToggle("trash.circle.fill", Color(hex: "FF3B30"), L10n.t("Очищать данные при выходе", "Clear data on exit"), isOn: $settings.clearDataOnExit)
+                HStack(spacing: 12) {
+                    TelegramSquircleIcon(symbol: "lock.shield.fill", colors: [Color(hex: "34C759")], size: 28)
+                    Text(L10n.t("Локальное шифрование", "Local encryption"))
+                        .font(ThemePalette.uiFont(15))
+                        .foregroundStyle(textPrimary)
+                    Spacer()
+                    Text("AES-256-GCM")
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(hex: "34C759"))
+                }
+                .listRowBackground(rowBg)
             }
 
             // 4. Site Rules & Translation Cache
@@ -142,8 +156,36 @@ struct PrivacySettingsView: View {
                 }
             }
 
-            // 5. Clear Browsing Data
-            Section(L10n.t("ОЧИСТКА ДАННЫХ", "CLEAR DATA")) {
+            // 5. Cache & Clear Browsing Data
+            Section(L10n.t("КЭШ И ОЧИСТКА", "CACHE & DATA")) {
+                Button {
+                    guard !isClearingCache else { return }
+                    isClearingCache = true
+                    Haptics.light()
+                    Task {
+                        await WebCacheService.clearWebCachesOnly()
+                        cacheSizeBytes = await WebCacheService.calculateCacheSizeBytes()
+                        isClearingCache = false
+                        browser.showToast(L10n.t("Кэш сайтов очищен", "Web cache cleared"), symbol: "sparkles", style: .success)
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        TelegramSquircleIcon(symbol: "internaldrive.fill", colors: [Color(hex: "0A84FF")], size: 28)
+                        Text(L10n.t("Очистить кэш сайтов", "Clear Web Cache"))
+                            .font(ThemePalette.uiFont(15))
+                            .foregroundStyle(textPrimary)
+                        Spacer()
+                        if isClearingCache {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(WebCacheService.formatBytes(cacheSizeBytes))
+                                .font(.system(size: 12.5, design: .monospaced))
+                                .foregroundStyle(textSecondary)
+                        }
+                    }
+                }
+                .listRowBackground(rowBg)
+
                 Button(role: .destructive) {
                     showWipeConfirm = true
                 } label: {
@@ -165,6 +207,9 @@ struct PrivacySettingsView: View {
         .background(bg.ignoresSafeArea())
         .navigationTitle(L10n.t("Конфиденциальность", "Privacy"))
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            cacheSizeBytes = await WebCacheService.calculateCacheSizeBytes()
+        }
         .confirmationDialog(L10n.t("Очистить cookies, кэш и историю?", "Clear cookies, cache & history?"), isPresented: $showWipeConfirm, titleVisibility: .visible) {
             Button(L10n.t("Очистить", "Clear"), role: .destructive) { Task { await browser.wipeAllBrowsingData(includeVault: false) } }
             Button(L10n.t("Отмена", "Cancel"), role: .cancel) {}
