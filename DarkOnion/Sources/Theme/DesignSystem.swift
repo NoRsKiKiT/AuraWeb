@@ -24,15 +24,15 @@ extension Color {
 final class WallpaperThemeEngine: ObservableObject {
     static let shared = WallpaperThemeEngine()
 
-    @Published private(set) var adaptiveAccentDark: Color = Color(hex: "D1D5DB")
-    @Published private(set) var adaptiveAccentLight: Color = Color(hex: "6B7280")
-    @Published private(set) var adaptiveAccentHexDark: String = "8E8E93"
-    @Published private(set) var adaptiveDarkBg: Color = Color(hex: "0D0E12")
-    @Published private(set) var adaptiveDarkSurface: Color = Color(hex: "16181F")
-    @Published private(set) var adaptiveDarkElevated: Color = Color(hex: "20232C")
-    @Published private(set) var adaptiveOLEDSurface: Color = Color(hex: "0F1014")
-    @Published private(set) var adaptiveOLEDElevated: Color = Color(hex: "181A20")
-    @Published private(set) var hasWallpaperTint: Bool = false
+    @Published private(set) var adaptiveAccentDark: Color = Color(hex: "0A84FF")
+    @Published private(set) var adaptiveAccentLight: Color = Color(hex: "007AFF")
+    @Published private(set) var adaptiveAccentHexDark: String = "0A84FF"
+    @Published private(set) var adaptiveDarkBg: Color = Color(hex: "0B0D14")
+    @Published private(set) var adaptiveDarkSurface: Color = Color(hex: "141722")
+    @Published private(set) var adaptiveDarkElevated: Color = Color(hex: "1E2231")
+    @Published private(set) var adaptiveOLEDSurface: Color = Color(hex: "0D1018")
+    @Published private(set) var adaptiveOLEDElevated: Color = Color(hex: "161A26")
+    @Published private(set) var hasWallpaperTint: Bool = true
 
     private var lastKey: String = ""
     private var cachedTokens: [String: ExtractedPalette] = [:]

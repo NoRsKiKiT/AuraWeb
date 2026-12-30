@@ -88,75 +88,90 @@ struct TabsOverviewView: View {
         ZStack(alignment: .bottom) {
             bg.ignoresSafeArea()
 
+            // True 2-page interactive horizontal pager extending under floating Liquid Glass top buttons
+            GeometryReader { geo in
+                let pageW = max(1, geo.size.width)
+                let capsuleShift = (capsuleDragOffset / max(1, pageW * 0.44)) * pageW
+                let combinedDrag = pagerDragOffset + capsuleShift
+                let baseOffset = -CGFloat(activeIdx) * pageW
+                let rawOffset = baseOffset + combinedDrag
+                let minOffset = -pageW
+                let clampedOffset: CGFloat = {
+                    if rawOffset > 0 { return rawOffset * 0.25 }
+                    if rawOffset < minOffset { return minOffset + (rawOffset - minOffset) * 0.25 }
+                    return rawOffset
+                }()
+
+                HStack(spacing: 0) {
+                    scopePageView(for: .incognito)
+                        .frame(width: pageW, height: geo.size.height)
+                    scopePageView(for: .regular)
+                        .frame(width: pageW, height: geo.size.height)
+                }
+                .offset(x: clampedOffset)
+                .animation(
+                    (isDraggingPager || isDraggingCapsule)
+                        ? nil
+                        : .spring(response: 0.62, dampingFraction: 0.90, blendDuration: 0.22),
+                    value: activeIdx
+                )
+                .contentShape(Rectangle())
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 24)
+                        .onChanged { value in
+                            guard !isSelectingTabs && menuTab == nil else { return }
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            guard abs(dx) > abs(dy) * 1.45 else { return }
+                            guard isScopeLocked(selectedScope) || currentVisibleTabs.isEmpty else { return }
+                            if !isDraggingPager {
+                                isDraggingPager = true
+                            }
+                            pagerDragOffset = dx
+                        }
+                        .onEnded { value in
+                            guard isDraggingPager else { return }
+                            let dx = value.translation.width
+                            let predicted = value.predictedEndTranslation.width
+                            isDraggingPager = false
+                            pagerDragOffset = 0
+                            if dx < -pageW * 0.22 || predicted < -pageW * 0.35 {
+                                switchScope(to: .regular)
+                            } else if dx > pageW * 0.22 || predicted > pageW * 0.35 {
+                                switchScope(to: .incognito)
+                            }
+                        }
+                )
+            }
+            .clipped()
+
+            // Soft top atmospheric fade so floating glass circles stay crystal legible over scrolled cards
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [bg.opacity(0.88), bg.opacity(0.45), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 82)
+                .ignoresSafeArea(edges: .top)
+                Spacer(minLength: 0)
+            }
+            .allowsHitTesting(false)
+
+            // Floating Liquid Glass Top Controls (top-left Search | top-right More, matching screenshot 3)
             VStack(spacing: 10) {
                 headerBar
-                    .padding(.horizontal, 18)
-                    .padding(.top, 14)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
 
                 if showSearchField && !isScopeLocked(selectedScope) && !isSelectingTabs {
                     searchFieldBar
                         .padding(.horizontal, 16)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
-
-                // True 2-page interactive horizontal pager (both pages glide smoothly at 120Hz!)
-                GeometryReader { geo in
-                    let pageW = max(1, geo.size.width)
-                    let capsuleShift = (capsuleDragOffset / max(1, pageW * 0.44)) * pageW
-                    let combinedDrag = pagerDragOffset + capsuleShift
-                    let baseOffset = -CGFloat(activeIdx) * pageW
-                    let rawOffset = baseOffset + combinedDrag
-                    let minOffset = -pageW
-                    let clampedOffset: CGFloat = {
-                        if rawOffset > 0 { return rawOffset * 0.25 }
-                        if rawOffset < minOffset { return minOffset + (rawOffset - minOffset) * 0.25 }
-                        return rawOffset
-                    }()
-
-                    HStack(spacing: 0) {
-                        scopePageView(for: .incognito)
-                            .frame(width: pageW, height: geo.size.height)
-                        scopePageView(for: .regular)
-                            .frame(width: pageW, height: geo.size.height)
-                    }
-                    .offset(x: clampedOffset)
-                    .animation(
-                        (isDraggingPager || isDraggingCapsule)
-                            ? nil
-                            : .spring(response: 0.62, dampingFraction: 0.90, blendDuration: 0.22),
-                        value: activeIdx
-                    )
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 24)
-                            .onChanged { value in
-                                guard !isSelectingTabs && menuTab == nil else { return }
-                                let dx = value.translation.width
-                                let dy = value.translation.height
-                                guard abs(dx) > abs(dy) * 1.45 else { return }
-                                // Only swipe scopes when dragging on empty area (or locked gate)
-                                guard isScopeLocked(selectedScope) || currentVisibleTabs.isEmpty else { return }
-                                if !isDraggingPager {
-                                    isDraggingPager = true
-                                }
-                                pagerDragOffset = dx
-                            }
-                            .onEnded { value in
-                                guard isDraggingPager else { return }
-                                let dx = value.translation.width
-                                let predicted = value.predictedEndTranslation.width
-                                isDraggingPager = false
-                                pagerDragOffset = 0
-                                if dx < -pageW * 0.22 || predicted < -pageW * 0.35 {
-                                    switchScope(to: .regular)
-                                } else if dx > pageW * 0.22 || predicted > pageW * 0.35 {
-                                    switchScope(to: .incognito)
-                                }
-                            }
-                    )
-                }
-                .clipped()
+                Spacer(minLength: 0)
             }
+            .zIndex(10)
 
             // Bottom Dock: normal capsule OR multi-select close bar
             if isSelectingTabs {
@@ -170,7 +185,7 @@ struct TabsOverviewView: View {
                     .padding(.bottom, 14)
             }
 
-            // Long-Press Floating Liquid Glass Menu (matches user screenshot)
+            // Long-Press Floating Liquid Glass Menu
             if let target = menuTab {
                 tabContextMenuOverlay(for: target)
                     .transition(.opacity.combined(with: .scale(scale: 0.94)))
@@ -201,32 +216,20 @@ struct TabsOverviewView: View {
         }
     }
 
-    // MARK: - Top Header
+    // MARK: - Minimal Floating Top Bar (matches screenshot 3: Search left, More right)
 
     private var headerBar: some View {
         HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(isSelectingTabs
-                     ? L10n.t("Выбрано: \(selectedTabIDs.count)", "Selected: \(selectedTabIDs.count)")
-                     : scopeTitle(selectedScope))
-                    .font(ThemePalette.uiFont(26, weight: .bold))
-                    .foregroundStyle(primary)
-                    .contentTransition(.opacity)
-                if isScopeLocked(selectedScope) {
-                    Text(L10n.t("Защищено \(vaultAuth.biometryLabel)", "Locked with \(vaultAuth.biometryLabel)"))
-                        .font(ThemePalette.uiFont(12.5, weight: .medium))
-                        .foregroundStyle(secondary)
-                } else {
-                    Text(L10n.t("\(currentVisibleTabs.count) вкл.", "\(currentVisibleTabs.count) tabs"))
-                        .font(ThemePalette.uiFont(12.5, weight: .medium))
-                        .foregroundStyle(secondary)
-                        .contentTransition(.numericText())
-                }
-            }
-
-            Spacer()
-
             if isSelectingTabs {
+                Text(L10n.t("Выбрано: \(selectedTabIDs.count)", "Selected: \(selectedTabIDs.count)"))
+                    .font(ThemePalette.uiFont(14.5, weight: .semibold))
+                    .foregroundStyle(primary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(LiquidGlassBackground(shape: Capsule(), tintOpacity: settings.glassOpacity * 0.9, interactive: false))
+
+                Spacer()
+
                 Button {
                     Haptics.selection()
                     withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
@@ -237,60 +240,63 @@ struct TabsOverviewView: View {
                     Text(L10n.t("Готово", "Done"))
                         .font(ThemePalette.uiFont(15, weight: .semibold))
                         .foregroundStyle(blueAccent)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(LiquidGlassBackground(shape: Capsule(), tintOpacity: settings.glassOpacity * 0.85, interactive: true))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(LiquidGlassBackground(shape: Capsule(), tintOpacity: settings.glassOpacity * 0.9, interactive: true))
                 }
                 .buttonStyle(LiquidPressStyle())
             } else {
-                HStack(spacing: 10) {
-                    // Q5: Hide search magnifier when there are zero open tabs and no active query
-                    if !isScopeLocked(selectedScope) && (!currentVisibleTabs.isEmpty || !searchText.isEmpty) {
-                        Button {
-                            Haptics.selection()
-                            withAnimation(Motion.smooth(reduced: settings.reducedMotionOverride)) {
-                                showSearchField.toggle()
-                            }
-                        } label: {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(primary)
-                                .frame(width: 38, height: 38)
-                                .background(LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity * 0.85, interactive: true))
-                        }
-                        .buttonStyle(LiquidPressStyle())
-                    }
-
-                    Menu {
-                        if !currentVisibleTabs.isEmpty {
-                            Button(L10n.t("Выбрать вкладки", "Select Tabs"), systemImage: "checkmark.circle") {
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                                    isSelectingTabs = true
-                                    selectedTabIDs.removeAll()
-                                }
-                            }
-                            Button(L10n.t("Закрыть все вкладки здесь", "Close All Tabs Here"), systemImage: "trash", role: .destructive) {
-                                if settings.confirmCloseAllTabs {
-                                    confirmCloseAll = true
-                                } else {
-                                    store.closeAllTabs(in: selectedScope)
-                                }
-                            }
-                        }
-                        if selectedScope == .incognito && !isScopeLocked(.incognito) {
-                            Divider()
-                            Button(L10n.t("Заблокировать сейчас", "Lock Now"), systemImage: "lock.fill") {
-                                vaultAuth.lockIncognitoOnly()
-                                Haptics.light()
-                            }
+                // Top-left floating Liquid Glass Search circle
+                if !isScopeLocked(selectedScope) {
+                    Button {
+                        Haptics.selection()
+                        withAnimation(Motion.smooth(reduced: settings.reducedMotionOverride)) {
+                            showSearchField.toggle()
                         }
                     } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(primary)
-                            .frame(width: 38, height: 38)
-                            .background(LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity * 0.85, interactive: true))
+                        Image(systemName: showSearchField ? "xmark" : "magnifyingglass")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(showSearchField ? blueAccent : primary)
+                            .frame(width: 44, height: 44)
+                            .background(LiquidGlassBackground(shape: Circle(), tintOpacity: max(0.60, settings.glassOpacity), interactive: true))
                     }
+                    .buttonStyle(LiquidPressStyle())
+                } else {
+                    Color.clear.frame(width: 44, height: 44)
+                }
+
+                Spacer()
+
+                // Top-right floating Liquid Glass More circle
+                Menu {
+                    if !currentVisibleTabs.isEmpty {
+                        Button(L10n.t("Выбрать вкладки", "Select Tabs"), systemImage: "checkmark.circle") {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                isSelectingTabs = true
+                                selectedTabIDs.removeAll()
+                            }
+                        }
+                        Button(L10n.t("Закрыть все вкладки здесь", "Close All Tabs Here"), systemImage: "trash", role: .destructive) {
+                            if settings.confirmCloseAllTabs {
+                                confirmCloseAll = true
+                            } else {
+                                store.closeAllTabs(in: selectedScope)
+                            }
+                        }
+                    }
+                    if selectedScope == .incognito && !isScopeLocked(.incognito) {
+                        Divider()
+                        Button(L10n.t("Заблокировать сейчас", "Lock Now"), systemImage: "lock.fill") {
+                            vaultAuth.lockIncognitoOnly()
+                            Haptics.light()
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(primary)
+                        .frame(width: 44, height: 44)
+                        .background(LiquidGlassBackground(shape: Circle(), tintOpacity: max(0.60, settings.glassOpacity), interactive: true))
                 }
             }
         }
@@ -396,7 +402,7 @@ struct TabsOverviewView: View {
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, 6)
+                    .padding(.top, showSearchField ? 116 : 64)
                     .padding(.bottom, 118)
                 }
             }

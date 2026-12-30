@@ -222,12 +222,12 @@ final class AppSettings: ObservableObject {
             "highContrastText": true,
             "uiFontWeightLevel": 1,
             "uiFontScale": 1.0,
-            "accentPalette": AppAccentPalette.titanium.rawValue,
+            "accentPalette": AppAccentPalette.iosBlue.rawValue,
             "autoAccentFromWallpaper": false,
             "harmonizeWallpaperTint": true,
             "wallpaperTintStrength": 0.24,
             "tintedSettingsIcons": false,
-            "wallpaper": WallpaperOption.titanium.rawValue,
+            "wallpaper": WallpaperOption.cobaltGlass.rawValue,
             "customWallpaperPath": "",
             "wallpaperOpacity": 0.92,
             "wallpaperBlur": 0.0,
@@ -347,13 +347,13 @@ final class AppSettings: ObservableObject {
         uiFontWeightLevel = min(2, max(0, defaults.integer(forKey: "uiFontWeightLevel")))
         let storedScale = defaults.double(forKey: "uiFontScale")
         uiFontScale = storedScale >= 0.85 && storedScale <= 1.25 ? storedScale : 1.0
-        accentPalette = AppAccentPalette(rawValue: defaults.string(forKey: "accentPalette") ?? "") ?? .titanium
+        accentPalette = AppAccentPalette(rawValue: defaults.string(forKey: "accentPalette") ?? "") ?? .iosBlue
         autoAccentFromWallpaper = defaults.bool(forKey: "autoAccentFromWallpaper")
         harmonizeWallpaperTint = defaults.bool(forKey: "harmonizeWallpaperTint")
         let storedTintStr = defaults.double(forKey: "wallpaperTintStrength")
         wallpaperTintStrength = (storedTintStr >= 0.0 && storedTintStr <= 0.65) ? storedTintStr : 0.24
         tintedSettingsIcons = defaults.bool(forKey: "tintedSettingsIcons")
-        wallpaper = WallpaperOption(rawValue: defaults.string(forKey: "wallpaper") ?? "") ?? .titanium
+        wallpaper = WallpaperOption(rawValue: defaults.string(forKey: "wallpaper") ?? "") ?? .cobaltGlass
         customWallpaperPath = defaults.string(forKey: "customWallpaperPath") ?? ""
         wallpaperOpacity = defaults.double(forKey: "wallpaperOpacity")
         wallpaperBlur = defaults.double(forKey: "wallpaperBlur")

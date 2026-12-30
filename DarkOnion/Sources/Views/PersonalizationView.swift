@@ -5,38 +5,45 @@ struct PersonalizationView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject private var wpCache = WallpaperImageCache.shared
     @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
-    @State private var selectedTab: PersonalizationTab = .theme
+
+    @State private var selectedDeck: StudioDeck = .appearance
     @State private var wpCategory: WallpaperCategory = .all
     @State private var selectedPhotoItem: PhotosPickerItem?
+    @Namespace private var deckNS
 
-    private enum PersonalizationTab: String, CaseIterable, Identifiable {
-        case theme, wallpaper, icon, interface
+    private enum StudioDeck: String, CaseIterable, Identifiable {
+        case appearance, wallpaper, icons, layout
         var id: String { rawValue }
         @MainActor var title: String {
             switch self {
-            case .theme: return L10n.t("Тема", "Theme")
+            case .appearance: return L10n.t("Оформление", "Style")
             case .wallpaper: return L10n.t("Обои", "Walls")
-            case .icon: return L10n.t("Иконки", "Icons")
-            case .interface: return L10n.t("Вид", "Layout")
+            case .icons: return L10n.t("Иконки", "Icons")
+            case .layout: return L10n.t("Сетка", "Layout")
             }
         }
         var symbol: String {
             switch self {
-            case .theme: return "paintpalette.fill"
-            case .wallpaper: return "photo.fill"
-            case .icon: return "app.fill"
-            case .interface: return "slider.horizontal.3"
+            case .appearance: return "sparkles"
+            case .wallpaper: return "photo.on.rectangle.angled"
+            case .icons: return "app.badge.fill"
+            case .layout: return "square.grid.2x2.fill"
             }
         }
     }
 
     private var isLight: Bool { settings.themeMode == .light }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
-    private var cardBg: Color { ThemePalette.surface(mode: settings.themeMode) }
-    private var borderCol: Color { ThemePalette.cardBorder(mode: settings.themeMode) }
-    private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
-    private var textSecondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
+    private var surface: Color { ThemePalette.surface(mode: settings.themeMode) }
+    private var hairline: Color { isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.09) }
+    private var primary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
+    private var secondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
     private var accent: Color { wpTheme.activeAccent }
+
+    private var orderedPalettes: [AppAccentPalette] {
+        // Blue first as the flagship default, followed by full spectrum
+        [.iosBlue, .crimson, .rose, .orange, .amber, .emerald, .cyan, .iceBlue, .amethyst, .titanium]
+    }
 
     private var filteredWallpapers: [WallpaperOption] {
         WallpaperOption.allCases.filter { wp in
@@ -47,25 +54,30 @@ struct PersonalizationView: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            // Pinned Grand Live Preview & 4-Tab Bar OUTSIDE ScrollView -> instant 100% first-tap response!
-            VStack(spacing: 12) {
-                grandLivePreview
-                tabSwitcher
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
+        VStack(spacing: 0) {
+            // Centered Editorial Device Stage (pinned outside ScrollView for crisp instant response)
+            studioStage
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
 
+            // Smooth Studio Deck Switcher
+            deckSwitcher
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
+
+            // Editor Deck
             ScrollView(.vertical, showsIndicators: false) {
-                Group {
-                    switch selectedTab {
-                    case .theme: themePanel
-                    case .wallpaper: wallpaperPanel
-                    case .icon: iconPanel
-                    case .interface: interfacePanel
+                VStack(spacing: 16) {
+                    switch selectedDeck {
+                    case .appearance: appearanceDeck
+                    case .wallpaper: wallpaperDeck
+                    case .icons: iconsDeck
+                    case .layout: layoutDeck
                     }
                 }
                 .padding(.horizontal, 16)
+                .padding(.top, 4)
                 .padding(.bottom, 34)
             }
         }
@@ -82,7 +94,12 @@ struct PersonalizationView: View {
                     await MainActor.run {
                         settings.customWallpaperPath = dest.path
                         settings.wallpaper = .customPhoto
-                        wpTheme.refresh(for: .customPhoto, customPath: dest.path, fallbackAccent: settings.accentPalette, useWallpaperHue: settings.autoAccentFromWallpaper)
+                        wpTheme.refresh(
+                            for: .customPhoto,
+                            customPath: dest.path,
+                            fallbackAccent: settings.accentPalette,
+                            useWallpaperHue: settings.autoAccentFromWallpaper
+                        )
                         Haptics.success()
                     }
                 }
@@ -90,866 +107,732 @@ struct PersonalizationView: View {
         }
     }
 
-    // MARK: - Grand Interactive Live Preview (Home + Tor Pill + Wallpaper Harmony)
+    // MARK: - Centered Live Studio Stage
 
-    private var grandLivePreview: some View {
-        let fg: Color = isLight ? .black : .white
-        let sub: Color = isLight ? Color.black.opacity(0.55) : Color.white.opacity(0.68)
-        let glassFill: Color = isLight ? Color.white.opacity(0.76) : Color.black.opacity(max(0.28, settings.glassOpacity * 0.72))
+    private var studioStage: some View {
+        let fg: Color = isLight ? Color(hex: "111114") : .white
+        let sub: Color = isLight ? Color.black.opacity(0.55) : Color.white.opacity(0.65)
+        let glassFill: Color = isLight
+            ? Color.white.opacity(0.76)
+            : Color.black.opacity(max(0.32, settings.glassOpacity * 0.72))
         let harmony = settings.harmonizeWallpaperTint && wpTheme.hasWallpaperTint ? settings.wallpaperTintStrength : 0
 
-        return HStack(spacing: 14) {
-            // Live Mini iPhone Screen
-            ZStack {
-                if settings.wallpaper == .customPhoto,
-                   !settings.customWallpaperPath.isEmpty,
-                   let img = wpCache.image(forPath: settings.customWallpaperPath) {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFill()
-                        .blur(radius: settings.wallpaperBlur * 0.35)
-                        .opacity(settings.wallpaperOpacity)
-                } else if settings.wallpaper != .pureBlack {
-                    Image(settings.wallpaper.rawValue)
-                        .resizable()
-                        .scaledToFill()
-                        .blur(radius: settings.wallpaperBlur * 0.35)
-                        .opacity(settings.wallpaperOpacity)
-                } else {
-                    bg
-                }
+        return ZStack {
+            // Ambient background matching live wallpaper + accent harmony
+            stageWallpaperLayer(harmony: harmony, blurFactor: 0.55)
+                .opacity(isLight ? 0.52 : 0.42)
+                .blur(radius: 18)
+                .overlay(isLight ? Color.white.opacity(0.45) : Color.black.opacity(0.42))
 
-                if harmony > 0.01 {
-                    accent.opacity(harmony * (isLight ? 0.42 : 0.72)).blendMode(.color)
-                    RadialGradient(
-                        colors: [accent.opacity(harmony * 0.45), .clear],
-                        center: .top, startRadius: 4, endRadius: 110
+            HStack(spacing: 18) {
+                // Floating Mini iPhone Viewport
+                ZStack {
+                    stageWallpaperLayer(harmony: harmony, blurFactor: 0.30)
+
+                    LinearGradient(
+                        colors: isLight
+                            ? [Color.white.opacity(0.22), Color.white.opacity(0.08)]
+                            : [Color.black.opacity(0.18), Color.black.opacity(0.44)],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-                }
 
-                LinearGradient(
-                    colors: isLight
-                        ? [Color.white.opacity(0.24), Color.white.opacity(0.10)]
-                        : [Color.black.opacity(0.22), Color.black.opacity(0.46)],
-                    startPoint: .top, endPoint: .bottom
-                )
+                    VStack(spacing: 7) {
+                        // Mini Dynamic Island + Time
+                        HStack {
+                            Text("9:41")
+                                .font(.system(size: 7.5, weight: .bold))
+                                .foregroundStyle(fg.opacity(0.85))
+                            Spacer()
+                            Capsule().fill(Color.black.opacity(0.88)).frame(width: 26, height: 7)
+                            Spacer()
+                            Image(systemName: "wifi")
+                                .font(.system(size: 6.5, weight: .bold))
+                                .foregroundStyle(fg.opacity(0.85))
+                        }
 
-                VStack(alignment: settings.homeHeaderCentered ? .center : .leading, spacing: 8) {
-                    ZStack {
-                        if settings.homeHeaderCentered {
+                        // Brand Header
+                        HStack {
+                            if settings.homeHeaderCentered { Spacer(minLength: 0) }
                             Text(settings.effectiveDisguiseLabel)
-                                .font(ThemePalette.uiFont(11.5, weight: .bold))
+                                .font(ThemePalette.uiFont(10.5, weight: .bold))
                                 .foregroundStyle(fg)
                                 .lineLimit(1)
-                                .padding(.horizontal, 12)
-                        }
-                        HStack {
+                            Spacer(minLength: 0)
                             if !settings.homeHeaderCentered {
-                                Text(settings.effectiveDisguiseLabel)
-                                    .font(ThemePalette.uiFont(11.5, weight: .bold))
-                                    .foregroundStyle(fg)
-                                    .lineLimit(1)
+                                Circle().fill(accent).frame(width: 6, height: 6)
                             }
-                            Spacer()
-                            Image(systemName: "gearshape.fill")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(accent)
                         }
-                    }
 
-                    // Mini Tor Mode Pill demonstrating global accent sync
-                    HStack(spacing: 4) {
-                        Circle().fill(accent).frame(width: 5, height: 5)
-                        Text("Tor • \(settings.accentPalette.title)")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(accent)
-                        Spacer()
-                        Image(systemName: "checkmark.shield.fill")
-                            .font(.system(size: 8.5))
-                            .foregroundStyle(accent)
-                    }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3.5)
-                    .background(Capsule().fill(glassFill))
-
-                    let previewTileH: CGFloat = 19 * CGFloat(settings.favoriteIconScale)
-                    let previewCorner = settings.favoriteIconShape.cornerRadius(for: previewTileH)
-                    HStack(spacing: settings.favoriteColumns == 3 ? 7 : 5) {
+                        // Tile Grid Preview
                         let count = settings.favoriteColumns == 3 ? 3 : 4
-                        let palette: [Color] = settings.tintedSettingsIcons
-                            ? [accent, accent.opacity(0.84), accent.opacity(0.68), accent.opacity(0.92)]
-                            : [Color(hex: "FF5E3A"), accent, Color(hex: "34C759"), Color(hex: "FF2D55")]
-                        ForEach(0..<count, id: \.self) { i in
-                            VStack(spacing: 2.5) {
-                                RoundedRectangle(cornerRadius: previewCorner, style: .continuous)
-                                    .fill(palette[i])
-                                    .frame(width: previewTileH, height: previewTileH)
-                                if settings.showFavoriteLabels {
-                                    RoundedRectangle(cornerRadius: 1.5)
-                                        .fill(fg.opacity(0.45))
-                                        .frame(width: previewTileH * 0.72, height: 2.5)
+                        let tileSize: CGFloat = 17 * CGFloat(settings.favoriteIconScale)
+                        let corner = settings.favoriteIconShape.cornerRadius(for: tileSize)
+                        let tileColors: [Color] = settings.tintedSettingsIcons
+                            ? [accent, accent.opacity(0.82), accent.opacity(0.65), accent.opacity(0.92)]
+                            : [Color(hex: "0A84FF"), Color(hex: "34C759"), Color(hex: "FF9500"), Color(hex: "FF2D55")]
+
+                        HStack(spacing: settings.favoriteColumns == 3 ? 7 : 5) {
+                            ForEach(0..<count, id: \.self) { i in
+                                VStack(spacing: 2) {
+                                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                                        .fill(tileColors[i % tileColors.count])
+                                        .frame(width: tileSize, height: tileSize)
+                                    if settings.showFavoriteLabels {
+                                        Capsule()
+                                            .fill(fg.opacity(0.45))
+                                            .frame(width: tileSize * 0.72, height: 2)
+                                    }
                                 }
                             }
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 2)
+
+                        Spacer(minLength: 0)
+
+                        // Mini Floating Glass Address Pill
+                        HStack(spacing: 4) {
+                            Circle().fill(accent).frame(width: 5, height: 5)
+                            Text("auraweb.app")
+                                .font(.system(size: 7.5, weight: .medium))
+                                .foregroundStyle(sub)
+                            Spacer()
+                            Image(systemName: "square.on.square")
+                                .font(.system(size: 6.5))
+                                .foregroundStyle(fg.opacity(0.75))
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4.5)
+                        .background(Capsule().fill(glassFill))
+                        .overlay(Capsule().strokeBorder(accent.opacity(0.55), lineWidth: 0.7))
                     }
-                    .frame(maxWidth: .infinity)
+                    .padding(9)
+                }
+                .frame(width: 112, height: 158)
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(Color.white.opacity(isLight ? 0.55 : 0.24), lineWidth: 1.2)
+                )
+                .shadow(color: Color.black.opacity(isLight ? 0.14 : 0.5), radius: 16, y: 8)
+
+                // Live Telemetry Summary Column
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(settings.themeMode.title)
+                        .font(ThemePalette.uiFont(21, weight: .bold))
+                        .foregroundStyle(fg)
+
+                    HStack(spacing: 6) {
+                        Circle().fill(accent).frame(width: 9, height: 9)
+                        Text(settings.accentPalette.title)
+                            .font(ThemePalette.uiFont(13.5, weight: .semibold))
+                            .foregroundStyle(fg.opacity(0.92))
+                    }
+
+                    Text(settings.wallpaper.title)
+                        .font(ThemePalette.uiFont(12.5, weight: .medium))
+                        .foregroundStyle(sub)
+                        .lineLimit(1)
 
                     Spacer(minLength: 0)
 
-                    // Floating Mini Address Capsule
-                    HStack(spacing: 4) {
-                        Circle().fill(ThemePalette.online).frame(width: 5, height: 5)
-                        Text("auraweb.app")
-                            .font(ThemePalette.uiFont(8.5, weight: .medium))
-                            .foregroundStyle(sub)
-                        Spacer()
-                        Image(systemName: "square.on.square")
-                            .font(.system(size: 8))
-                            .foregroundStyle(fg.opacity(0.8))
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(glassFill))
-                    .overlay(Capsule().strokeBorder(accent.opacity(0.55), lineWidth: 0.7))
-                }
-                .padding(10)
-            }
-            .frame(width: 128, height: 152)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(accent.opacity(0.58), lineWidth: 1.6)
-            )
-            .shadow(color: accent.opacity(isLight ? 0.16 : 0.28), radius: 12, y: 6)
+                    HStack(spacing: 6) {
+                        Text("\(Int((settings.uiFontScale * 100).rounded()))%")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundStyle(fg)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(glassFill))
 
-            // Active Summary & Quick Theme Chips
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    Image(settings.selectedAppIcon.previewAsset)
+                        Text(settings.uiFontWeightTitle)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(glassFill))
+                    }
+                }
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(14)
+        }
+        .frame(height: 186)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(hairline, lineWidth: 0.7)
+        )
+    }
+
+    @ViewBuilder
+    private func stageWallpaperLayer(harmony: Double, blurFactor: Double) -> some View {
+        let imgView: AnyView = {
+            if settings.wallpaper == .customPhoto,
+               !settings.customWallpaperPath.isEmpty,
+               let img = wpCache.image(forPath: settings.customWallpaperPath) {
+                return AnyView(
+                    Image(uiImage: img)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: 38, height: 38)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(accent.opacity(0.4), lineWidth: 0.8))
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text(settings.effectiveDisguiseLabel)
-                            .font(ThemePalette.uiFont(16, weight: .bold))
-                            .foregroundStyle(textPrimary)
+                        .blur(radius: settings.wallpaperBlur * blurFactor)
+                        .opacity(settings.wallpaperOpacity)
+                )
+            } else if settings.wallpaper != .pureBlack {
+                return AnyView(
+                    Image(settings.wallpaper.rawValue)
+                        .resizable()
+                        .scaledToFill()
+                        .blur(radius: settings.wallpaperBlur * blurFactor)
+                        .opacity(settings.wallpaperOpacity)
+                )
+            } else {
+                return AnyView(bg)
+            }
+        }()
+
+        ZStack {
+            imgView
+            if harmony > 0.01 {
+                accent.opacity(harmony * (isLight ? 0.36 : 0.68)).blendMode(.color)
+            }
+        }
+    }
+
+    // MARK: - Studio Deck Switcher
+
+    private var deckSwitcher: some View {
+        HStack(spacing: 4) {
+            ForEach(StudioDeck.allCases) { deck in
+                let active = selectedDeck == deck
+                Button {
+                    Haptics.selection()
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                        selectedDeck = deck
+                    }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: deck.symbol)
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text(deck.title)
+                            .font(ThemePalette.uiFont(11, weight: active ? .bold : .medium))
                             .lineLimit(1)
-                        HStack(spacing: 5) {
-                            Circle().fill(accent).frame(width: 7, height: 7)
-                            Text(settings.autoAccentFromWallpaper ? L10n.t("Авто-цвет", "Auto hue") : settings.accentPalette.title)
-                                .font(ThemePalette.uiFont(12, weight: .medium))
-                                .foregroundStyle(accent)
-                                .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(active ? .white : secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background {
+                        if active {
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .fill(accent)
+                                .matchedGeometryEffect(id: "studioDeckPill", in: deckNS)
                         }
                     }
                 }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(surface))
+        .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).strokeBorder(hairline, lineWidth: 0.7))
+    }
 
-                Divider().overlay(ThemePalette.hairline())
+    // MARK: - Deck 1: Appearance (Theme + 10-Color Spectrum + Harmony + Typography)
 
-                VStack(alignment: .leading, spacing: 4.5) {
-                    previewStatRow(L10n.t("Тема", "Theme"), settings.themeMode.title)
-                    previewStatRow(L10n.t("Обои", "Wallpaper"), settings.wallpaper.title)
-                    previewStatRow(L10n.t("Иконки", "Icons"), settings.tintedSettingsIcons ? L10n.t("В цвет темы", "Accent") : L10n.t("Цветные", "Colored"))
-                    previewStatRow(L10n.t("Сетка", "Grid"), "\(settings.favoriteColumns)× • \(settings.favoriteIconShape.title)")
-                    previewStatRow(L10n.t("Шрифт", "Font"), "\(settings.uiFontWeightTitle) • \(Int((settings.uiFontScale * 100).rounded()))%")
+    private var appearanceDeck: some View {
+        VStack(spacing: 14) {
+            // 3 Tall Visual Theme Cards
+            HStack(spacing: 10) {
+                ForEach(AppThemeMode.allCases) { mode in
+                    let active = settings.themeMode == mode
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            settings.themeMode = mode
+                        }
+                    } label: {
+                        VStack(spacing: 8) {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(themeMiniCanvas(mode))
+                                .frame(height: 62)
+                                .overlay(
+                                    VStack(spacing: 5) {
+                                        Capsule().fill(accent).frame(width: 24, height: 5)
+                                        RoundedRectangle(cornerRadius: 3)
+                                            .fill(mode == .light ? Color.black.opacity(0.14) : Color.white.opacity(0.18))
+                                            .frame(width: 40, height: 6)
+                                        RoundedRectangle(cornerRadius: 3)
+                                            .fill(mode == .light ? Color.black.opacity(0.08) : Color.white.opacity(0.10))
+                                            .frame(width: 30, height: 5)
+                                    }
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(active ? accent : hairline, lineWidth: active ? 2 : 0.7)
+                                )
+                            Text(mode.title)
+                                .font(ThemePalette.uiFont(12.5, weight: active ? .bold : .medium))
+                                .foregroundStyle(active ? accent : primary)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(LiquidPressStyle())
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(cardBg)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(LinearGradient(colors: [accent.opacity(isLight ? 0.05 : 0.10), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
-                )
-        )
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(borderCol, lineWidth: 0.8))
-    }
 
-    private func previewStatRow(_ k: String, _ v: String) -> some View {
-        HStack {
-            Text(k)
-                .font(ThemePalette.uiFont(11.8))
-                .foregroundStyle(textSecondary)
-            Spacer()
-            Text(v)
-                .font(ThemePalette.uiFont(11.8, weight: .semibold))
-                .foregroundStyle(textPrimary)
-                .lineLimit(1)
-        }
-    }
-
-    // MARK: - 4-Tab Pill Bar
-
-    private var tabSwitcher: some View {
-        let tabs = PersonalizationTab.allCases
-        let activeIdx = tabs.firstIndex(of: selectedTab) ?? 0
-        return GeometryReader { geo in
-            let inset: CGFloat = 4
-            let segW = max(1, (geo.size.width - inset * 2) / CGFloat(tabs.count))
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(settings.accentPalette == .titanium && !settings.autoAccentFromWallpaper ? (isLight ? Color(hex: "1C1C1E") : Color.white) : accent)
-                    .frame(width: segW, height: geo.size.height - inset * 2)
-                    .offset(x: inset + CGFloat(activeIdx) * segW)
-                    .animation(.spring(response: 0.28, dampingFraction: 0.86), value: activeIdx)
-
-                HStack(spacing: 0) {
-                    ForEach(tabs) { tab in
-                        let active = selectedTab == tab
-                        let activeFg: Color = (settings.accentPalette == .titanium && !settings.autoAccentFromWallpaper)
-                            ? (isLight ? .white : .black)
-                            : .white
+            // Full 10-Color Accent Spectrum (Blue First)
+            studioCard(title: L10n.t("АКЦЕНТ", "ACCENT"), trailing: settings.accentPalette.title) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 5), spacing: 14) {
+                    ForEach(orderedPalettes) { pal in
+                        let active = settings.accentPalette == pal && !settings.autoAccentFromWallpaper
                         Button {
-                            guard selectedTab != tab else { return }
                             Haptics.selection()
-                            selectedTab = tab
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: tab.symbol)
-                                    .font(.system(size: 11, weight: .semibold))
-                                Text(tab.title)
-                                    .font(ThemePalette.uiFont(12.5, weight: active ? .semibold : .medium))
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                settings.selectAccentPalette(pal)
+                                wpTheme.refresh(
+                                    for: settings.wallpaper,
+                                    customPath: settings.customWallpaperPath,
+                                    fallbackAccent: pal,
+                                    useWallpaperHue: false
+                                )
                             }
-                            .foregroundStyle(active ? activeFg : textPrimary.opacity(0.86))
-                            .frame(width: segW, height: geo.size.height)
-                            .contentShape(Rectangle())
+                        } label: {
+                            VStack(spacing: 5) {
+                                ZStack {
+                                    Circle()
+                                        .fill(pal.color)
+                                        .frame(width: 36, height: 36)
+                                        .shadow(color: active ? pal.color.opacity(0.55) : .clear, radius: 7)
+                                    if active {
+                                        Circle()
+                                            .strokeBorder(primary, lineWidth: 2.2)
+                                            .frame(width: 44, height: 44)
+                                    }
+                                }
+                                Text(pal.title)
+                                    .font(.system(size: 10, weight: active ? .bold : .medium))
+                                    .foregroundStyle(active ? primary : secondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, inset)
             }
-        }
-        .frame(height: 44)
-        .background(Capsule().fill(cardBg))
-        .overlay(Capsule().strokeBorder(borderCol, lineWidth: 0.8))
-    }
 
-    // MARK: - Tab 1: Theme, 10-Color Accent & Wallpaper Harmony
-
-    private var themePanel: some View {
-        VStack(spacing: 14) {
-            // 3 Visual Theme Mode Cards
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeader(L10n.t("РЕЖИМ ОФОРМЛЕНИЯ", "APPEARANCE"))
-                HStack(spacing: 10) {
-                    ForEach(AppThemeMode.allCases) { mode in
-                        let active = settings.themeMode == mode
-                        let cardFill: Color = switch mode {
-                        case .light: Color(hex: "F5F5F7")
-                        case .dark: Color(hex: "16181F")
-                        case .oled: Color.black
-                        }
-                        let lineFg: Color = mode == .light ? Color(hex: "1C1C1E") : .white
-                        Button {
-                            Haptics.selection()
-                            settings.themeMode = mode
-                        } label: {
-                            VStack(spacing: 7) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                        .fill(cardFill)
-                                        .frame(height: 82)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                                .strokeBorder(active ? accent : borderCol, lineWidth: active ? 2.4 : 0.8)
-                                        )
-                                    VStack(spacing: 5) {
-                                        HStack(spacing: 4) {
-                                            RoundedRectangle(cornerRadius: 3).fill(lineFg.opacity(0.20)).frame(width: 24, height: 10)
-                                            RoundedRectangle(cornerRadius: 3).fill(active ? accent.opacity(0.7) : lineFg.opacity(0.10)).frame(width: 24, height: 10)
-                                        }
-                                        Capsule().fill(lineFg.opacity(0.16)).frame(width: 52, height: 8)
-                                        Image(systemName: mode.systemImage)
-                                            .font(.system(size: 13.5, weight: .semibold))
-                                            .foregroundStyle(active ? accent : lineFg.opacity(0.55))
-                                    }
-                                }
-                                Text(mode.title)
-                                    .font(ThemePalette.uiFont(12.5, weight: active ? .semibold : .medium))
-                                    .foregroundStyle(active ? accent : textPrimary)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(FastCardPressStyle())
+            // Wallpaper Color Harmony
+            studioCard(title: L10n.t("ГАРМОНИЯ С ОБОЯМИ", "WALLPAPER HARMONY")) {
+                Toggle(L10n.t("Брать цвет из обоев", "Sample color from wallpaper"), isOn: $settings.autoAccentFromWallpaper)
+                    .font(ThemePalette.uiFont(14.5))
+                    .tint(accent)
+                    .onChange(of: settings.autoAccentFromWallpaper) { _, auto in
+                        wpTheme.refresh(for: settings.wallpaper, customPath: settings.customWallpaperPath, fallbackAccent: settings.accentPalette, useWallpaperHue: auto)
                     }
-                }
-            }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
-
-            // 5x2 Accent Color Swatches (Includes True Red!)
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    sectionHeader(L10n.t("ЦВЕТ ВСЕГО ПРИЛОЖЕНИЯ", "GLOBAL ACCENT COLOR"))
-                    Spacer()
-                    Text(L10n.t("Tor • Меню • Иконки", "Tor • Menus • Icons"))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(textSecondary)
-                }
-
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 14) {
-                    ForEach(AppAccentPalette.allCases) { pal in
-                        let active = !settings.autoAccentFromWallpaper && settings.accentPalette == pal
-                        Button {
-                            Haptics.selection()
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                                settings.selectAccentPalette(pal)
-                            }
-                        } label: {
-                            VStack(spacing: 6) {
-                                ZStack {
-                                    Circle()
-                                        .fill(pal.color)
-                                        .frame(width: 34, height: 34)
-                                        .overlay(
-                                            Circle()
-                                                .strokeBorder(active ? textPrimary : Color.clear, lineWidth: 2.4)
-                                                .padding(-3.5)
-                                        )
-                                        .shadow(color: active ? pal.color.opacity(0.45) : .clear, radius: 6)
-                                    if active {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 11, weight: .black))
-                                            .foregroundStyle((pal == .titanium || pal == .amber) ? .black : .white)
-                                    }
-                                }
-                                Text(pal.title)
-                                    .font(ThemePalette.uiFont(10.5, weight: active ? .bold : .regular))
-                                    .foregroundStyle(active ? textPrimary : textSecondary)
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(FastCardPressStyle())
-                    }
-                }
-            }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
-
-            // Color Harmony & Readability Controls
-            VStack(spacing: 0) {
-                compactToggleRow(
-                    L10n.t("Авто-цвет из обоев", "Match accent to wallpaper"),
-                    subtitle: L10n.t("Берёт основной оттенок из выбранного фона", "Extracts dominant hue from active wallpaper"),
-                    isOn: $settings.autoAccentFromWallpaper
-                )
-                Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
-                compactToggleRow(
-                    L10n.t("Подстраивать обои под цвет", "Harmonize wallpaper tint"),
-                    subtitle: L10n.t("Мягко окрашивает любые обои под выбранный цвет", "Blends every wallpaper with your accent color"),
-                    isOn: $settings.harmonizeWallpaperTint
-                )
+                Divider().overlay(hairline)
+                Toggle(L10n.t("Тонировать обои под цвет", "Harmonize wallpaper tint"), isOn: $settings.harmonizeWallpaperTint)
+                    .font(ThemePalette.uiFont(14.5))
+                    .tint(accent)
                 if settings.harmonizeWallpaperTint {
-                    Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
-                    sliderRow(
-                        title: L10n.t("Сила тонировки обоев", "Harmony Strength"),
-                        valueText: "\(Int((settings.wallpaperTintStrength * 100).rounded()))%",
+                    studioSlider(
+                        label: L10n.t("Сила оттенка", "Tint strength"),
                         value: $settings.wallpaperTintStrength,
-                        range: 0.05...0.60,
-                        step: 0.05
+                        range: 0.05...0.55,
+                        step: 0.02,
+                        formatted: "\(Int((settings.wallpaperTintStrength * 100).rounded()))%"
                     )
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                }
-                Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
-                compactToggleRow(
-                    L10n.t("Высококонтрастный текст", "High-contrast text"),
-                    isOn: $settings.highContrastText
-                )
-            }
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
-        }
-    }
-
-    // MARK: - Tab 2: Spacious iOS / macOS Wallpaper Gallery
-
-    private var wallpaperPanel: some View {
-        let cols = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
-        let harmony = settings.harmonizeWallpaperTint && wpTheme.hasWallpaperTint ? settings.wallpaperTintStrength : 0
-
-        return VStack(spacing: 14) {
-            // Category Filter Pills
-            HStack(spacing: 7) {
-                ForEach(WallpaperCategory.allCases) { cat in
-                    let active = wpCategory == cat
-                    Button {
-                        Haptics.selection()
-                        withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
-                            wpCategory = cat
-                        }
-                    } label: {
-                        Text(cat.title)
-                            .font(ThemePalette.uiFont(12.5, weight: active ? .semibold : .medium))
-                            .foregroundStyle(active ? .white : textPrimary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .frame(maxWidth: .infinity)
-                            .background(Capsule().fill(active ? accent : cardBg))
-                            .overlay(Capsule().strokeBorder(active ? Color.clear : borderCol, lineWidth: 0.7))
-                    }
-                    .buttonStyle(.plain)
                 }
             }
 
-            // 2-Column High-Res Gallery
-            LazyVGrid(columns: cols, spacing: 12) {
-                if wpCategory == .all {
-                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                        ZStack(alignment: .bottomLeading) {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.07))
-                                .frame(height: 158)
-                            if settings.wallpaper == .customPhoto,
-                               !settings.customWallpaperPath.isEmpty,
-                               let img = wpCache.image(forPath: settings.customWallpaperPath) {
-                                Image(uiImage: img)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(height: 158)
-                                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            } else {
-                                VStack(spacing: 8) {
-                                    Image(systemName: "photo.badge.plus")
-                                        .font(.system(size: 28, weight: .medium))
-                                        .foregroundStyle(accent)
-                                    Text(L10n.t("Своё фото", "From Photos"))
-                                        .font(ThemePalette.uiFont(13, weight: .semibold))
-                                        .foregroundStyle(textPrimary)
-                                }
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }
-                            Text(L10n.t("Галерея", "Custom"))
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3.5)
-                                .background(Capsule().fill(Color.black.opacity(0.55)))
-                                .padding(9)
-                        }
-                        .frame(height: 158)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(settings.wallpaper == .customPhoto ? accent : borderCol, lineWidth: settings.wallpaper == .customPhoto ? 2.5 : 0.7)
-                        )
-                    }
-                    .buttonStyle(FastCardPressStyle())
-                }
-
-                ForEach(filteredWallpapers) { wp in
-                    let active = settings.wallpaper == wp
-                    Button {
-                        Haptics.selection()
-                        settings.wallpaper = wp
-                    } label: {
-                        ZStack(alignment: .topTrailing) {
-                            ZStack(alignment: .bottomLeading) {
-                                Group {
-                                    if wp == .pureBlack {
-                                        ThemePalette.background(mode: settings.themeMode)
-                                    } else {
-                                        WallpaperThumbView(assetName: wp.rawValue)
-                                    }
-                                }
-                                .frame(height: 158)
-                                .frame(maxWidth: .infinity)
-                                .clipped()
-
-                                if wp != .pureBlack && harmony > 0.01 {
-                                    accent.opacity(harmony * 0.65).blendMode(.color)
-                                }
-
-                                LinearGradient(
-                                    colors: [.clear, Color.black.opacity(0.52)],
-                                    startPoint: .center, endPoint: .bottom
-                                )
-
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(wp.title)
-                                        .font(ThemePalette.uiFont(12.5, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                    Text(wp.subtitle)
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(.white.opacity(0.78))
-                                        .lineLimit(1)
-                                }
-                                .padding(10)
-                            }
-                            .frame(height: 158)
-                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(active ? accent : borderCol, lineWidth: active ? 2.6 : 0.7)
-                            )
-
-                            if active {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 19))
-                                    .foregroundStyle(.white, accent)
-                                    .padding(9)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(FastCardPressStyle())
-                }
-            }
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
-
-            // Wallpaper Tuning Card
-            VStack(spacing: 12) {
-                sliderRow(
-                    title: L10n.t("Яркость обоев", "Wallpaper Opacity"),
-                    valueText: "\(Int((settings.wallpaperOpacity * 100).rounded()))%",
-                    value: $settings.wallpaperOpacity,
-                    range: 0.25...1.0
-                )
-                Divider().overlay(ThemePalette.hairline())
-                sliderRow(
-                    title: L10n.t("Размытие", "Blur"),
-                    valueText: "\(Int(settings.wallpaperBlur.rounded())) pt",
-                    value: $settings.wallpaperBlur,
-                    range: 0...22,
-                    step: 1
-                )
-                Divider().overlay(ThemePalette.hairline())
-                sliderRow(
-                    title: L10n.t("Тонировка под цвет", "Color Harmony"),
-                    valueText: settings.harmonizeWallpaperTint ? "\(Int((settings.wallpaperTintStrength * 100).rounded()))%" : L10n.t("Выкл", "Off"),
-                    value: $settings.wallpaperTintStrength,
-                    range: 0.0...0.60,
-                    step: 0.05
-                )
-            }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
-        }
-    }
-
-    // MARK: - Tab 3: App Icons, Menu Icon Tinting & Disguise
-
-    private var iconPanel: some View {
-        let cols = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-        return VStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 12) {
-                sectionHeader(L10n.t("ИКОНКА ПРИЛОЖЕНИЯ", "APP ICON"))
-                LazyVGrid(columns: cols, spacing: 14) {
-                    ForEach(AlternateIconChoice.allCases) { choice in
-                        let active = settings.selectedAppIcon == choice
-                        Button {
-                            Haptics.selection()
-                            settings.applyAlternateIcon(choice)
-                        } label: {
-                            VStack(spacing: 7) {
-                                ZStack(alignment: .topTrailing) {
-                                    Image(choice.previewAsset)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 72, height: 72)
-                                        .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 17, style: .continuous)
-                                                .strokeBorder(active ? accent : borderCol, lineWidth: active ? 2.6 : 0.7)
-                                        )
-                                        .shadow(color: active ? accent.opacity(0.35) : .black.opacity(0.18), radius: 8, y: 4)
-                                    if active {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.system(size: 18))
-                                            .foregroundStyle(.white, accent)
-                                            .offset(x: 5, y: -5)
-                                    }
-                                }
-                                Text(choice.title)
-                                    .font(ThemePalette.uiFont(11.5, weight: active ? .bold : .medium))
-                                    .foregroundStyle(active ? accent : textPrimary)
-                                    .lineLimit(1)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(FastCardPressStyle())
-                    }
-                }
-            }
-            .padding(16)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
-
-            // Unified Icon Style for Settings & Menus
-            VStack(spacing: 0) {
-                compactToggleRow(
-                    L10n.t("Иконки меню в цвет темы", "Tint menu icons to accent"),
-                    subtitle: L10n.t("Перекрашивает иконки настроек, Tor и разделов под выбранный цвет", "Colors all settings & Tor icons with your active accent"),
-                    isOn: $settings.tintedSettingsIcons
-                )
-            }
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
-
-            // Custom Title on Home Screen
-            VStack(alignment: .leading, spacing: 9) {
-                sectionHeader(L10n.t("НАЗВАНИЕ НА ГЛАВНОЙ", "HOME SCREEN TITLE"))
-                HStack(spacing: 8) {
-                    TextField(L10n.t("Например: Aura Web или Заметки", "e.g. Aura Web or Notes"), text: $settings.disguiseLabel)
-                        .font(ThemePalette.uiFont(15))
-                        .foregroundStyle(textPrimary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.07)))
-                    Button {
-                        Haptics.light()
-                        settings.disguiseLabel = "Aura Web"
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(accent)
-                            .frame(width: 40, height: 40)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(accent.opacity(isLight ? 0.10 : 0.16)))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
-        }
-    }
-
-    // MARK: - Tab 4: Interface, Typography, Liquid Glass & Gestures
-
-    private var interfacePanel: some View {
-        VStack(spacing: 14) {
-            VStack(spacing: 12) {
-                HStack { sectionHeader(L10n.t("ГЛАВНЫЙ ЭКРАН", "HOME SCREEN")); Spacer() }
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(L10n.t("Форма иконок", "Icon Shape"))
-                        .font(ThemePalette.uiFont(13.5, weight: .medium)).foregroundStyle(textPrimary)
-                    Picker("", selection: $settings.favoriteIconShape) {
-                        ForEach(FavoriteIconShape.allCases) { shape in Text(shape.title).tag(shape) }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                Divider().overlay(ThemePalette.hairline())
-                sliderRow(
-                    title: L10n.t("Размер иконок", "Icon Size"),
-                    valueText: "\(Int((settings.favoriteIconScale * 100).rounded()))%",
-                    value: $settings.favoriteIconScale,
-                    range: 0.85...1.15, step: 0.05
-                )
-                Divider().overlay(ThemePalette.hairline())
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(L10n.t("Сетка избранного", "Favorites Grid"))
-                        .font(ThemePalette.uiFont(13.5, weight: .medium)).foregroundStyle(textPrimary)
-                    Picker("", selection: $settings.favoriteColumns) {
-                        Text(L10n.t("3 в ряд", "3 columns")).tag(3)
-                        Text(L10n.t("4 в ряд", "4 columns")).tag(4)
-                    }
-                    .pickerStyle(.segmented)
-                }
-                Divider().overlay(ThemePalette.hairline())
-                compactToggleRow(L10n.t("Подписи под иконками", "Show icon labels"), isOn: $settings.showFavoriteLabels)
-                Divider().overlay(ThemePalette.hairline())
-                compactToggleRow(L10n.t("Кнопка «+ Добавить»", "Show Add button"), isOn: $settings.showAddFavoriteTile)
-                Divider().overlay(ThemePalette.hairline())
-                compactToggleRow(L10n.t("Заголовок по центру", "Center home title"), isOn: $settings.homeHeaderCentered)
-            }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
-
-            VStack(spacing: 12) {
-                HStack { sectionHeader(L10n.t("ШРИФТ И СТЕКЛО", "TYPOGRAPHY & GLASS")); Spacer() }
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(L10n.t("Толщина шрифта", "Font Weight"))
-                        .font(ThemePalette.uiFont(13.5, weight: .medium)).foregroundStyle(textPrimary)
+            // Typography & Glass
+            studioCard(title: L10n.t("ШРИФТ И СТЕКЛО", "TYPOGRAPHY & GLASS")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L10n.t("Жирность интерфейса", "Font weight"))
+                        .font(ThemePalette.uiFont(13.5))
+                        .foregroundStyle(secondary)
                     Picker("", selection: $settings.uiFontWeightLevel) {
-                        Text(L10n.t("Тонкий", "Light")).tag(0)
+                        Text(L10n.t("Лёгкий", "Light")).tag(0)
                         Text(L10n.t("Обычный", "Regular")).tag(1)
                         Text(L10n.t("Жирный", "Bold")).tag(2)
                     }
                     .pickerStyle(.segmented)
                 }
-                Divider().overlay(ThemePalette.hairline())
-                sliderRow(
-                    title: L10n.t("Масштаб текста", "Text Scale"),
-                    valueText: "\(Int((settings.uiFontScale * 100).rounded()))%",
+                Divider().overlay(hairline)
+                studioSlider(
+                    label: L10n.t("Размер текста", "Text size"),
                     value: $settings.uiFontScale,
-                    range: 0.90...1.20, step: 0.05
+                    range: 0.85...1.20,
+                    step: 0.05,
+                    formatted: "\(Int((settings.uiFontScale * 100).rounded()))%"
                 )
-                Divider().overlay(ThemePalette.hairline())
-                sliderRow(
-                    title: L10n.t("Плотность стекла", "Glass Tint"),
-                    valueText: "\(Int((settings.glassOpacity * 100).rounded()))%",
+                Divider().overlay(hairline)
+                studioSlider(
+                    label: L10n.t("Плотность стекла", "Glass density"),
                     value: $settings.glassOpacity,
-                    range: 0.25...0.92
+                    range: 0.25...0.95,
+                    step: 0.05,
+                    formatted: "\(Int((settings.glassOpacity * 100).rounded()))%"
                 )
-                Divider().overlay(ThemePalette.hairline())
-                sliderRow(
-                    title: L10n.t("Затемнение страниц", "Page Dimmer"),
-                    valueText: "\(Int((settings.comicBrightnessDimmer * 100).rounded()))%",
-                    value: $settings.comicBrightnessDimmer,
-                    range: 0...0.6
-                )
-            }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
-
-            VStack(spacing: 12) {
-                HStack { sectionHeader(L10n.t("ПАНЕЛЬ И ОТКЛИК", "BAR & FEEDBACK")); Spacer() }
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(L10n.t("Размер нижней панели", "Bottom Bar Size"))
-                        .font(ThemePalette.uiFont(13.5, weight: .medium)).foregroundStyle(textPrimary)
-                    Picker("", selection: $settings.bottomBarSize) {
-                        ForEach(BottomBarSize.allCases) { sz in Text(sz.title).tag(sz) }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                Divider().overlay(ThemePalette.hairline())
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(L10n.t("Тактильный отклик", "Haptics Strength"))
-                        .font(ThemePalette.uiFont(13.5, weight: .medium)).foregroundStyle(textPrimary)
-                    Picker("", selection: $settings.hapticsStrength) {
-                        ForEach(HapticsStrength.allCases) { hs in Text(hs.title).tag(hs) }
-                    }
-                    .pickerStyle(.segmented)
-                }
-            }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
-
-            VStack(spacing: 0) {
-                compactToggleRow(L10n.t("Звук нажатий интерфейса", "UI tap sounds"), isOn: $settings.uiSoundEnabled)
-                Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
-                compactToggleRow(L10n.t("Свайп по краю назад / вперёд", "Edge swipe back / forward"), isOn: $settings.edgeSwipeNavigation)
-                Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
-                compactToggleRow(L10n.t("Свайп по строке меняет вкладки", "Swipe bar switches tabs"), isOn: $settings.swipeBarSwitchesTabs)
-                Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
-                compactToggleRow(L10n.t("Тап по краям листает страницы", "Tap edges to scroll"), isOn: $settings.comicTapTurnPages)
-                Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
-                compactToggleRow(L10n.t("Встряхнуть iPhone → паника", "Shake → panic shield"), isOn: $settings.panicShakeEnabled)
-                Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
-                compactToggleRow(L10n.t("Двойной тап по шапке → паника", "Double-tap header → panic"), isOn: $settings.doubleTapPanicAction)
-                Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
-                compactToggleRow(L10n.t("Быстрые анимации", "Reduced motion"), isOn: $settings.reducedMotionOverride)
-            }
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
-        }
-    }
-
-    private func sectionHeader(_ text: String) -> some View {
-        Text(text)
-            .font(ThemePalette.uiFont(11, weight: .semibold))
-            .foregroundStyle(textSecondary)
-    }
-
-    private func sliderRow(
-        title: String,
-        valueText: String,
-        value: Binding<Double>,
-        range: ClosedRange<Double>,
-        step: Double? = nil
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(title).font(ThemePalette.uiFont(14)).foregroundStyle(textPrimary)
-                Spacer()
-                Text(valueText).font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(accent)
-            }
-            if let step {
-                Slider(value: value, in: range, step: step).tint(accent)
-            } else {
-                Slider(value: value, in: range).tint(accent)
-            }
-        }
-    }
-
-    private func compactToggleRow(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text(title)
+                Divider().overlay(hairline)
+                Toggle(L10n.t("Высокая контрастность текста", "High contrast text"), isOn: $settings.highContrastText)
                     .font(ThemePalette.uiFont(14.5))
-                    .foregroundStyle(textPrimary)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(ThemePalette.uiFont(11.5))
-                        .foregroundStyle(textSecondary)
+                    .tint(accent)
+            }
+        }
+    }
+
+    // MARK: - Deck 2: Wallpapers Gallery (3-Column Editorial Portrait Grid)
+
+    private var wallpaperDeck: some View {
+        let harmony = settings.harmonizeWallpaperTint && wpTheme.hasWallpaperTint ? settings.wallpaperTintStrength : 0
+
+        return VStack(spacing: 14) {
+            // Horizontal Filter Chips
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(WallpaperCategory.allCases) { cat in
+                        let active = wpCategory == cat
+                        Button {
+                            Haptics.selection()
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                wpCategory = cat
+                            }
+                        } label: {
+                            Text(cat.title)
+                                .font(ThemePalette.uiFont(13, weight: active ? .bold : .medium))
+                                .foregroundStyle(active ? .white : primary)
+                                .padding(.horizontal, 15)
+                                .padding(.vertical, 8)
+                                .background(Capsule().fill(active ? accent : surface))
+                                .overlay(Capsule().strokeBorder(active ? accent : hairline, lineWidth: 0.7))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            // 3-Column Portrait Wallpaper Cards
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+                ForEach(filteredWallpapers) { wp in
+                    let active = settings.wallpaper == wp
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.easeInOut(duration: 0.24)) {
+                            settings.wallpaper = wp
+                            wpTheme.refresh(for: wp, customPath: settings.customWallpaperPath, fallbackAccent: settings.accentPalette, useWallpaperHue: settings.autoAccentFromWallpaper)
+                        }
+                    } label: {
+                        ZStack(alignment: .bottomLeading) {
+                            Group {
+                                if wp == .pureBlack {
+                                    Color.black
+                                } else {
+                                    Image(wp.rawValue)
+                                        .resizable()
+                                        .scaledToFill()
+                                }
+                            }
+                            .overlay {
+                                if harmony > 0.01 && wp != .pureBlack {
+                                    accent.opacity(harmony * 0.62).blendMode(.color)
+                                }
+                            }
+                            .frame(height: 156)
+                            .clipped()
+
+                            LinearGradient(
+                                colors: [.clear, Color.black.opacity(0.65)],
+                                startPoint: .center,
+                                endPoint: .bottom
+                            )
+
+                            HStack {
+                                Text(wp.title)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                                if active {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(accent)
+                                        .background(Circle().fill(.white).padding(1))
+                                }
+                            }
+                            .padding(8)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(active ? accent : hairline, lineWidth: active ? 2.4 : 0.7)
+                        )
+                    }
+                    .buttonStyle(LiquidPressStyle())
+                }
+            }
+
+            // Custom Photo Picker
+            PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                HStack(spacing: 12) {
+                    Image(systemName: "photo.badge.plus.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(accent)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L10n.t("Выбрать фото из галереи", "Pick Photo from Library"))
+                            .font(ThemePalette.uiFont(14.5, weight: .semibold))
+                            .foregroundStyle(primary)
+                        Text(L10n.t("Используется как фон главной страницы", "Sets start page background"))
+                            .font(ThemePalette.uiFont(11.5))
+                            .foregroundStyle(secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(secondary)
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(surface))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(hairline, lineWidth: 0.7))
+            }
+
+            studioCard(title: L10n.t("НАСТРОЙКА ФОНА", "BACKGROUND TUNING")) {
+                studioSlider(
+                    label: L10n.t("Яркость обоев", "Brightness"),
+                    value: $settings.wallpaperOpacity,
+                    range: 0.25...1.0,
+                    step: 0.05,
+                    formatted: "\(Int((settings.wallpaperOpacity * 100).rounded()))%"
+                )
+                Divider().overlay(hairline)
+                studioSlider(
+                    label: L10n.t("Размытие", "Blur"),
+                    value: $settings.wallpaperBlur,
+                    range: 0...24,
+                    step: 1,
+                    formatted: "\(Int(settings.wallpaperBlur.rounded()))"
+                )
+            }
+        }
+    }
+
+    // MARK: - Deck 3: App Icon Spotlight & Menu Icons
+
+    private var iconsDeck: some View {
+        VStack(spacing: 14) {
+            // Centered App Icon Spotlight
+            VStack(spacing: 10) {
+                Image(settings.selectedAppIcon.previewAsset)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+                    .frame(width: 86, height: 86)
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(accent.opacity(0.45), lineWidth: 1.5)
+                    )
+                    .shadow(color: Color.black.opacity(isLight ? 0.14 : 0.45), radius: 14, y: 6)
+
+                Text(settings.selectedAppIcon.title)
+                    .font(ThemePalette.uiFont(17, weight: .bold))
+                    .foregroundStyle(primary)
+                Text(settings.selectedAppIcon.isDisguise
+                     ? L10n.t("Режим маскировки", "Disguise Mode")
+                     : L10n.t("Активная иконка Aura Web", "Active Aura Web Icon"))
+                    .font(ThemePalette.uiFont(12, weight: .medium))
+                    .foregroundStyle(secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 18)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(surface))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairline, lineWidth: 0.7))
+
+            // 3x2 Icon Selector Grid
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+                ForEach(AlternateIconChoice.allCases) { choice in
+                    let active = settings.selectedAppIcon == choice
+                    Button {
+                        Haptics.selection()
+                        settings.applyAlternateIcon(choice)
+                    } label: {
+                        VStack(spacing: 8) {
+                            Image(choice.previewAsset)
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFill()
+                                .frame(width: 56, height: 56)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(active ? accent : hairline, lineWidth: active ? 2.2 : 0.7)
+                                )
+                            Text(choice.title)
+                                .font(ThemePalette.uiFont(12, weight: active ? .bold : .medium))
+                                .foregroundStyle(active ? accent : primary)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(surface))
+                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(active ? accent : hairline, lineWidth: active ? 1.2 : 0.7))
+                    }
+                    .buttonStyle(LiquidPressStyle())
+                }
+            }
+
+            studioCard(title: L10n.t("ИКОНКИ И НАЗВАНИЕ", "ICONS & LABEL")) {
+                Toggle(L10n.t("Окрашивать иконки меню под цвет", "Tint menu icons to accent"), isOn: $settings.tintedSettingsIcons)
+                    .font(ThemePalette.uiFont(14.5))
+                    .tint(accent)
+                Divider().overlay(hairline)
+                HStack {
+                    Text(L10n.t("Заголовок", "Display label"))
+                        .font(ThemePalette.uiFont(14.5))
+                        .foregroundStyle(primary)
+                    Spacer()
+                    TextField("Aura Web", text: $settings.disguiseLabel)
+                        .font(ThemePalette.uiFont(14.5))
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(secondary)
                 }
             }
         }
-        .tint(accent)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-    }
-}
-
-@MainActor
-private final class WallpaperThumbCache {
-    static let shared = WallpaperThumbCache()
-    private let cache = NSCache<NSString, UIImage>()
-
-    func cached(_ name: String) -> UIImage? {
-        cache.object(forKey: name as NSString)
     }
 
-    func store(_ image: UIImage, for name: String) {
-        cache.setObject(image, forKey: name as NSString)
-    }
-}
+    // MARK: - Deck 4: Layout, Comic Dimmer & Gestures
 
-private struct WallpaperThumbView: View {
-    let assetName: String
-    @State private var thumb: UIImage?
+    private var layoutDeck: some View {
+        VStack(spacing: 14) {
+            studioCard(title: L10n.t("ГЛАВНАЯ И ПАНЕЛЬ", "START PAGE & BAR")) {
+                HStack {
+                    Text(L10n.t("Колонок в ряду", "Grid columns"))
+                        .font(ThemePalette.uiFont(14.5))
+                    Spacer()
+                    Picker("", selection: $settings.favoriteColumns) {
+                        Text("3").tag(3)
+                        Text("4").tag(4)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 120)
+                }
+                Divider().overlay(hairline)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L10n.t("Форма иконок", "Icon shape"))
+                        .font(ThemePalette.uiFont(13.5))
+                        .foregroundStyle(secondary)
+                    Picker("", selection: $settings.favoriteIconShape) {
+                        ForEach(FavoriteIconShape.allCases) { sh in
+                            Text(sh.title).tag(sh)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Divider().overlay(hairline)
+                studioSlider(
+                    label: L10n.t("Размер плиток", "Tile scale"),
+                    value: $settings.favoriteIconScale,
+                    range: 0.85...1.15,
+                    step: 0.05,
+                    formatted: "\(Int((settings.favoriteIconScale * 100).rounded()))%"
+                )
+                Divider().overlay(hairline)
+                Picker(L10n.t("Размер нижней панели", "Bottom bar size"), selection: $settings.bottomBarSize) {
+                    ForEach(BottomBarSize.allCases) { sz in
+                        Text(sz.title).tag(sz)
+                    }
+                }
+                Divider().overlay(hairline)
+                Toggle(L10n.t("Подписи иконок", "Icon labels"), isOn: $settings.showFavoriteLabels)
+                    .font(ThemePalette.uiFont(14.5)).tint(accent)
+                Toggle(L10n.t("Заголовок по центру", "Centered header"), isOn: $settings.homeHeaderCentered)
+                    .font(ThemePalette.uiFont(14.5)).tint(accent)
+                Toggle(L10n.t("Кнопка «+ Добавить»", "Show Add tile"), isOn: $settings.showAddFavoriteTile)
+                    .font(ThemePalette.uiFont(14.5)).tint(accent)
+            }
 
-    var body: some View {
-        Group {
-            if let img = thumb ?? WallpaperThumbCache.shared.cached(assetName) {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Color.white.opacity(0.06)
+            studioCard(title: L10n.t("ЧТЕНИЕ И ЭКРАН", "READING & DISPLAY")) {
+                studioSlider(
+                    label: L10n.t("Затемнение OLED", "OLED dimmer"),
+                    value: $settings.comicBrightnessDimmer,
+                    range: 0...0.75,
+                    step: 0.05,
+                    formatted: "\(Int((settings.comicBrightnessDimmer * 100).rounded()))%"
+                )
+                Divider().overlay(hairline)
+                Toggle(L10n.t("Перелистывать нажатием по краю фото", "Tap image edges to turn page"), isOn: $settings.comicTapTurnPages)
+                    .font(ThemePalette.uiFont(14.5)).tint(accent)
+            }
+
+            studioCard(title: L10n.t("ОТКЛИК И ЖЕСТЫ", "HAPTICS & GESTURES")) {
+                Picker(L10n.t("Тактильный отклик", "Haptics"), selection: $settings.hapticsStrength) {
+                    ForEach(HapticsStrength.allCases) { hs in
+                        Text(hs.title).tag(hs)
+                    }
+                }
+                Divider().overlay(hairline)
+                Toggle(L10n.t("Звуки интерфейса", "UI sounds"), isOn: $settings.uiSoundEnabled)
+                    .font(ThemePalette.uiFont(14.5)).tint(accent)
+                Toggle(L10n.t("Уменьшить движение", "Reduce motion"), isOn: $settings.reducedMotionOverride)
+                    .font(ThemePalette.uiFont(14.5)).tint(accent)
+                Divider().overlay(hairline)
+                Toggle(L10n.t("Свайп по панели меняет вкладки", "Swipe bar switches tabs"), isOn: $settings.swipeBarSwitchesTabs)
+                    .font(ThemePalette.uiFont(14.5)).tint(accent)
+                Toggle(L10n.t("Свайп от края Назад / Вперёд", "Edge swipe Back / Forward"), isOn: $settings.edgeSwipeNavigation)
+                    .font(ThemePalette.uiFont(14.5)).tint(accent)
+                Toggle(L10n.t("Встряхнуть — экстренно скрыть", "Shake to panic-hide"), isOn: $settings.panicShakeEnabled)
+                    .font(ThemePalette.uiFont(14.5)).tint(accent)
+                Toggle(L10n.t("Двойной тап — новая вкладка", "Double tap for action"), isOn: $settings.doubleTapPanicAction)
+                    .font(ThemePalette.uiFont(14.5)).tint(accent)
             }
         }
-        .task(id: assetName) {
-            if let cached = WallpaperThumbCache.shared.cached(assetName) {
-                thumb = cached
-                return
-            }
-            let name = assetName
-            let generated: UIImage? = await Task.detached(priority: .userInitiated) {
-                guard let full = UIImage(named: name) else { return nil }
-                return full.preparingThumbnail(of: CGSize(width: 300, height: 420)) ?? full
-            }.value
-            if let generated {
-                WallpaperThumbCache.shared.store(generated, for: name)
-                thumb = generated
-            }
+    }
+
+    // MARK: - Helpers
+
+    private func themeMiniCanvas(_ mode: AppThemeMode) -> Color {
+        switch mode {
+        case .light: return Color(hex: "F2F2F7")
+        case .dark: return Color(hex: "1C1C22")
+        case .oled: return Color.black
         }
     }
-}
 
-private struct FastCardPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.72 : 1.0)
-            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+    private func studioCard<Content: View>(title: String, trailing: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(secondary)
+                    .tracking(0.6)
+                Spacer()
+                if let trailing {
+                    Text(trailing)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
+            }
+            content()
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(surface))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(hairline, lineWidth: 0.7))
+    }
+
+    private func studioSlider(label: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double, formatted: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(label)
+                    .font(ThemePalette.uiFont(14.5))
+                    .foregroundStyle(primary)
+                Spacer()
+                Text(formatted)
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(accent)
+            }
+            Slider(value: value, in: range, step: step)
+                .tint(accent)
+        }
     }
 }

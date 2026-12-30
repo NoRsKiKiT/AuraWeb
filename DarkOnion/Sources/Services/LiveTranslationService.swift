@@ -1,24 +1,27 @@
 import Foundation
+import NaturalLanguage
 
-/// High-speed Chrome-protocol batch translator (`translate_a/t?client=dict-chrome-ex`):
-/// maps every input string 1-to-1 as a JSON array with zero delimiter mangling,
-/// keep-alive HTTP/2 sessions, and parallel chunk workers for fast translation.
+/// High-accuracy batch translator combining:
+/// - On-device Apple Neural Engine Translation (when language pack installed)
+/// - Whole-batch NaturalLanguage source detection so short lines inherit page/comic language
+/// - ALL-CAPS comic lettering normalization to sentence case for dramatically better MT fluency
+/// - Parallel Chrome-protocol JSON batching + GTX / MyMemory fallbacks with Latin-leak retry
 actor LiveTranslationService {
     static let shared = LiveTranslationService()
 
     private var cache: [String: String] = [:]
     private let fastSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 3.2
-        cfg.timeoutIntervalForResource = 5.5
+        cfg.timeoutIntervalForRequest = 3.6
+        cfg.timeoutIntervalForResource = 6.0
         cfg.httpMaximumConnectionsPerHost = 10
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg)
     }()
     private let directSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 8.5
-        cfg.timeoutIntervalForResource = 14.0
+        cfg.timeoutIntervalForRequest = 9.0
+        cfg.timeoutIntervalForResource = 15.0
         cfg.httpMaximumConnectionsPerHost = 8
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg)
@@ -26,9 +29,14 @@ actor LiveTranslationService {
     private var cachedTorGen: UUID?
     private var cachedTorSession: URLSession?
 
-    func translateBatch(_ texts: [String], target: String = "ru", useTor: Bool = false, accurate: Bool = true) async -> [String] {
+    func translateBatch(
+        _ texts: [String],
+        target: String = "ru",
+        sourceHint: String? = nil,
+        useTor: Bool = false,
+        accurate: Bool = true
+    ) async -> [String] {
         guard !texts.isEmpty else { return [] }
-        // Hard-bound input batch size to prevent abusive page payloads
         let cappedTexts = texts.count > 200 ? Array(texts.prefix(200)) : texts
         var output = cappedTexts
         var uniqueToIndices: [String: [Int]] = [:]
@@ -38,7 +46,7 @@ actor LiveTranslationService {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, shouldTranslate(trimmed, target: target) else { continue }
             let key = "\(target)|\(accurate ? "a" : "f")|\(trimmed)"
-            if let hit = cache[key] ?? cache["\(target)|\(trimmed)"] {
+            if let hit = cache[key] {
                 output[i] = Self.applyOriginalPadding(from: raw, translated: hit)
             } else {
                 if uniqueToIndices[trimmed] == nil {
@@ -52,20 +60,36 @@ actor LiveTranslationService {
 
         guard !uniqueOrder.isEmpty else { return output }
 
-        // Accurate mode prefers Apple's on-device Neural Engine Translation framework (exact Safari engine) when installed
-        if accurate && !useTor, let nativeTranslated = await AppleTranslationBridge.shared.translateIfInstalled(uniqueOrder, target: target),
+        // Detect batch-level source language once in <1ms so short bubbles ("Color", "Espera") translate accurately
+        let detectedBatchSource = Self.detectSourceLanguage(hint: sourceHint, texts: uniqueOrder)
+        let normalizedOrder = uniqueOrder.map { Self.normalizeComicCase($0) }
+        var origByNormalizedIndex: [String] = uniqueOrder
+
+        // Prefer Apple's native on-device Neural Engine Translation framework when language pack is installed
+        if accurate && !useTor,
+           let nativeTranslated = await AppleTranslationBridge.shared.translateIfInstalled(
+               normalizedOrder,
+               sourceHint: detectedBatchSource == "auto" ? nil : detectedBatchSource,
+               target: target
+           ),
            nativeTranslated.count == uniqueOrder.count {
-            for (idx, orig) in uniqueOrder.enumerated() {
+            var remainingIndices: [Int] = []
+            for idx in 0..<uniqueOrder.count {
                 let clean = nativeTranslated[idx].trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !clean.isEmpty else { continue }
-                cache["\(target)|a|\(orig)"] = clean
-                if let indices = uniqueToIndices[orig] {
-                    for outIdx in indices {
-                        output[outIdx] = Self.applyOriginalPadding(from: cappedTexts[outIdx], translated: clean)
+                let orig = origByNormalizedIndex[idx]
+                if !clean.isEmpty && !Self.looksUntranslated(original: orig, candidate: clean, target: target) {
+                    cache["\(target)|a|\(orig)"] = clean
+                    if let outIndices = uniqueToIndices[orig] {
+                        for outIdx in outIndices {
+                            output[outIdx] = Self.applyOriginalPadding(from: cappedTexts[outIdx], translated: clean)
+                        }
                     }
+                } else {
+                    remainingIndices.append(idx)
                 }
             }
-            return output
+            if remainingIndices.isEmpty { return output }
+            origByNormalizedIndex = remainingIndices.map { uniqueOrder[$0] }
         }
 
         // Fail closed if Kill-Switch forbids clearnet fallback while Tor proxy isn't active
@@ -77,11 +101,12 @@ actor LiveTranslationService {
         let session = await activeSession(useTor: useTor, accurate: accurate)
         guard let session else { return output }
 
+        let sendTexts = origByNormalizedIndex.map { Self.normalizeComicCase($0) }
         let chunks = Self.buildChunks(
-            indices: Array(0..<uniqueOrder.count),
-            texts: uniqueOrder,
-            maxItems: accurate ? 22 : 80,
-            maxChars: accurate ? 2400 : 7000
+            originals: origByNormalizedIndex,
+            sendTexts: sendTexts,
+            maxItems: accurate ? 24 : 80,
+            maxChars: accurate ? 2600 : 7200
         )
         let maxConcurrent = useTor ? (accurate ? 2 : 4) : (accurate ? 6 : 10)
 
@@ -91,7 +116,13 @@ actor LiveTranslationService {
             func launchNext() {
                 guard let chunk = iterator.next() else { return }
                 group.addTask {
-                    await self.translateChunk(chunk, target: target, session: session, accurate: accurate)
+                    await self.translateChunk(
+                        chunk,
+                        sourceLang: detectedBatchSource,
+                        target: target,
+                        session: session,
+                        accurate: accurate
+                    )
                 }
             }
 
@@ -118,6 +149,74 @@ actor LiveTranslationService {
         return output
     }
 
+    // MARK: - Source Detection & Comic Case Normalization
+
+    private static func detectSourceLanguage(hint: String?, texts: [String]) -> String {
+        if let hint, !hint.isEmpty, hint != "auto" {
+            return hint.hasPrefix("zh") ? "zh-CN" : String(hint.prefix(2)).lowercased()
+        }
+        let sample = texts
+            .prefix(28)
+            .map { normalizeComicCase($0) }
+            .joined(separator: " ")
+            .prefix(1400)
+        guard sample.count >= 8 else { return "auto" }
+        let rec = NLLanguageRecognizer()
+        rec.processString(String(sample))
+        guard let lang = rec.dominantLanguage, lang != .undetermined else { return "auto" }
+        let hyp = rec.languageHypotheses(withMaximum: 1)
+        let conf = hyp[lang] ?? 0
+        guard conf >= 0.42 else { return "auto" }
+        let raw = lang.rawValue.lowercased()
+        if raw.hasPrefix("zh") { return "zh-CN" }
+        if let base = raw.split(separator: "-").first, base.count == 2 {
+            return String(base)
+        }
+        return "auto"
+    }
+
+    /// Converts SHOUTING ALL-CAPS comic text ("SOLO UN DÍA, TE VAS") to natural Sentence case
+    /// so neural translators recognize grammar and vocabulary instead of treating words as acronyms.
+    private static func normalizeComicCase(_ input: String) -> String {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let letters = trimmed.unicodeScalars.filter { CharacterSet.letters.contains($0) }
+        guard letters.count >= 5 else { return trimmed }
+        let upperCount = letters.filter { CharacterSet.uppercaseLetters.contains($0) }.count
+        guard Double(upperCount) / Double(letters.count) >= 0.80 else { return trimmed }
+
+        let lowered = trimmed.lowercased()
+        var result = ""
+        var capitalizeNext = true
+        for ch in lowered {
+            if capitalizeNext && ch.isLetter {
+                result.append(contentsOf: String(ch).uppercased())
+                capitalizeNext = false
+            } else {
+                result.append(ch)
+                if ch == "." || ch == "!" || ch == "?" || ch == "\n" {
+                    capitalizeNext = true
+                }
+            }
+        }
+        return result
+    }
+
+    private static func looksUntranslated(original: String, candidate: String, target: String) -> Bool {
+        let origTrim = original.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candTrim = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        if candTrim.isEmpty { return true }
+        let unchanged = candTrim.lowercased() == origTrim.lowercased()
+        if target == "ru" || target == "uk" {
+            if origTrim.count > 4 && unchanged { return true }
+            let letters = candTrim.unicodeScalars.filter { CharacterSet.letters.contains($0) }
+            if letters.count >= 6 {
+                let latin = letters.filter { (0x0041...0x024F).contains($0.value) }.count
+                if Double(latin) / Double(letters.count) > 0.72 { return true }
+            }
+        }
+        return false
+    }
+
     private static func applyOriginalPadding(from original: String, translated: String) -> String {
         let leadCount = original.prefix(while: { $0.isWhitespace || $0.isNewline }).count
         let trailCount = original.reversed().prefix(while: { $0.isWhitespace || $0.isNewline }).count
@@ -128,70 +227,85 @@ actor LiveTranslationService {
     }
 
     private struct TextChunk: Sendable {
-        let indices: [Int]
-        let texts: [String]
+        let originals: [String]
+        let sendTexts: [String]
     }
 
-    private static func buildChunks(indices: [Int], texts: [String], maxItems: Int, maxChars: Int) -> [TextChunk] {
+    private static func buildChunks(originals: [String], sendTexts: [String], maxItems: Int, maxChars: Int) -> [TextChunk] {
         var result: [TextChunk] = []
-        var curIdx: [Int] = []
-        var curTxt: [String] = []
+        var curOrig: [String] = []
+        var curSend: [String] = []
         var curLen = 0
-        for (idx, txt) in zip(indices, texts) {
-            let addLen = txt.utf8.count + 4
-            if !curTxt.isEmpty && (curTxt.count >= maxItems || curLen + addLen > maxChars) {
-                result.append(TextChunk(indices: curIdx, texts: curTxt))
-                curIdx = []
-                curTxt = []
+        for (orig, send) in zip(originals, sendTexts) {
+            let addLen = send.utf8.count + 4
+            if !curSend.isEmpty && (curSend.count >= maxItems || curLen + addLen > maxChars) {
+                result.append(TextChunk(originals: curOrig, sendTexts: curSend))
+                curOrig = []
+                curSend = []
                 curLen = 0
             }
-            curIdx.append(idx)
-            curTxt.append(txt)
+            curOrig.append(orig)
+            curSend.append(send)
             curLen += addLen
         }
-        if !curTxt.isEmpty {
-            result.append(TextChunk(indices: curIdx, texts: curTxt))
+        if !curSend.isEmpty {
+            result.append(TextChunk(originals: curOrig, sendTexts: curSend))
         }
         return result
     }
 
-    private func translateChunk(_ chunk: TextChunk, target: String, session: URLSession, accurate: Bool) async -> [(String, String)] {
-        // Primary: Chrome-ex exact JSON array endpoint (zero delimiter corruption!)
-        if let arr = await fetchChromeExBatch(texts: chunk.texts, target: target, session: session),
-           arr.count == chunk.texts.count {
+    private func translateChunk(
+        _ chunk: TextChunk,
+        sourceLang: String,
+        target: String,
+        session: URLSession,
+        accurate: Bool
+    ) async -> [(String, String)] {
+        if let arr = await fetchChromeExBatch(texts: chunk.sendTexts, source: sourceLang, target: target, session: session),
+           arr.count == chunk.originals.count {
             var out: [(String, String)] = []
-            out.reserveCapacity(chunk.texts.count)
-            var missed: [String] = []
-            for i in 0..<chunk.texts.count {
-                let orig = chunk.texts[i]
+            out.reserveCapacity(chunk.originals.count)
+            var missed: [(String, String)] = []
+            for i in 0..<chunk.originals.count {
+                let orig = chunk.originals[i]
+                let send = chunk.sendTexts[i]
                 let clean = arr[i].trimmingCharacters(in: .whitespacesAndNewlines)
-                let unchanged = clean.lowercased() == orig.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                let looksIncompleteToRu = (target == "ru" || target == "uk") && clean.count > 4 && unchanged
-                if !clean.isEmpty && !looksIncompleteToRu {
+                if !Self.looksUntranslated(original: send, candidate: clean, target: target) {
                     out.append((orig, clean))
                 } else if accurate {
-                    missed.append(orig)
+                    missed.append((orig, send))
                 } else if !clean.isEmpty {
                     out.append((orig, clean))
                 }
             }
             if accurate && !missed.isEmpty {
-                let extras = await fallbackTranslateItems(missed, target: target, session: session, allowMyMemory: true)
+                let extras = await fallbackTranslateItems(missed, source: sourceLang, target: target, session: session, allowMyMemory: true)
                 out.append(contentsOf: extras)
             }
             return out
         }
 
-        return await fallbackTranslateItems(chunk.texts, target: target, session: session, allowMyMemory: accurate)
+        let pairs = Array(zip(chunk.originals, chunk.sendTexts))
+        return await fallbackTranslateItems(pairs, source: sourceLang, target: target, session: session, allowMyMemory: accurate)
     }
 
-    private func fallbackTranslateItems(_ items: [String], target: String, session: URLSession, allowMyMemory: Bool) async -> [(String, String)] {
+    private func fallbackTranslateItems(
+        _ items: [(String, String)],
+        source: String,
+        target: String,
+        session: URLSession,
+        allowMyMemory: Bool
+    ) async -> [(String, String)] {
         await withTaskGroup(of: (String, String)?.self) { group in
-            for orig in items {
+            for (orig, send) in items {
                 group.addTask {
-                    var single = await self.fetchGoogleGtxSingle(text: orig, target: target, session: session)
-                    if single == nil && allowMyMemory {
-                        single = await self.fetchMyMemory(text: orig, target: target, session: session)
+                    var single = await self.fetchGoogleGtxSingle(text: send, source: source, target: target, session: session)
+                    if (single == nil || Self.looksUntranslated(original: send, candidate: single ?? "", target: target)),
+                       source != "auto" {
+                        single = await self.fetchGoogleGtxSingle(text: send, source: "auto", target: target, session: session)
+                    }
+                    if (single == nil || Self.looksUntranslated(original: send, candidate: single ?? "", target: target)) && allowMyMemory {
+                        single = await self.fetchMyMemory(text: send, source: source, target: target, session: session)
                     }
                     guard let clean = single?.trimmingCharacters(in: .whitespacesAndNewlines), !clean.isEmpty else {
                         return nil
@@ -239,8 +353,8 @@ actor LiveTranslationService {
         return created
     }
 
-    private func fetchChromeExBatch(texts: [String], target: String, session: URLSession) async -> [String]? {
-        guard let url = URL(string: "https://translate.googleapis.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=\(target)") else {
+    private func fetchChromeExBatch(texts: [String], source: String, target: String, session: URLSession) async -> [String]? {
+        guard let url = URL(string: "https://translate.googleapis.com/translate_a/t?client=dict-chrome-ex&sl=\(source)&tl=\(target)") else {
             return nil
         }
         var allowed = CharacterSet.alphanumerics
@@ -278,8 +392,8 @@ actor LiveTranslationService {
         }
     }
 
-    private func fetchGoogleGtxSingle(text: String, target: String, session: URLSession) async -> String? {
-        guard let url = URL(string: "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=\(target)&dt=t") else {
+    private func fetchGoogleGtxSingle(text: String, source: String, target: String, session: URLSession) async -> String? {
+        guard let url = URL(string: "https://translate.googleapis.com/translate_a/single?client=gtx&sl=\(source)&tl=\(target)&dt=t") else {
             return nil
         }
         var allowed = CharacterSet.alphanumerics
@@ -304,12 +418,13 @@ actor LiveTranslationService {
         }
     }
 
-    private func fetchMyMemory(text: String, target: String, session: URLSession) async -> String? {
+    private func fetchMyMemory(text: String, source: String, target: String, session: URLSession) async -> String? {
         guard text.count <= 450,
               var comps = URLComponents(string: "https://api.mymemory.translated.net/get") else { return nil }
+        let srcPair = (source == "auto" || source.isEmpty) ? "autodetect" : source
         comps.queryItems = [
             URLQueryItem(name: "q", value: text),
-            URLQueryItem(name: "langpair", value: "autodetect|\(target)")
+            URLQueryItem(name: "langpair", value: "\(srcPair)|\(target)")
         ]
         guard let url = comps.url else { return nil }
         do {

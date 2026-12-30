@@ -309,28 +309,36 @@ enum ImageOCRService {
                     let ocrCG = useAccurate ? Self.preprocessForAccurateOCR(baseCG) : baseCG
                     let sampler = PixelColorSampler(cgImage: baseCG)
 
-                    func runPass(languages: [String], level: VNRequestTextRecognitionLevel, autoLang: Bool) -> [OCRTextBlock] {
+                    func runPass(languages: [String], level: VNRequestTextRecognitionLevel, autoLang: Bool) -> ([OCRTextBlock], Double) {
                         var captured: [OCRTextBlock] = []
+                        var totalWeightedScore = 0.0
                         let request = VNRecognizeTextRequest { req, _ in
                             let observations = (req.results as? [VNRecognizedTextObservation]) ?? []
                             guard !observations.isEmpty else { return }
-                            let rawBlocks = observations.compactMap { obs -> OCRTextBlock? in
+                            var rawEntries: [(block: OCRTextBlock, confidence: Float)] = []
+                            for obs in observations {
                                 guard let best = obs.topCandidates(1).first,
-                                      best.confidence >= minConfidence else { return nil }
+                                      best.confidence >= minConfidence else { continue }
                                 let text = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard Self.isMeaningfulDialogue(text) else { return nil }
+                                guard Self.isMeaningfulDialogue(text) else { continue }
                                 let colors = sampler?.sampleBubbleColors(boundingBox: obs.boundingBox) ?? ("#FFFFFF", "#111111", false)
-                                return OCRTextBlock(
-                                    text: text,
-                                    boundingBox: obs.boundingBox,
-                                    bgHex: colors.0,
-                                    fgHex: colors.1,
-                                    isFloatingText: colors.2,
-                                    avgLineHeight: obs.boundingBox.height,
-                                    lineCount: 1
-                                )
+                                let letterCount = text.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
+                                totalWeightedScore += Double(best.confidence) * Double(max(1, letterCount))
+                                rawEntries.append((
+                                    OCRTextBlock(
+                                        text: text,
+                                        boundingBox: obs.boundingBox,
+                                        bgHex: colors.0,
+                                        fgHex: colors.1,
+                                        isFloatingText: colors.2,
+                                        avgLineHeight: obs.boundingBox.height,
+                                        lineCount: 1
+                                    ),
+                                    best.confidence
+                                ))
                             }
-                            captured = Self.mergeComicBubbles(rawBlocks)
+                            let deduped = Self.dedupeRawBlocks(rawEntries)
+                            captured = Self.mergeComicBubbles(deduped)
                         }
                         request.recognitionLevel = level
                         request.usesLanguageCorrection = useAccurate
@@ -343,35 +351,49 @@ enum ImageOCRService {
                         }
                         let handler = VNImageRequestHandler(cgImage: ocrCG, options: [:])
                         try? handler.perform([request])
-                        return captured
+                        return (captured, totalWeightedScore)
                     }
 
                     if sourceLanguageRaw != "auto" && !sourceLanguageRaw.isEmpty {
-                        finish(runPass(languages: [sourceLanguageRaw], level: targetLevel, autoLang: false))
+                        finish(runPass(languages: [sourceLanguageRaw], level: targetLevel, autoLang: false).0)
                         return
                     }
 
                     if useAccurate {
-                        // Include Romance/Germanic languages alongside EN/CJK/RU so Spanish/French/German comics read accurately
-                        let mixed = runPass(
-                            languages: ["en-US", "es-ES", "fr-FR", "de-DE", "pt-BR", "it-IT", "ja-JP", "ko-KR", "zh-Hans", "ru-RU"],
+                        // Stage 1: Clean Latin-only pass so Cyrillic/CJK never pollute Spanish/English/French comic lettering
+                        let latinResult = runPass(
+                            languages: ["en-US", "es-ES", "fr-FR", "de-DE", "pt-BR", "it-IT"],
                             level: .accurate,
                             autoLang: true
                         )
-                        finish(mixed)
+                        let latinLetters = latinResult.0.reduce(0) { acc, blk in
+                            acc + blk.text.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
+                        }
+                        let latinAvgConf = latinLetters > 0 ? (latinResult.1 / Double(latinLetters)) : 0
+                        if latinLetters >= 12 && latinAvgConf >= 0.58 {
+                            finish(latinResult.0)
+                            return
+                        }
+                        // Stage 2: Check CJK / Cyrillic only when Latin result is sparse or low-confidence
+                        let cjkCyrResult = runPass(
+                            languages: ["ja-JP", "ko-KR", "zh-Hans", "ru-RU"],
+                            level: .accurate,
+                            autoLang: true
+                        )
+                        finish(cjkCyrResult.1 > latinResult.1 * 1.08 ? cjkCyrResult.0 : latinResult.0)
                         return
                     }
 
-                    let latinBlocks = runPass(languages: ["en-US", "es-ES"], level: .fast, autoLang: false)
-                    let totalLatinLetters = latinBlocks.reduce(0) { acc, blk in
+                    let fastLatin = runPass(languages: ["en-US", "es-ES", "fr-FR"], level: .fast, autoLang: false)
+                    let totalLatinLetters = fastLatin.0.reduce(0) { acc, blk in
                         acc + blk.text.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
                     }
                     if totalLatinLetters >= 4 {
-                        finish(latinBlocks)
+                        finish(fastLatin.0)
                         return
                     }
                     let extraBlocks = runPass(languages: ["ja-JP", "ko-KR", "zh-Hans", "ru-RU"], level: .accurate, autoLang: false)
-                    finish(extraBlocks.isEmpty ? latinBlocks : extraBlocks)
+                    finish(extraBlocks.0.isEmpty ? fastLatin.0 : extraBlocks.0)
                 }
             }
         }
@@ -380,10 +402,45 @@ enum ImageOCRService {
     private static func isMeaningfulDialogue(_ text: String) -> Bool {
         let letters = text.unicodeScalars.filter { CharacterSet.letters.contains($0) }
         guard letters.count >= 2 else { return false }
-        // Skip pure @handle / URL watermarks so credits don't get mangled
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("http") || trimmed.hasPrefix("www.") { return false }
         return true
+    }
+
+    private static func dedupeRawBlocks(_ entries: [(block: OCRTextBlock, confidence: Float)]) -> [OCRTextBlock] {
+        guard entries.count > 1 else { return entries.map(\.block) }
+        // Keep longer / higher-confidence observation when two boxes overlap heavily (prevents duplicate badges)
+        let sorted = entries.sorted { a, b in
+            let scoreA = Double(a.confidence) * Double(max(1, a.block.text.count))
+            let scoreB = Double(b.confidence) * Double(max(1, b.block.text.count))
+            return scoreA > scoreB
+        }
+        var kept: [OCRTextBlock] = []
+        for entry in sorted {
+            let bb = entry.block.boundingBox
+            let area = max(0.00001, bb.width * bb.height)
+            let isDup = kept.contains { existing in
+                let eb = existing.boundingBox
+                let ix = max(0, min(bb.maxX, eb.maxX) - max(bb.minX, eb.minX))
+                let iy = max(0, min(bb.maxY, eb.maxY) - max(bb.minY, eb.minY))
+                let inter = ix * iy
+                guard inter > 0 else { return false }
+                let minArea = max(0.00001, min(area, eb.width * eb.height))
+                if inter / minArea >= 0.48 { return true }
+                // Same horizontal line + partial overlap with substring duplicate ("COLOR OFEL" vs "COLOR")
+                let yOverlap = iy / max(0.005, min(bb.height, eb.height))
+                if yOverlap >= 0.55 && inter / minArea >= 0.22 {
+                    let normNew = entry.block.text.lowercased()
+                    let normOld = existing.text.lowercased()
+                    if normOld.contains(normNew) || normNew.contains(normOld) { return true }
+                }
+                return false
+            }
+            if !isDup {
+                kept.append(entry.block)
+            }
+        }
+        return kept
     }
 
     private static func hexLuminance(_ hex: String) -> Double {
@@ -411,23 +468,22 @@ enum ImageOCRService {
             for idx in groups.indices {
                 guard let last = groups[idx].last else { continue }
                 let lb = last.boundingBox
-                // Never merge floating title art with uniform speech bubbles or dramatically different font sizes
                 if block.isFloatingText != last.isFloatingText { continue }
                 let heightRatio = max(bb.height, lb.height) / max(0.005, min(bb.height, lb.height))
-                if heightRatio > 1.85 { continue }
+                if heightRatio > 1.95 { continue }
 
                 let avgH = max(0.012, (bb.height + lb.height) * 0.5)
                 let verticalGap = lb.minY - bb.maxY
                 let xOverlap = min(bb.maxX, lb.maxX) - max(bb.minX, lb.minX)
                 let minW = max(0.01, min(bb.width, lb.width))
                 let centerDelta = abs(bb.midX - lb.midX)
-                let maxCenterDelta = max(bb.width, lb.width) * 0.36
-                let sameTone = abs(lum - hexLuminance(last.bgHex)) < 0.18
+                let maxCenterDelta = max(bb.width, lb.width) * 0.42
+                let sameTone = abs(lum - hexLuminance(last.bgHex)) < 0.22
 
                 if sameTone &&
-                    verticalGap >= -avgH * 0.38 &&
-                    verticalGap <= avgH * 0.92 &&
-                    (xOverlap / minW >= 0.30 || centerDelta <= maxCenterDelta) {
+                    verticalGap >= -avgH * 0.42 &&
+                    verticalGap <= avgH * 1.05 &&
+                    (xOverlap / minW >= 0.25 || centerDelta <= maxCenterDelta) {
                     groups[idx].append(block)
                     placed = true
                     break
@@ -440,7 +496,12 @@ enum ImageOCRService {
 
         return groups.map { group in
             guard group.count > 1 else { return group[0] }
-            let ordered = group.sorted { $0.boundingBox.maxY > $1.boundingBox.maxY }
+            let ordered = group.sorted {
+                if abs($0.boundingBox.maxY - $1.boundingBox.maxY) > ($0.boundingBox.height * 0.45) {
+                    return $0.boundingBox.maxY > $1.boundingBox.maxY
+                }
+                return $0.boundingBox.minX < $1.boundingBox.minX
+            }
             var mergedText = ""
             var unionBox = ordered[0].boundingBox
             for item in ordered {
@@ -457,12 +518,25 @@ enum ImageOCRService {
             }
             let heights = ordered.map { $0.boundingBox.height }.sorted()
             let medianH = heights[heights.count / 2]
+            // Vote bubble color across ALL lines (prevents one edge line near an ink border from turning the bubble black)
+            let whiteVotes = ordered.filter { !$0.isFloatingText && $0.bgHex.uppercased() == "#FFFFFF" }.count
+            let chosenBG: String
+            let chosenFG: String
+            if whiteVotes * 2 >= ordered.count {
+                chosenBG = "#FFFFFF"
+                chosenFG = "#111111"
+            } else {
+                let byLum = ordered.sorted { hexLuminance($0.bgHex) < hexLuminance($1.bgHex) }
+                let mid = byLum[byLum.count / 2]
+                chosenBG = mid.bgHex
+                chosenFG = mid.fgHex
+            }
             return OCRTextBlock(
                 text: mergedText,
                 boundingBox: unionBox,
-                bgHex: ordered[0].bgHex,
-                fgHex: ordered[0].fgHex,
-                isFloatingText: ordered.contains(where: \.isFloatingText),
+                bgHex: chosenBG,
+                fgHex: chosenFG,
+                isFloatingText: ordered.allSatisfy(\.isFloatingText),
                 avgLineHeight: medianH,
                 lineCount: ordered.count
             )
@@ -475,7 +549,7 @@ enum ImageOCRService {
         private var bytes: [UInt8]
 
         init?(cgImage: CGImage) {
-            let maxSide = 360
+            let maxSide = 400
             let scale = min(1.0, Double(maxSide) / Double(max(cgImage.width, cgImage.height)))
             let w = max(16, Int(Double(cgImage.width) * scale))
             let h = max(16, Int(Double(cgImage.height) * scale))
@@ -502,67 +576,78 @@ enum ImageOCRService {
         }
 
         func sampleBubbleColors(boundingBox b: CGRect) -> (String, String, Bool) {
-            // Sample perimeter just inside/around text region to determine whether it's a uniform speech bubble or textured art
-            let minX = max(0, Int((b.minX - 0.006) * CGFloat(width)))
-            let maxX = min(width - 1, Int((b.maxX + 0.006) * CGFloat(width)))
-            let minY = max(0, Int((1.0 - (b.maxY + 0.006)) * CGFloat(height)))
-            let maxY = min(height - 1, Int((1.0 - (b.minY - 0.006)) * CGFloat(height)))
-            let midX = (minX + maxX) / 2
-            let midY = (minY + maxY) / 2
-            let q1X = (minX + midX) / 2
-            let q3X = (midX + maxX) / 2
-            let q1Y = (minY + midY) / 2
-            let q3Y = (midY + maxY) / 2
-            let points: [(Int, Int)] = [
-                (minX, minY), (q1X, minY), (midX, minY), (q3X, minY), (maxX, minY),
-                (minX, maxY), (q1X, maxY), (midX, maxY), (q3X, maxY), (maxX, maxY),
-                (minX, q1Y), (minX, midY), (minX, q3Y),
-                (maxX, q1Y), (maxX, midY), (maxX, q3Y)
-            ]
+            // Sample interior grid (between glyphs) so tight black comic ink borders never pollute speech bubble color
+            let x0 = max(0, min(width - 1, Int(b.minX * CGFloat(width))))
+            let x1 = max(x0, min(width - 1, Int(b.maxX * CGFloat(width))))
+            let y0 = max(0, min(height - 1, Int((1.0 - b.maxY) * CGFloat(height))))
+            let y1 = max(y0, min(height - 1, Int((1.0 - b.minY) * CGFloat(height))))
+
             var rs: [Double] = [], gs: [Double] = [], bs: [Double] = []
-            for (x, y) in points {
-                let offset = (y * width + x) * 4
-                guard offset + 2 < bytes.count else { continue }
-                rs.append(Double(bytes[offset]))
-                gs.append(Double(bytes[offset + 1]))
-                bs.append(Double(bytes[offset + 2]))
+            var lums: [Double] = [], sats: [Double] = []
+
+            let xSteps = 5
+            let ySteps = 4
+            for iy in 0...ySteps {
+                let fy = Double(iy) / Double(ySteps)
+                let y = y0 + Int(Double(y1 - y0) * fy)
+                for ix in 0...xSteps {
+                    let fx = Double(ix) / Double(xSteps)
+                    let x = x0 + Int(Double(x1 - x0) * fx)
+                    let offset = (y * width + x) * 4
+                    guard offset + 2 < bytes.count else { continue }
+                    let r = Double(bytes[offset])
+                    let g = Double(bytes[offset + 1])
+                    let bl = Double(bytes[offset + 2])
+                    let lum = 0.299 * r + 0.587 * g + 0.114 * bl
+                    let mx = max(r, g, bl)
+                    let mn = min(r, g, bl)
+                    let sat = mx > 0 ? (mx - mn) / mx : 0
+                    rs.append(r); gs.append(g); bs.append(bl)
+                    lums.append(lum); sats.append(sat)
+                }
             }
             guard !rs.isEmpty else { return ("#FFFFFF", "#111111", false) }
+
+            // Measure fraction of clean bright speech-bubble background pixels (ignoring dark text strokes inside box)
+            var brightNeutral = 0
+            var darkNeutral = 0
+            var coloredSamples = 0
+            for i in 0..<rs.count {
+                if lums[i] >= 195 && sats[i] < 0.16 {
+                    brightNeutral += 1
+                } else if lums[i] <= 48 && sats[i] < 0.18 {
+                    darkNeutral += 1
+                } else if sats[i] >= 0.26 {
+                    coloredSamples += 1
+                }
+            }
+            let total = Double(rs.count)
+            if Double(brightNeutral) / total >= 0.34 {
+                // Crisp comic speech bubble white — never grey or black!
+                return ("#FFFFFF", "#111111", false)
+            }
+
+            // Compute median + spread for non-white regions
             let sortedR = rs.sorted(), sortedG = gs.sorted(), sortedB = bs.sorted()
             let rMed = sortedR[sortedR.count / 2]
             let gMed = sortedG[sortedG.count / 2]
             let bMed = sortedB[sortedB.count / 2]
-
-            // Measure RGB spread (MAD) across perimeter: high spread = stylized title over wood/skin/artwork!
             var totalDev = 0.0
             for i in 0..<rs.count {
                 totalDev += abs(rs[i] - rMed) + abs(gs[i] - gMed) + abs(bs[i] - bMed)
             }
-            let meanAbsDev = totalDev / Double(rs.count * 3)
-            let isTexturedArt = meanAbsDev > 28.0
+            let meanAbsDev = totalDev / (total * 3.0)
 
-            let luminance = 0.299 * rMed + 0.587 * gMed + 0.114 * bMed
-            let maxC = max(rMed, gMed, bMed)
-            let minC = min(rMed, gMed, bMed)
-            let sat = maxC > 0 ? (maxC - minC) / maxC : 0
-
-            // Large/outlined titles on colored textured backgrounds should render cleanly as floating pill text, never flat brown boxes
-            let isLargeFloating = isTexturedArt || (sat > 0.26 && luminance > 55 && luminance < 220 && b.height > 0.032)
-
-            if isLargeFloating {
-                return ("rgba(14,14,18,0.82)", "#FFFFFF", true)
+            // Large/textured colored cover art renders as a sleek frosted pill instead of an opaque slab
+            if (Double(coloredSamples) / total >= 0.28) || (meanAbsDev > 34.0 && Double(darkNeutral) / total < 0.65) {
+                return ("rgba(12,12,16,0.78)", "#FFFFFF", true)
             }
-
-            let bgHex: String
-            let fgHex: String
-            if luminance >= 210 && sat < 0.14 {
-                // Crisp comic speech bubble white
-                bgHex = "#FFFFFF"
-                fgHex = "#111111"
-            } else {
-                bgHex = String(format: "#%02X%02X%02X", Int(rMed), Int(gMed), Int(bMed))
-                fgHex = luminance >= 145 ? "#111111" : "#FFFFFF"
+            if Double(darkNeutral) / total >= 0.50 {
+                return ("#121216", "#FFFFFF", false)
             }
+            let lumMed = 0.299 * rMed + 0.587 * gMed + 0.114 * bMed
+            let bgHex = String(format: "#%02X%02X%02X", Int(rMed), Int(gMed), Int(bMed))
+            let fgHex = lumMed >= 140 ? "#111111" : "#FFFFFF"
             return (bgHex, fgHex, false)
         }
     }
