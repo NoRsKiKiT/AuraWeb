@@ -12,11 +12,18 @@ struct SavedCredential: Codable, Identifiable, Equatable {
     var updatedAt: Date = Date()
 
     var normalizedDomain: String {
-        domain.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripped = domain.trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .replacingOccurrences(of: "^https?://", with: "", options: .regularExpression)
             .replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
-            .components(separatedBy: "/").first ?? domain
+            .components(separatedBy: CharacterSet(charactersIn: "/?#")).first ?? domain
+        if stripped.hasPrefix("[") {
+            return stripped
+        }
+        if let colonIdx = stripped.lastIndex(of: ":"), stripped[stripped.index(after: colonIdx)...].allSatisfy(\.isNumber) {
+            return String(stripped[..<colonIdx])
+        }
+        return stripped
     }
 }
 
@@ -103,7 +110,13 @@ final class PasswordManagerService: ObservableObject {
         return true
     }
 
+    private var isUnlocking = false
+
     func unlock(reason: String? = nil) async -> Bool {
+        guard !isUnlocking else { return false }
+        isUnlocking = true
+        defer { isUnlocking = false }
+
         let context = LAContext()
         context.localizedCancelTitle = L10n.t("Отмена", "Cancel")
         context.localizedFallbackTitle = L10n.t("Код-пароль", "Passcode")
@@ -120,7 +133,12 @@ final class PasswordManagerService: ObservableObject {
         do {
             let ok = try await context.evaluatePolicy(policy, localizedReason: prompt)
             if ok {
-                credentials = loadFromKeychain()
+                guard let loaded = loadFromKeychain() else {
+                    lastError = L10n.t("Не удалось расшифровать хранилище паролей — повторите попытку.", "Could not decrypt password vault — try again.")
+                    Haptics.error()
+                    return false
+                }
+                credentials = loaded
                 isUnlocked = true
                 lastError = nil
                 Haptics.success()
@@ -165,14 +183,13 @@ final class PasswordManagerService: ObservableObject {
         } else {
             credentials.insert(item, at: 0)
         }
-        saveToKeychain()
-        Haptics.success()
+        if saveToKeychain() { Haptics.success() }
     }
 
     func delete(_ credential: SavedCredential) {
         guard isUnlocked else { return }
         credentials.removeAll { $0.id == credential.id }
-        saveToKeychain()
+        _ = saveToKeychain()
         Haptics.light()
     }
 
@@ -203,6 +220,11 @@ final class PasswordManagerService: ObservableObject {
                 let sArr = Array(symbols)
                 out[1] = sArr[randomIndex(upperBound: sArr.count)]
             }
+            // Fisher-Yates shuffle so digits/symbols aren't always at indices 0 and 1
+            for i in stride(from: out.count - 1, through: 1, by: -1) {
+                let j = randomIndex(upperBound: i + 1)
+                if i != j { out.swapAt(i, j) }
+            }
         }
         return String(out)
     }
@@ -212,7 +234,10 @@ final class PasswordManagerService: ObservableObject {
         let limit = UInt8.max - (UInt8.max % UInt8(upperBound))
         var byte: UInt8 = 0
         repeat {
-            _ = SecRandomCopyBytes(kSecRandomDefault, 1, &byte)
+            let status = SecRandomCopyBytes(kSecRandomDefault, 1, &byte)
+            if status != errSecSuccess {
+                return Int(UInt8.random(in: 0..<UInt8(upperBound)))
+            }
         } while byte >= limit
         return Int(byte) % upperBound
     }
@@ -225,9 +250,11 @@ final class PasswordManagerService: ObservableObject {
         }
         var lines = ["name,url,username,password,note"]
         for c in credentials {
-            let url = c.normalizedDomain.hasPrefix("http") ? c.normalizedDomain : "https://\(c.normalizedDomain)"
+            let dom = c.normalizedDomain
+            let scheme = dom.hasSuffix(".onion") ? "http://" : "https://"
+            let url = dom.hasPrefix("http") ? dom : "\(scheme)\(dom)"
             lines.append([
-                csvEscape(c.normalizedDomain),
+                csvEscape(dom),
                 csvEscape(url),
                 csvEscape(c.username),
                 csvEscape(c.password),
@@ -337,18 +364,24 @@ final class PasswordManagerService: ObservableObject {
         return score < 3
     }
 
-    private func loadFromKeychain() -> [SavedCredential] {
-        guard let sealed = KeychainVault.loadData(account: keychainAccount),
+    private func loadFromKeychain() -> [SavedCredential]? {
+        let res = KeychainVault.loadDataWithStatus(account: keychainAccount)
+        if res.status == errSecItemNotFound {
+            return []
+        }
+        guard res.status == errSecSuccess,
+              let sealed = res.data,
               let plain = SecureCryptoBox.open(sealed),
               let decoded = try? JSONDecoder().decode([SavedCredential].self, from: plain) else {
-            return []
+            return nil
         }
         return decoded
     }
 
-    private func saveToKeychain() {
+    @discardableResult
+    private func saveToKeychain() -> Bool {
         guard let plain = try? JSONEncoder().encode(credentials),
-              let sealed = SecureCryptoBox.seal(plain) else { return }
-        _ = KeychainVault.saveData(sealed, account: keychainAccount)
+              let sealed = SecureCryptoBox.seal(plain) else { return false }
+        return KeychainVault.saveData(sealed, account: keychainAccount)
     }
 }

@@ -228,6 +228,7 @@ struct BottomLiquidBar: View {
 
                     Button {
                         Haptics.selection()
+                        store.showShieldMenu = false
                         store.addressInput = store.activeTab?.urlString ?? ""
                         withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: settings.reducedMotionOverride ? 0.12 : 0.28)) {
                             store.isEditingAddress = true
@@ -353,7 +354,7 @@ struct BottomLiquidBar: View {
                         .font(.system(size: collapsed ? 16 : (metrics.isCompact ? 17 : 18.5), weight: .medium))
                         .foregroundStyle(iconTint.opacity(0.94))
                     if realTabCount > 0 {
-                        Text(realTabCount > 99 ? "99" : "\(realTabCount)")
+                        Text(realTabCount > 99 ? "99+" : "\(realTabCount)")
                             .font(.system(size: 9.5, weight: .bold, design: .rounded))
                             .foregroundStyle(isLight ? .white : .black)
                             .contentTransition(.numericText())

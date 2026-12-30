@@ -58,19 +58,28 @@ final class VideoDownloadService: NSObject, ObservableObject {
         userAgent: String?,
         useTorProxy: Bool
     ) async -> (variants: [HLSQualityVariant], isDRM: Bool) {
-        let session = makeSession(useTorProxy: useTorProxy)
+        guard let session = try? makeSession(useTorProxy: useTorProxy) else {
+            return ([], false)
+        }
         defer { session.invalidateAndCancel() }
         var req = URLRequest(url: playlistURL)
         req.timeoutInterval = 20
         if let referer, !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
         if let cookieHeader, !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
         if let userAgent, !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
+        guard let scheme = playlistURL.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            return ([], false)
+        }
         guard let (data, resp) = try? await session.data(for: req),
               let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
               let text = String(data: data, encoding: .utf8) else {
             return ([], false)
         }
-        if text.contains("#EXT-X-KEY") && !text.contains("METHOD=NONE") {
+        let hasDRM = text.components(separatedBy: .newlines).contains { line in
+            let t = line.trimmingCharacters(in: .whitespaces)
+            return t.hasPrefix("#EXT-X-KEY") && !t.uppercased().contains("METHOD=NONE")
+        }
+        if hasDRM {
             return ([], true)
         }
         guard text.contains("#EXT-X-STREAM-INF") else {
@@ -171,7 +180,7 @@ final class VideoDownloadService: NSObject, ObservableObject {
                 let resolvedFilename: String
 
                 if isHLS {
-                    let hlsSession = makeSession(useTorProxy: useTorProxy)
+                    let hlsSession = try makeSession(useTorProxy: useTorProxy)
                     defer { hlsSession.invalidateAndCancel() }
                     let result = try await downloadHLS(
                         videoID: video.id,
@@ -253,8 +262,9 @@ final class VideoDownloadService: NSObject, ObservableObject {
                 }
             } catch is CancellationError {
                 try? FileManager.default.removeItem(at: stagingURL)
-                statusByID[video.id] = L10n.t("Отменено", "Cancelled")
-                if let downloadID {
+                let wasPaused = downloadID.flatMap { id in DownloadsManager.shared.items.first(where: { $0.id == id })?.isPaused } ?? false
+                statusByID[video.id] = wasPaused ? L10n.t("Пауза", "Paused") : L10n.t("Отменено", "Cancelled")
+                if let downloadID, !wasPaused {
                     DownloadsManager.shared.markFailed(id: downloadID, message: L10n.t("Отменено", "Cancelled"))
                 }
             } catch {
@@ -320,9 +330,10 @@ final class VideoDownloadService: NSObject, ObservableObject {
         let vidID = item.id.uuidString
         guard !activeVideoIDs.contains(vidID) else { return }
         activeVideoIDs.insert(vidID)
-        Task {
+        let task = Task {
             defer {
                 activeVideoIDs.remove(vidID)
+                activeTasks.removeValue(forKey: vidID)
             }
             do {
                 let bytes = try await downloadDirectNative(
@@ -342,9 +353,11 @@ final class VideoDownloadService: NSObject, ObservableObject {
             } catch is CancellationError {
                 // Paused cleanly — resumeData already saved
             } catch {
+                DownloadsManager.shared.clearResumeData(for: item.id)
                 DownloadsManager.shared.markFailed(id: item.id, message: error.localizedDescription)
             }
         }
+        activeTasks[vidID] = task
     }
 
     private func downloadDirectNative(
@@ -365,7 +378,7 @@ final class VideoDownloadService: NSObject, ObservableObject {
         if let cookieHeader, !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
         if let userAgent, !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
 
-        let cfg = makeSessionConfiguration(useTorProxy: useTorProxy)
+        let cfg = try makeSessionConfiguration(useTorProxy: useTorProxy)
         let delegate = StreamingDownloadDelegate(destination: destination) { [weak self] received, expected, speedBps in
             Task { @MainActor in
                 guard let self else { return }
@@ -430,14 +443,20 @@ final class VideoDownloadService: NSObject, ObservableObject {
         cookieHeader: String?,
         userAgent: String?
     ) async throws -> (fileURL: URL, filename: String, size: Int64) {
+        let playlistHost = playlistURL.host?.lowercased() ?? ""
         func fetchData(_ url: URL, retries: Int = 1) async throws -> Data {
+            guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+                throw NSError(domain: "DarkOnionVideo", code: 2, userInfo: [NSLocalizedDescriptionKey: L10n.t("Недопустимый адрес сегмента", "Invalid segment URL")])
+            }
             var lastError: Error?
             for attempt in 0...retries {
                 do {
                     var req = URLRequest(url: url)
                     req.timeoutInterval = 30
                     if let referer, !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
-                    if let cookieHeader, !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
+                    if let cookieHeader, !cookieHeader.isEmpty, (url.host?.lowercased() ?? "") == playlistHost {
+                        req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+                    }
                     if let userAgent, !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
                     let (data, resp) = try await session.data(for: req)
                     guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
@@ -445,6 +464,8 @@ final class VideoDownloadService: NSObject, ObservableObject {
                     }
                     return data
                 } catch is CancellationError {
+                    throw CancellationError()
+                } catch let urlErr as URLError where urlErr.code == .cancelled {
                     throw CancellationError()
                 } catch {
                     lastError = error
@@ -456,8 +477,15 @@ final class VideoDownloadService: NSObject, ObservableObject {
             throw lastError ?? NSError(domain: "DarkOnionVideo", code: 2, userInfo: [NSLocalizedDescriptionKey: L10n.t("Ошибка сегмента", "Segment failed")])
         }
 
+        func hasEncryptedKey(_ m3u8: String) -> Bool {
+            m3u8.components(separatedBy: .newlines).contains { raw in
+                let t = raw.trimmingCharacters(in: .whitespaces)
+                return t.hasPrefix("#EXT-X-KEY") && !t.uppercased().contains("METHOD=NONE")
+            }
+        }
+
         let rootText = String(data: try await fetchData(playlistURL), encoding: .utf8) ?? ""
-        if rootText.contains("#EXT-X-KEY") && !rootText.contains("METHOD=NONE") {
+        if hasEncryptedKey(rootText) {
             throw NSError(domain: "DarkOnionVideo", code: 3, userInfo: [NSLocalizedDescriptionKey: L10n.t("Поток защищён DRM / шифрованием", "Stream is DRM/key protected")])
         }
 
@@ -493,7 +521,7 @@ final class VideoDownloadService: NSObject, ObservableObject {
             if let bestVariant {
                 mediaURL = bestVariant
                 mediaText = String(data: try await fetchData(bestVariant), encoding: .utf8) ?? ""
-                if mediaText.contains("#EXT-X-KEY") && !mediaText.contains("METHOD=NONE") {
+                if hasEncryptedKey(mediaText) {
                     throw NSError(domain: "DarkOnionVideo", code: 3, userInfo: [NSLocalizedDescriptionKey: L10n.t("Поток защищён DRM / шифрованием", "Stream is DRM/key protected")])
                 }
             }
@@ -560,7 +588,7 @@ final class VideoDownloadService: NSObject, ObservableObject {
             let tsURL = stagingURL.deletingPathExtension().appendingPathExtension("ts")
             let target = saveToFiles ? DownloadsManager.shared.downloadsDirectory.appendingPathComponent(tsName) : tsURL
             try? FileManager.default.removeItem(at: target)
-            try? FileManager.default.moveItem(at: stagingURL, to: target)
+            try FileManager.default.moveItem(at: stagingURL, to: target)
             finalURL = target
             finalName = tsName
         }
@@ -573,16 +601,19 @@ final class VideoDownloadService: NSObject, ObservableObject {
 
     // MARK: - Helpers
 
-    private func makeSessionConfiguration(useTorProxy: Bool) -> URLSessionConfiguration {
+    private func makeSessionConfiguration(useTorProxy: Bool) throws -> URLSessionConfiguration {
         let cfg = URLSessionConfiguration.ephemeral
-        if useTorProxy, let proxy = TorManager.shared.activeProxyConfiguration {
+        if useTorProxy {
+            guard let proxy = TorManager.shared.activeProxyConfiguration else {
+                throw NSError(domain: "DarkOnionVideo", code: 503, userInfo: [NSLocalizedDescriptionKey: L10n.t("Tor не подключён — загрузка остановлена", "Tor is not connected — download blocked")])
+            }
             cfg.proxyConfigurations = [proxy]
         }
         return cfg
     }
 
-    private func makeSession(useTorProxy: Bool) -> URLSession {
-        URLSession(configuration: makeSessionConfiguration(useTorProxy: useTorProxy))
+    private func makeSession(useTorProxy: Bool) throws -> URLSession {
+        URLSession(configuration: try makeSessionConfiguration(useTorProxy: useTorProxy))
     }
 
     private func sanitizeFilename(_ raw: String) -> String {
@@ -611,6 +642,7 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDownloadDeleg
     private var smoothedBps: Double = 0
     private var finalSize: Int64 = 0
     private var pausedByUser = false
+    private var isCancelled = false
     private let lock = NSLock()
 
     init(destination: URL, onProgress: @escaping @Sendable (Int64, Int64, Double) -> Void) {
@@ -621,6 +653,11 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDownloadDeleg
     func start(request: URLRequest, resumeData: Data? = nil, on session: URLSession) async throws -> Int64 {
         try await withCheckedThrowingContinuation { cont in
             lock.lock()
+            if isCancelled {
+                lock.unlock()
+                cont.resume(throwing: CancellationError())
+                return
+            }
             self.continuation = cont
             self.lastSampleTime = Date()
             self.lastSampleBytes = 0
@@ -651,6 +688,7 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDownloadDeleg
 
     func cancelTask() {
         lock.lock()
+        isCancelled = true
         let task = downloadTask
         lock.unlock()
         task?.cancel()

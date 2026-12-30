@@ -10,7 +10,6 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showTorModal = false
-    @State private var showBridgesModal = false
     @State private var showUpdatesSheet = false
     @State private var showDiagnosticsSheet = false
     @State private var showAdvancedGeneral = false
@@ -34,6 +33,7 @@ struct SettingsView: View {
             return tor.currentLatencyMs > 0 ? TorManager.formatLatency(tor.currentLatencyMs) : L10n.t("Вкл", "On")
         }
         if case .connecting(let p, _) = tor.phase { return "\(p)%" }
+        if case .error = tor.phase { return L10n.t("Ошибка", "Error") }
         return "Tor OFF"
     }
 
@@ -256,13 +256,6 @@ struct SettingsView: View {
             .sheet(isPresented: $showTorModal) {
                 TorControlSheet(tor: tor, bridgeStore: bridgeStore, settings: settings, browser: browser)
                     .tint(accent)
-            }
-            .sheet(isPresented: $showBridgesModal) {
-                BridgesView(bridgeStore: bridgeStore, tor: tor, settings: settings)
-                    .tint(accent)
-                    .presentationDetents([.fraction(0.76), .large])
-                    .presentationDragIndicator(.visible)
-                    .presentationCornerRadius(28)
             }
             .sheet(isPresented: $showUpdatesSheet) {
                 GitHubUpdatesSheet(settings: settings, tor: tor, checker: UpdateCheckerService.shared)
@@ -745,6 +738,13 @@ private struct DiagnosticsView: View {
         let iosVer = UIDevice.current.systemVersion
         let vaultCount = VaultMediaStore.shared.items.count
         let isTorOn = tor.phase.isConnected
+        let statusTint: Color = isTorOn ? Color(hex: "34C759") : (tor.phase.isConnecting ? Color(hex: "FF9500") : ( { if case .error = tor.phase { return Color(hex: "FF3B30") }; return accent }() ))
+        let statusLabel: String = {
+            if isTorOn { return L10n.t("Tor подключён", "Tor Connected") }
+            if case .connecting(let p, _) = tor.phase { return L10n.t("Подключение \(p)%", "Connecting \(p)%") }
+            if case .error = tor.phase { return L10n.t("Ошибка Tor", "Tor Error") }
+            return "Tor OFF"
+        }()
 
         return List {
             // Compact Live Status Bar + Inline Actions
@@ -752,16 +752,16 @@ private struct DiagnosticsView: View {
                 HStack(spacing: 12) {
                     ZStack {
                         Circle()
-                            .fill((isTorOn ? Color(hex: "34C759") : accent).opacity(isLight ? 0.14 : 0.22))
+                            .fill(statusTint.opacity(isLight ? 0.14 : 0.22))
                             .frame(width: 40, height: 40)
-                        Image(systemName: isTorOn ? "checkmark.shield.fill" : "shield.lefthalf.filled")
+                        Image(systemName: isTorOn ? "checkmark.shield.fill" : (tor.phase.isConnecting ? "arrow.triangle.2.circlepath" : "shield.lefthalf.filled"))
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(isTorOn ? Color(hex: "34C759") : accent)
+                            .foregroundStyle(statusTint)
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(isTorOn ? L10n.t("Tor подключён", "Tor Connected") : "Tor OFF")
+                            Text(statusLabel)
                                 .font(ThemePalette.uiFont(15.5, weight: .bold))
                                 .foregroundStyle(textPrimary)
                             Text("V 1.0")

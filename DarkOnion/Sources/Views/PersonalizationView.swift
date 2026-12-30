@@ -86,9 +86,13 @@ struct PersonalizationView: View {
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self),
                    let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
-                    let dest = docs.appendingPathComponent("custom_wallpaper.jpg")
-                    try? data.write(to: dest)
+                    let oldPath = settings.customWallpaperPath
+                    let dest = docs.appendingPathComponent("custom_wallpaper_\(UUID().uuidString).jpg")
+                    try? data.write(to: dest, options: [.atomic, .completeFileProtection])
                     await MainActor.run {
+                        if !oldPath.isEmpty && oldPath != dest.path {
+                            try? FileManager.default.removeItem(atPath: oldPath)
+                        }
                         settings.customWallpaperPath = dest.path
                         settings.wallpaper = .customPhoto
                         wpTheme.refresh(
@@ -251,7 +255,7 @@ struct PersonalizationView: View {
                 HStack {
                     Text(L10n.t("ЦВЕТ АКЦЕНТА", "ACCENT COLOR"))
                     Spacer()
-                    Text(settings.accentPalette.title)
+                    Text(settings.autoAccentFromWallpaper ? L10n.t("Авто (обои)", "Auto (wallpaper)") : settings.accentPalette.title)
                         .foregroundStyle(accent)
                 }
             }

@@ -66,7 +66,8 @@ final class DownloadsManager: ObservableObject {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         items[idx].isPaused = true
         speedByID.removeValue(forKey: id)
-        pauseHandlers[id]?()
+        let handler = pauseHandlers.removeValue(forKey: id)
+        handler?()
         save()
     }
 
@@ -127,7 +128,15 @@ final class DownloadsManager: ObservableObject {
 
     func markDone(id: UUID, finalFilename: String? = nil, size: Int64) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
-        if let finalFilename { items[idx].filename = uniqueFilename(preferred: finalFilename) }
+        if let finalFilename {
+            let candidate = (finalFilename as NSString).lastPathComponent
+            let candidatePath = downloadsDirectory.appendingPathComponent(candidate).path
+            if candidate == items[idx].filename || FileManager.default.fileExists(atPath: candidatePath) {
+                items[idx].filename = candidate
+            } else {
+                items[idx].filename = uniqueFilename(preferred: candidate)
+            }
+        }
         items[idx].fileSize = size
         items[idx].totalBytesExpected = max(items[idx].totalBytesExpected, size)
         items[idx].progress = 1.0
@@ -153,24 +162,27 @@ final class DownloadsManager: ObservableObject {
     }
 
     func delete(_ item: DownloadItem) {
-        pauseHandlers[item.id]?()
-        clearControls(id: item.id)
-        clearResumeData(for: item.id)
-        speedByID.removeValue(forKey: item.id)
-        try? FileManager.default.removeItem(at: fileURL(for: item))
+        let pause = pauseHandlers.removeValue(forKey: item.id)
         items.removeAll { $0.id == item.id }
+        clearControls(id: item.id)
+        speedByID.removeValue(forKey: item.id)
+        pause?()
+        clearResumeData(for: item.id)
+        try? FileManager.default.removeItem(at: fileURL(for: item))
         save()
     }
 
     func clearAll() {
-        for item in items {
-            pauseHandlers[item.id]?()
+        let snapshot = items
+        items.removeAll()
+        speedByID.removeAll()
+        for item in snapshot {
+            let pause = pauseHandlers.removeValue(forKey: item.id)
             clearControls(id: item.id)
+            pause?()
             clearResumeData(for: item.id)
             try? FileManager.default.removeItem(at: fileURL(for: item))
         }
-        speedByID.removeAll()
-        items.removeAll()
         save()
     }
 
@@ -207,10 +219,12 @@ final class DownloadsManager: ObservableObject {
         let stem = String(rawStem.prefix(100)).isEmpty ? fallback : String(rawStem.prefix(100))
         let rawExt = ns.pathExtension.lowercased().replacingOccurrences(of: "[^a-z0-9]", with: "", options: .regularExpression)
         let ext = String(rawExt.prefix(12))
+        let activeNames = Set(items.map(\.filename))
         let first = ext.isEmpty ? stem : "\(stem).\(ext)"
         var candidate = first
         var counter = 1
-        while FileManager.default.fileExists(atPath: downloadsDirectory.appendingPathComponent(candidate).path) {
+        while FileManager.default.fileExists(atPath: downloadsDirectory.appendingPathComponent(candidate).path)
+                || activeNames.contains(candidate) {
             candidate = ext.isEmpty ? "\(stem)-\(counter)" : "\(stem)-\(counter).\(ext)"
             counter += 1
         }

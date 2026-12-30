@@ -158,6 +158,9 @@ enum ImageSaveService {
             return nil
         }
         let mime = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        if mime.hasPrefix("text/") || mime.hasPrefix("application/json") || mime.hasPrefix("application/xml") {
+            return nil
+        }
         let urlExt = url.pathExtension.lowercased()
         let ext: String
         if ["jpg", "jpeg", "png", "gif", "webp", "heic", "avif", "bmp", "tif", "tiff"].contains(urlExt) {
@@ -279,6 +282,14 @@ enum ImageOCRService {
         return ciContext.createCGImage(current, from: input.extent) ?? cgImage
     }
 
+    private static let ocrQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "com.darkonion.ocr"
+        q.qualityOfService = .userInitiated
+        q.maxConcurrentOperationCount = 2
+        return q
+    }()
+
     static func recognizeBlocks(from image: UIImage, sourceLanguageRaw: String = "auto", accurate: Bool? = nil) async -> [OCRTextBlock] {
         let useAccurate = accurate ?? true
         let maxDim: CGFloat = useAccurate ? 2400 : 960
@@ -299,7 +310,7 @@ enum ImageOCRService {
                 if should { continuation.resume(returning: value) }
             }
 
-            DispatchQueue.global(qos: .userInitiated).async {
+            ocrQueue.addOperation {
                 autoreleasepool {
                     // Use clean baseCG directly — harsh unsharp masking distorts condensed manga lettering
                     let ocrCG = baseCG
@@ -366,11 +377,11 @@ enum ImageOCRService {
                             acc + blk.text.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
                         }
                         let latinAvgConf = latinLetters > 0 ? (latinResult.1 / Double(latinLetters)) : 0
-                        if latinLetters >= 8 && latinAvgConf >= 0.48 {
+                        if latinLetters >= 12 && latinAvgConf >= 0.62 {
                             finish(latinResult.0)
                             return
                         }
-                        // Stage 2: Check CJK / Cyrillic only when Latin result is sparse or low-confidence
+                        // Stage 2: Check CJK / Cyrillic when Latin result is sparse or moderate-confidence
                         let cjkCyrResult = runPass(
                             languages: ["ja-JP", "ko-KR", "zh-Hans", "ru-RU"],
                             level: .accurate,

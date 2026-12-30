@@ -207,12 +207,14 @@ actor LiveTranslationService {
         if candTrim.isEmpty { return true }
         let unchanged = candTrim.lowercased() == origTrim.lowercased()
         if target == "ru" || target == "uk" {
-            if origTrim.count > 4 && unchanged { return true }
+            if origTrim.count >= 3 && unchanged { return true }
             let letters = candTrim.unicodeScalars.filter { CharacterSet.letters.contains($0) }
             if letters.count >= 6 {
                 let latin = letters.filter { (0x0041...0x024F).contains($0.value) }.count
                 if Double(latin) / Double(letters.count) > 0.55 { return true }
             }
+        } else if origTrim.count >= 6 && unchanged {
+            return true
         }
         return false
     }
@@ -296,16 +298,26 @@ actor LiveTranslationService {
         session: URLSession,
         allowMyMemory: Bool
     ) async -> [(String, String)] {
+        let maxConcurrent = session.configuration.proxyConfigurations.isEmpty ? 4 : 2
+        var out: [(String, String)] = []
         await withTaskGroup(of: (String, String)?.self) { group in
-            for (orig, send) in items {
+            var it = items.makeIterator()
+            func enqueueNext() {
+                guard let (orig, send) = it.next() else { return }
                 group.addTask {
                     var single = await self.fetchGoogleGtxSingle(text: send, source: source, target: target, session: session)
                     if (single == nil || Self.looksUntranslated(original: send, candidate: single ?? "", target: target)),
                        source != "auto" {
-                        single = await self.fetchGoogleGtxSingle(text: send, source: "auto", target: target, session: session)
+                        if let retry = await self.fetchGoogleGtxSingle(text: send, source: "auto", target: target, session: session),
+                           !retry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            single = retry
+                        }
                     }
                     if (single == nil || Self.looksUntranslated(original: send, candidate: single ?? "", target: target)) && allowMyMemory {
-                        single = await self.fetchMyMemory(text: send, source: source, target: target, session: session)
+                        if let mm = await self.fetchMyMemory(text: send, source: source, target: target, session: session),
+                           !mm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            single = mm
+                        }
                     }
                     guard let clean = single?.trimmingCharacters(in: .whitespacesAndNewlines), !clean.isEmpty else {
                         return nil
@@ -313,12 +325,13 @@ actor LiveTranslationService {
                     return (orig, clean)
                 }
             }
-            var out: [(String, String)] = []
+            for _ in 0..<min(maxConcurrent, items.count) { enqueueNext() }
             for await pair in group {
                 if let pair { out.append(pair) }
+                enqueueNext()
             }
-            return out
         }
+        return out
     }
 
     private func shouldTranslate(_ text: String, target: String) -> Bool {
@@ -342,6 +355,7 @@ actor LiveTranslationService {
         if cachedTorGen == gen, let existing = cachedTorSession {
             return existing
         }
+        cachedTorSession?.finishTasksAndInvalidate()
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = accurate ? 16 : 9
         cfg.timeoutIntervalForResource = accurate ? 26 : 14
@@ -431,8 +445,11 @@ actor LiveTranslationService {
             let (data, resp) = try await session.data(from: url)
             guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  (json["responseStatus"] as? Int) == 200,
+                  (json["quotaFinished"] as? Bool) != true,
                   let rd = json["responseData"] as? [String: Any],
-                  let t = rd["translatedText"] as? String else { return nil }
+                  let t = rd["translatedText"] as? String,
+                  !t.uppercased().contains("MYMEMORY WARNING") else { return nil }
             return t
         } catch {
             return nil

@@ -68,7 +68,7 @@ struct TorControlSheet: View {
     }
 
     private var bridgeSubtitle: String {
-        let selected = bridgeStore.bridges.filter(\.isSelected).count
+        let selected = bridgeStore.bridges.filter { $0.isSelected && $0.isEnabled && $0.lastStatus != .offline }.count
         let total = bridgeStore.bridges.count
         let best = bridgeStore.bridges.compactMap { $0.lastStatus == .online ? $0.latencyMs : nil }.min()
         if let best {
@@ -227,30 +227,29 @@ struct TorControlSheet: View {
                     }
                     .listRowBackground(rowBg)
 
-                    HStack(spacing: 12) {
-                        TelegramSquircleIcon(symbol: "network", colors: [Color(hex: "636366"), Color(hex: "8E8E93")], size: 28)
-                        Button {
-                            withAnimation(Motion.snappy()) {
-                                if settings.torMode == .customSocks5 {
-                                    showSocksEditor.toggle()
-                                } else {
-                                    settings.torMode = .customSocks5
-                                    showSocksEditor = true
-                                }
-                            }
-                        } label: {
-                            HStack {
-                                Text(L10n.t("Свой SOCKS5", "Custom SOCKS5"))
-                                    .font(ThemePalette.uiFont(15.5))
-                                    .foregroundStyle(textPrimary)
-                                Spacer()
-                                Text(settings.torMode == .customSocks5 ? "\(settings.customSocksHost):\(settings.customSocksPort)" : L10n.t("Выкл", "Off"))
-                                    .font(.system(size: 13.5, design: .monospaced))
-                                    .foregroundStyle(textSecondary)
+                    Button {
+                        withAnimation(Motion.snappy()) {
+                            if settings.torMode == .customSocks5 {
+                                showSocksEditor.toggle()
+                            } else {
+                                settings.torMode = .customSocks5
+                                showSocksEditor = true
                             }
                         }
-                        .buttonStyle(.plain)
+                    } label: {
+                        HStack(spacing: 12) {
+                            TelegramSquircleIcon(symbol: "network", colors: [Color(hex: "636366"), Color(hex: "8E8E93")], size: 28)
+                            Text(L10n.t("Свой SOCKS5", "Custom SOCKS5"))
+                                .font(ThemePalette.uiFont(15.5))
+                                .foregroundStyle(textPrimary)
+                            Spacer()
+                            Text(settings.torMode == .customSocks5 ? "\(settings.customSocksHost):\(settings.customSocksPort)" : L10n.t("Выкл", "Off"))
+                                .font(.system(size: 13.5, design: .monospaced))
+                                .foregroundStyle(textSecondary)
+                        }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .listRowBackground(rowBg)
                 }
 
@@ -572,6 +571,12 @@ struct TorControlSheet: View {
                     .font(.system(size: 13.5))
             }
             Button(L10n.t("Подключить SOCKS5", "Connect SOCKS5")) {
+                guard settings.parsedCustomSocksPort != nil,
+                      !settings.customSocksHost.trimmingCharacters(in: .whitespaces).isEmpty else {
+                    Haptics.error()
+                    browser.showToast(L10n.t("Укажите адрес и порт (1–65535)", "Enter host and port (1–65535)"), symbol: "exclamationmark.triangle", style: .warning)
+                    return
+                }
                 Haptics.medium()
                 settings.torMode = .customSocks5
                 tor.connect()

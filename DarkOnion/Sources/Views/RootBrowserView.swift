@@ -70,7 +70,22 @@ struct RootBrowserView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                // Floating Three-Piece Liquid Glass Bottom Bar
+                // Floating Three-Piece Liquid Glass Bottom Bar (pinned under keyboard)
+                VStack {
+                    Spacer()
+                    BottomLiquidBar(
+                        metrics: metrics,
+                        store: store,
+                        tor: tor,
+                        settings: settings,
+                        onVoiceTap: { startVoiceInput() },
+                        onOpenTorSheet: { store.showTorSheet = true }
+                    )
+                }
+                .ignoresSafeArea(.keyboard, edges: .bottom)
+                .zIndex(12)
+
+                // Keyboard-aware floating banners (password prompt, autofill pill, toast)
                 VStack {
                     Spacer()
                     if let pending = passwordManager.pendingSavePrompt {
@@ -88,16 +103,9 @@ struct RootBrowserView: View {
                             .padding(.bottom, 10)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    BottomLiquidBar(
-                        metrics: metrics,
-                        store: store,
-                        tor: tor,
-                        settings: settings,
-                        onVoiceTap: { startVoiceInput() },
-                        onOpenTorSheet: { store.showTorSheet = true }
-                    )
                 }
-                .ignoresSafeArea(.keyboard, edges: .bottom)
+                .padding(.bottom, (store.isBarCollapsed && store.activeTab?.url != nil ? 44 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 6)
+                .zIndex(13)
 
                 // Compact floating «Вверх / Вниз» pill on long pages
                 if store.showScrollEdgeButton,
@@ -208,7 +216,7 @@ struct RootBrowserView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(Motion.popover(reduced: settings.reducedMotionOverride), value: store.showShieldMenu)
             .background {
-                let needsWallpaper = (store.activeTab?.url == nil) || store.showTabsOverview || !settings.hasCompletedOnboarding
+                let needsWallpaper = (store.activeTab?.url == nil) || store.showTabsOverview
                 if needsWallpaper {
                     WallpaperBackdrop(settings: settings)
                 } else {
@@ -339,8 +347,8 @@ struct RootBrowserView: View {
             HStack(spacing: 10) {
                 Button { tor.connect() } label: {
                     Text(tor.phase.isConnecting ? L10n.t("Перезапуск", "Restart") : L10n.t("Подключить Tor", "Connect Tor"))
-                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(.black)
-                        .padding(.horizontal, 20).padding(.vertical, 11).background(Capsule().fill(Color.white))
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 20).padding(.vertical, 11).background(Capsule().fill(wpTheme.activeAccent))
                 }
                 .buttonStyle(LiquidPressStyle())
                 Button { store.showTorSheet = true } label: {
@@ -576,7 +584,8 @@ struct RootBrowserView: View {
         let fg: Color = isLight ? Color(hex: "1C1C1E") : .white
         let subFg: Color = isLight ? Color.black.opacity(0.48) : Color.white.opacity(0.58)
         let divColor: Color = isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.11)
-        let hasWebPage = store.activeTab?.url != nil
+        let isTorWaiting = tor.shouldBlockClearnetRequests || (store.activeTab?.isOnion == true && !tor.phase.isConnected && settings.torMode != .customSocks5)
+        let hasWebPage = store.activeTab?.url != nil && !isTorWaiting
         let statusColor: Color = tor.phase.isConnected
             ? ThemePalette.online
             : (tor.phase.isConnecting ? ThemePalette.warning : (tor.phase.isErrorColor ? ThemePalette.danger : subFg))
@@ -605,9 +614,10 @@ struct RootBrowserView: View {
                 : L10n.t("Нажмите, чтобы включить", "Tap to connect")
         }()
         let menuShape = RoundedRectangle(cornerRadius: 26, style: .continuous)
-        let selectedBridgesCount = bridgeStore.bridges.filter(\.isSelected).count
+        let selectedBridgesCount = bridgeStore.bridges.filter { $0.isSelected && $0.isEnabled && $0.lastStatus != .offline }.count
         let totalBlocked = settings.totalBlockedTrackers + settings.totalBlockedRedirects
-        let menuWidth = min(hasWebPage ? 290 : 272, metrics.width - 36)
+        let leadingPad = metrics.horizontalPadding + (metrics.isCompact ? 42 : 48)
+        let menuWidth = max(220, min(hasWebPage ? 290 : 272, metrics.width - leadingPad - 12))
         let maxMenuHeight = min(metrics.height * 0.72, 560)
 
         return Group {
@@ -834,10 +844,13 @@ struct RootBrowserView: View {
                                 : L10n.t("Скриншот страницы (PDF)", "Full-Page PDF"),
                             fg: fg
                         ) {
-                            guard !isExportingPDF else { return }
+                            guard !isExportingPDF, let exportPDF = store.exportFullPagePDFCommand else {
+                                closeShieldMenu()
+                                return
+                            }
                             isExportingPDF = true
                             closeShieldMenu()
-                            store.exportFullPagePDFCommand? { pdf in
+                            exportPDF { pdf in
                                 isExportingPDF = false
                                 if let pdf { shieldPDFURL = pdf }
                                 else { store.showToast(L10n.t("Ошибка PDF", "PDF failed"), symbol: "exclamationmark.triangle", style: .warning) }

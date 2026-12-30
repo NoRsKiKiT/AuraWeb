@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import CommonCrypto
 import WebKit
 import UIKit
 
@@ -39,12 +40,10 @@ enum WebCacheService {
     static func calculateCacheSizeBytes() async -> Int64 {
         await Task.detached(priority: .utility) {
             let fm = FileManager.default
-            var total = Int64(URLCache.shared.currentDiskUsage)
-            let targets: [FileManager.SearchPathDirectory] = [.cachesDirectory]
-            for dir in targets {
-                if let url = fm.urls(for: dir, in: .userDomainMask).first {
-                    total += directorySize(at: url, fm: fm)
-                }
+            var total: Int64 = 0
+            // .cachesDirectory already includes URLCache's disk cache — don't double count it
+            if let cachesURL = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
+                total += directorySize(at: cachesURL, fm: fm)
             }
             if let lib = fm.urls(for: .libraryDirectory, in: .userDomainMask).first {
                 let wkCache = lib.appendingPathComponent("WebKit/WebsiteData/Default", isDirectory: true)
@@ -88,6 +87,11 @@ enum WebCacheService {
                 continuation.resume()
             }
         }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            WKWebsiteDataStore(forIdentifier: BrowserStore.shared.vaultDataStoreUUID).removeData(ofTypes: types, modifiedSince: .distantPast) {
+                continuation.resume()
+            }
+        }
         BrowserStore.shared.clearCacheCommand?()
         if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
             let contents = (try? FileManager.default.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil)) ?? []
@@ -98,10 +102,10 @@ enum WebCacheService {
     }
 }
 
-// MARK: - Portable Encrypted Backup Export / Import (AES-256-GCM + HKDF-SHA256)
+// MARK: - Portable Encrypted Backup Export / Import (AES-256-GCM + PBKDF2-SHA256)
 
 struct AuraBackupEnvelope: Codable {
-    var formatVersion: Int = 1
+    var formatVersion: Int = 2
     var appName: String = "Aura Web"
     var createdAt: Date = Date()
     var encrypted: Bool
@@ -141,8 +145,9 @@ struct AuraBackupPayload: Codable {
 @MainActor
 enum AuraBackupService {
     private static let infoTag = Data("AuraWeb.Backup.v1".utf8)
+    private static let pbkdf2Iterations: UInt32 = 310_000
 
-    private static func deriveKey(passphrase: String, salt: Data) -> SymmetricKey {
+    private static func deriveKeyLegacyHKDF(passphrase: String, salt: Data) -> SymmetricKey {
         let inputKey = SymmetricKey(data: Data(passphrase.utf8))
         return HKDF<SHA256>.deriveKey(
             inputKeyMaterial: inputKey,
@@ -150,6 +155,30 @@ enum AuraBackupService {
             info: infoTag,
             outputByteCount: 32
         )
+    }
+
+    private static func deriveKeyPBKDF2(passphrase: String, salt: Data) throws -> SymmetricKey {
+        let passData = Data(passphrase.utf8)
+        var derived = [UInt8](repeating: 0, count: 32)
+        let status: Int32 = passData.withUnsafeBytes { passBuf in
+            salt.withUnsafeBytes { saltBuf in
+                CCKeyDerivationPBKDF(
+                    CCPBKDFAlgorithm(kCCPBKDF2),
+                    passBuf.bindMemory(to: Int8.self).baseAddress,
+                    passData.count,
+                    saltBuf.bindMemory(to: UInt8.self).baseAddress,
+                    salt.count,
+                    CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
+                    pbkdf2Iterations,
+                    &derived,
+                    derived.count
+                )
+            }
+        }
+        guard status == kCCSuccess else {
+            throw NSError(domain: "AuraBackup", code: 5, userInfo: [NSLocalizedDescriptionKey: "Key derivation failed"])
+        }
+        return SymmetricKey(data: Data(derived))
     }
 
     static func exportBackupFile(passphrase: String) throws -> URL {
@@ -195,20 +224,24 @@ enum AuraBackupService {
         let envelope: AuraBackupEnvelope
         if cleanPass.isEmpty {
             envelope = AuraBackupEnvelope(
+                formatVersion: 2,
                 encrypted: false,
                 saltBase64: nil,
                 payloadBase64: plainData.base64EncodedString()
             )
         } else {
             var saltBytes = [UInt8](repeating: 0, count: 16)
-            _ = SecRandomCopyBytes(kSecRandomDefault, saltBytes.count, &saltBytes)
+            guard SecRandomCopyBytes(kSecRandomDefault, saltBytes.count, &saltBytes) == errSecSuccess else {
+                throw NSError(domain: "AuraBackup", code: 6, userInfo: [NSLocalizedDescriptionKey: "Secure random generation failed"])
+            }
             let salt = Data(saltBytes)
-            let key = deriveKey(passphrase: cleanPass, salt: salt)
+            let key = try deriveKeyPBKDF2(passphrase: cleanPass, salt: salt)
             let sealed = try AES.GCM.seal(plainData, using: key)
             guard let combined = sealed.combined else {
                 throw NSError(domain: "AuraBackup", code: 1, userInfo: [NSLocalizedDescriptionKey: "Encryption failed"])
             }
             envelope = AuraBackupEnvelope(
+                formatVersion: 2,
                 encrypted: true,
                 saltBase64: salt.base64EncodedString(),
                 payloadBase64: combined.base64EncodedString()
@@ -227,6 +260,8 @@ enum AuraBackupService {
     static func peekIsEncrypted(url: URL) -> Bool {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        if let fileSize = attrs?[.size] as? Int64, fileSize > 10 * 1024 * 1024 { return false }
         guard let data = try? Data(contentsOf: url), data.count <= 10 * 1024 * 1024 else { return false }
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
@@ -260,7 +295,9 @@ enum AuraBackupService {
                   !cleanPass.isEmpty else {
                 throw NSError(domain: "AuraBackup", code: 3, userInfo: [NSLocalizedDescriptionKey: L10n.t("Введите пароль расшифровки", "Enter decryption password")])
             }
-            let key = deriveKey(passphrase: cleanPass, salt: salt)
+            let key: SymmetricKey = envelope.formatVersion >= 2
+                ? try deriveKeyPBKDF2(passphrase: cleanPass, salt: salt)
+                : deriveKeyLegacyHKDF(passphrase: cleanPass, salt: salt)
             let box = try AES.GCM.SealedBox(combined: rawPayload)
             plainData = try AES.GCM.open(box, using: key)
         } else {
@@ -275,19 +312,27 @@ enum AuraBackupService {
             guard let u = URL(string: item.urlString), let scheme = u.scheme?.lowercased() else { return false }
             return scheme == "http" || scheme == "https"
         }
-        if !safeFavorites.isEmpty {
-            store.favorites = safeFavorites
-            store.saveFavorites()
-        }
+        store.favorites = safeFavorites
+        store.saveFavorites()
         store.readingList = payload.readingList.filter { item in
             guard let u = URL(string: item.urlString), let scheme = u.scheme?.lowercased() else { return false }
             return scheme == "http" || scheme == "https"
         }
         store.saveReadingList()
-        settings.sitePreferences = payload.sitePreferences
+
+        var cleanPrefs: [String: SitePreference] = [:]
+        for (k, var pref) in payload.sitePreferences {
+            let host = k.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !host.isEmpty else { continue }
+            pref.pageZoom = min(2.0, max(0.5, pref.pageZoom))
+            cleanPrefs[host] = pref
+        }
+        settings.sitePreferences = cleanPrefs
+
+        var addedBridges = 0
         if !payload.customBridges.isEmpty {
             let lines = payload.customBridges.prefix(100).map(\.rawLine).joined(separator: "\n")
-            _ = BridgeStore.shared.addCustomBridges(text: lines)
+            addedBridges = BridgeStore.shared.addCustomBridges(text: lines)
         }
         if let eng = SearchEngine(rawValue: payload.defaultSearchEngine) { settings.defaultSearchEngine = eng }
         if let tm = AppThemeMode(rawValue: payload.themeMode) { settings.themeMode = tm }
@@ -313,8 +358,8 @@ enum AuraBackupService {
         settings.uiFontScale = min(1.35, max(0.85, payload.uiFontScale))
 
         return L10n.t(
-            "Восстановлено: закладок \(payload.favorites.count), правил \(payload.sitePreferences.count), мостов \(payload.customBridges.count)",
-            "Restored \(payload.favorites.count) favorites, \(payload.sitePreferences.count) rules, \(payload.customBridges.count) bridges"
+            "Восстановлено: закладок \(safeFavorites.count), правил \(cleanPrefs.count), новых мостов \(addedBridges)",
+            "Restored \(safeFavorites.count) favorites, \(cleanPrefs.count) rules, \(addedBridges) new bridges"
         )
     }
 }

@@ -76,7 +76,7 @@ struct BridgesView: View {
     }
 
     private var selectedTotalCount: Int {
-        bridgeStore.bridges.filter(\.isSelected).count
+        bridgeStore.bridges.filter { $0.isSelected && $0.isEnabled && $0.lastStatus != .offline }.count
     }
 
     private var availableFilterTabs: [BridgeTransport] {

@@ -44,10 +44,11 @@ final class BridgeStore: ObservableObject {
             }
             return false
         }()
-        if needsBalancedSeed {
-            var customs: [TorBridge] = bridges.filter(\.isCustom)
+        if needsBalancedSeed || bridges.count < 12 {
+            let existingList = bridges
+            var customs: [TorBridge] = existingList.filter(\.isCustom)
             var existing = Set(customs.map(\.rawLine))
-            if bridges.isEmpty {
+            if existingList.isEmpty {
                 for legacyKey in [legacyStorageKeyV3, legacyStorageKeyV2, legacyStorageKeyV1] {
                     if let old = SecureCryptoBox.loadEncrypted([TorBridge].self, forKey: legacyKey) {
                         for b in old where b.isCustom && existing.insert(b.rawLine).inserted {
@@ -56,17 +57,23 @@ final class BridgeStore: ObservableObject {
                     }
                 }
             }
-            seedFromBundle()
-            if !customs.isEmpty {
-                var customKeys = Set(customs.map { Self.fingerprint(of: $0) })
-                let nonDupAutos = bridges.filter { !customKeys.contains(Self.fingerprint(of: $0)) }
-                bridges = Self.curateBest(customs + nonDupAutos)
-                save()
-            }
+            let prevAutos = existingList.filter { !$0.isCustom }
+            seedFromBundle(preserveCustom: false)
+            let merged = customs + prevAutos + bridges
+            bridges = Self.curateBest(merged)
+            _ = ensureSelectionIfEmpty()
             UserDefaults.standard.set(true, forKey: balancedMigrationKey)
-        } else if bridges.count > Self.maxBestBridges + bridges.filter(\.isCustom).count {
-            bridges = Self.curateBest(bridges)
             save()
+        } else {
+            var changed = false
+            if bridges.count > Self.maxBestBridges + bridges.filter(\.isCustom).count {
+                bridges = Self.curateBest(bridges)
+                changed = true
+            }
+            if ensureSelectionIfEmpty() {
+                changed = true
+            }
+            if changed { save() }
         }
     }
 
@@ -148,16 +155,19 @@ final class BridgeStore: ObservableObject {
         return customs + curated
     }
 
-    func seedFromBundle() {
+    func seedFromBundle(preserveCustom: Bool = true) {
+        let existingCustoms = preserveCustom ? bridges.filter(\.isCustom) : []
         guard let url = Bundle.main.url(forResource: "bridges_ru", withExtension: nil) ?? Bundle.main.url(forResource: "bridges_ru", withExtension: "txt"),
               let content = try? String(contentsOf: url, encoding: .utf8) else { return }
-        let parsed = Self.curateBest(Self.parseBridgeLines(content, isCustom: false))
+        let parsed = Self.curateBest(existingCustoms + Self.parseBridgeLines(content, isCustom: false))
         guard !parsed.isEmpty else { return }
         bridges = parsed
         // Pre-select balanced mix: 4 obfs4 IPv4 + 2 WebTunnel so Tor survives either DPI or VPN resets
         var pickedO4 = 0, pickedWT = 0
         for idx in bridges.indices {
-            if bridges[idx].transport == .obfs4 && pickedO4 < 4 {
+            if bridges[idx].isCustom {
+                bridges[idx].isSelected = true
+            } else if bridges[idx].transport == .obfs4 && pickedO4 < 4 {
                 bridges[idx].isSelected = true
                 pickedO4 += 1
             } else if bridges[idx].transport == .webtunnel && pickedWT < 2 {
@@ -165,9 +175,44 @@ final class BridgeStore: ObservableObject {
                 pickedWT += 1
             }
         }
+        _ = ensureSelectionIfEmpty()
         lastSourceName = "Лучшие мосты (\(bridges.count))"
         UserDefaults.standard.set(true, forKey: balancedMigrationKey)
         save()
+    }
+
+    @discardableResult
+    private func ensureSelectionIfEmpty() -> Bool {
+        let hasActiveSelected = bridges.contains { $0.isSelected && $0.isEnabled && $0.lastStatus != .offline }
+        guard !hasActiveSelected, !bridges.isEmpty else { return false }
+        let enabledIndices = bridges.indices.filter { bridges[$0].isEnabled && bridges[$0].lastStatus != .offline }
+        let pool = enabledIndices.isEmpty ? Array(bridges.indices.filter { bridges[$0].isEnabled }) : enabledIndices
+        guard !pool.isEmpty else { return false }
+        var picked = 0
+        var seenFP = Set<String>()
+        for idx in pool where bridges[idx].transport == .obfs4 && picked < 4 {
+            let fp = Self.fingerprint(of: bridges[idx])
+            if seenFP.insert(fp).inserted {
+                bridges[idx].isSelected = true
+                picked += 1
+            }
+        }
+        var pickedWT = 0
+        for idx in pool where bridges[idx].transport == .webtunnel && pickedWT < 2 {
+            let fp = Self.fingerprint(of: bridges[idx])
+            if seenFP.insert(fp).inserted {
+                bridges[idx].isSelected = true
+                pickedWT += 1
+                picked += 1
+            }
+        }
+        if picked == 0 {
+            for idx in pool.prefix(4) {
+                bridges[idx].isSelected = true
+                picked += 1
+            }
+        }
+        return picked > 0
     }
 
     // MARK: - Wi-Fi / Cellular Memory & Auto-Failover
@@ -189,8 +234,9 @@ final class BridgeStore: ObservableObject {
         guard !addresses.isEmpty else { return 0 }
         let needles = Set(addresses.map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
         guard !needles.isEmpty else { return 0 }
-        let currentOnlineOrWorked = bridges.filter { $0.isSelected && $0.isEnabled && $0.lastStatus != .offline }.count
+        let currentSelectedAlive = bridges.filter { $0.isSelected && $0.isEnabled && $0.lastStatus != .offline }.count
         var removed = 0
+        var selectedRemoved = 0
         for idx in bridges.indices {
             if bridges[idx].isCustom || bridges[idx].workedOnWifi || bridges[idx].workedOnCellular { continue }
             let addr = bridges[idx].displayAddress.lowercased()
@@ -201,7 +247,8 @@ final class BridgeStore: ObservableObject {
                 addr == n || hostPort == n || host == n || (!fp.isEmpty && fp.count == 40 && n == fp)
             })
             if hit && (bridges[idx].isSelected || bridges[idx].lastStatus != .offline) {
-                if currentOnlineOrWorked - removed <= 2 { break }
+                if bridges[idx].isSelected && (currentSelectedAlive - selectedRemoved <= 2) { continue }
+                if bridges[idx].isSelected { selectedRemoved += 1 }
                 bridges[idx].lastStatus = .offline
                 bridges[idx].isSelected = false
                 failedBridgeIDs.insert(bridges[idx].id)
@@ -225,6 +272,7 @@ final class BridgeStore: ObservableObject {
                     bridges[idx].isSelected = true
                 }
             }
+            _ = ensureSelectionIfEmpty()
             save()
         }
         return removed
@@ -233,8 +281,13 @@ final class BridgeStore: ObservableObject {
     func pickFailoverBridges(afterFailed current: [TorBridge], network: NetworkKind, preferWebTunnel: Bool = false) -> [TorBridge] {
         for b in current { failedBridgeIDs.insert(b.id) }
         let pool = bridges.filter { $0.isEnabled && !failedBridgeIDs.contains($0.id) && $0.lastStatus != .offline }
-        let fallbackPool = pool.isEmpty ? bridges.filter { $0.isEnabled && !failedBridgeIDs.contains($0.id) } : pool
-        let preferred = fallbackPool.filter { network == .wifi ? $0.workedOnWifi : $0.workedOnCellular }
+        let fallbackPool = pool.isEmpty ? bridges.filter { $0.isEnabled && !failedBridgeIDs.contains($0.id) && $0.lastStatus != .offline } : pool
+        let preferred: [TorBridge]
+        switch network {
+        case .wifi: preferred = fallbackPool.filter(\.workedOnWifi)
+        case .cellular: preferred = fallbackPool.filter(\.workedOnCellular)
+        case .other: preferred = []
+        }
         let base = preferred.isEmpty ? fallbackPool : preferred
         let sorted = base.sorted { a, b in
             if preferWebTunnel {
@@ -257,20 +310,21 @@ final class BridgeStore: ObservableObject {
     }
 
     func selectedBridges(for network: NetworkKind = .other) -> [TorBridge] {
-        let picked = Self.deduplicatedByFingerprint(bridges.filter { $0.isSelected && $0.isEnabled })
+        let picked = Self.deduplicatedByFingerprint(bridges.filter { $0.isSelected && $0.isEnabled && $0.lastStatus != .offline })
         if !picked.isEmpty { return picked }
         if network == .wifi {
-            let wifiBest = Self.deduplicatedByFingerprint(bridges.filter { $0.workedOnWifi && $0.isEnabled })
+            let wifiBest = Self.deduplicatedByFingerprint(bridges.filter { $0.workedOnWifi && $0.isEnabled && $0.lastStatus != .offline })
             if !wifiBest.isEmpty { return Array(wifiBest.prefix(4)) }
         } else if network == .cellular {
-            let lteBest = Self.deduplicatedByFingerprint(bridges.filter { $0.workedOnCellular && $0.isEnabled })
+            let lteBest = Self.deduplicatedByFingerprint(bridges.filter { $0.workedOnCellular && $0.isEnabled && $0.lastStatus != .offline })
             if !lteBest.isEmpty { return Array(lteBest.prefix(4)) }
         }
         let online = Self.deduplicatedByFingerprint(bridges.filter { $0.lastStatus == .online && $0.isEnabled }.sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) })
         if !online.isEmpty { return Array(online.prefix(4)) }
         let preferObfs4 = AppSettings.shared.preferObfs4OverWebTunnel
-        let filtered = Self.deduplicatedByFingerprint(bridges.filter { $0.isEnabled && $0.transport == (preferObfs4 ? .obfs4 : .webtunnel) })
-        return Array((filtered.isEmpty ? Self.deduplicatedByFingerprint(bridges) : filtered).prefix(4))
+        let enabled = Self.deduplicatedByFingerprint(bridges.filter(\.isEnabled))
+        let filtered = enabled.filter { $0.transport == (preferObfs4 ? .obfs4 : .webtunnel) }
+        return Array((filtered.isEmpty ? enabled : filtered).prefix(4))
     }
 
     // MARK: - Parser
@@ -297,7 +351,7 @@ final class BridgeStore: ObservableObject {
         case "obfs4": transport = .obfs4; addressToken = tokens[1]
         case "webtunnel": transport = .webtunnel; addressToken = tokens[1]
         case "snowflake": transport = .snowflake; addressToken = tokens[1]
-        case "meek_lite", "meek": transport = .vanilla; addressToken = tokens[1]
+        case "meek_lite", "meek": return nil
         default: transport = .vanilla; addressToken = tokens[0]
         }
         var (testHost, testPort) = splitHostPort(addressToken)
@@ -307,8 +361,11 @@ final class BridgeStore: ObservableObject {
            let urlStr = urlToken.split(separator: "=", maxSplits: 1).last,
            let parsedURL = URL(string: String(urlStr)),
            let realHost = parsedURL.host, !realHost.isEmpty {
+            let defaultPort: UInt16 = (parsedURL.scheme?.lowercased() == "http") ? 80 : 443
+            guard let safePort = parsedURL.port.flatMap({ UInt16(exactly: $0) }) ?? (parsedURL.port == nil ? defaultPort : nil),
+                  safePort > 0 else { return nil }
             testHost = realHost
-            testPort = UInt16(parsedURL.port ?? (parsedURL.scheme == "http" ? 80 : 443))
+            testPort = safePort
             displayAddress = realHost
         }
         if transport == .snowflake {
@@ -338,9 +395,9 @@ final class BridgeStore: ObservableObject {
     func addCustomBridges(text: String) -> Int {
         let parsed = Self.parseBridgeLines(text, isCustom: true)
         guard !parsed.isEmpty else { return 0 }
-        let existing = Set(bridges.map(\.rawLine))
+        var existingFP = Set(bridges.map { Self.fingerprint(of: $0) })
         var added = 0
-        for var b in parsed where !existing.contains(b.rawLine) {
+        for var b in parsed where existingFP.insert(Self.fingerprint(of: b)).inserted {
             b.isSelected = true
             bridges.insert(b, at: 0)
             added += 1
@@ -392,6 +449,13 @@ final class BridgeStore: ObservableObject {
 
     func updateFromNetwork(customURLString: String? = nil, silent: Bool = false) async {
         guard !isUpdating else { return }
+        if TorManager.shared.shouldBlockClearnetRequests && !TorManager.shared.phase.isConnected {
+            if !silent {
+                lastStatusMessage = "Включён Kill-Switch — обновление мостов отложено до подключения Tor."
+                Haptics.warning()
+            }
+            return
+        }
         isUpdating = true
         lastStatusMessage = "Загружаем свежие мосты…"
         defer { isUpdating = false }
@@ -399,23 +463,34 @@ final class BridgeStore: ObservableObject {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 15
+        if TorManager.shared.phase.isConnected, let proxy = TorManager.shared.activeProxyConfiguration {
+            config.proxyConfigurations = [proxy]
+        }
         let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
         var merged: [TorBridge] = []
         var sourcesHit: [String] = []
+        var gotGitLabObfs4 = false
+        var gotGitLabWebTunnel = false
 
         let customTrimmed = (customURLString ?? AppSettings.shared.bridgeFeedURL).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !customTrimmed.isEmpty, let customURL = URL(string: customTrimmed), ["https", "http"].contains(customURL.scheme?.lowercased() ?? "") {
+        if !customTrimmed.isEmpty, let customURL = URL(string: customTrimmed), customURL.scheme?.lowercased() == "https" {
             if let text = await fetchText(url: customURL, session: session) {
-                let parsed = Self.parseBridgeLines(text, isCustom: true)
+                let parsed = Self.parseBridgeLines(text, isCustom: false)
                 if !parsed.isEmpty { merged.append(contentsOf: parsed); sourcesHit.append("Свой URL") }
             }
         }
         for mirror in defaultMirrors {
-            if sourcesHit.contains(where: { $0.hasPrefix("GitLab") }) && mirror.name.hasPrefix("GitHub") { continue }
+            if mirror.name == "GitHub RU obfs4" && gotGitLabObfs4 { continue }
+            if mirror.name == "GitHub RU WebTunnel" && gotGitLabWebTunnel { continue }
             guard let url = URL(string: mirror.url), let text = await fetchText(url: url, session: session) else { continue }
             let parsed = Self.parseBridgeLines(text, isCustom: false)
-            if !parsed.isEmpty { merged.append(contentsOf: parsed); sourcesHit.append(mirror.name) }
+            if !parsed.isEmpty {
+                merged.append(contentsOf: parsed)
+                sourcesHit.append(mirror.name)
+                if mirror.name == "GitLab RU obfs4" { gotGitLabObfs4 = true }
+                if mirror.name == "GitLab RU WebTunnel" { gotGitLabWebTunnel = true }
+            }
         }
         if let moat = await fetchMoatBuiltin(session: session), !moat.isEmpty {
             merged.append(contentsOf: moat); sourcesHit.append("Tor Moat")
@@ -427,24 +502,36 @@ final class BridgeStore: ObservableObject {
         }
 
         let customs = bridges.filter(\.isCustom)
-        let prevMap = Dictionary(bridges.map { ($0.rawLine, $0) }, uniquingKeysWith: { a, _ in a })
+        let prevAutos = bridges.filter { !$0.isCustom }
+        let prevByFP = Dictionary(bridges.map { (Self.fingerprint(of: $0), $0) }, uniquingKeysWith: { a, _ in a })
         var dedup = Set<String>()
         var nextList: [TorBridge] = []
         for c in customs where dedup.insert(Self.fingerprint(of: c)).inserted { nextList.append(c) }
-        for var b in merged where dedup.insert(Self.fingerprint(of: b)).inserted {
-            if let prev = prevMap[b.rawLine] {
+        for var b in merged {
+            let fp = Self.fingerprint(of: b)
+            guard dedup.insert(fp).inserted else { continue }
+            if let prev = prevByFP[fp] {
                 b.isSelected = prev.isSelected; b.latencyMs = prev.latencyMs
                 b.lastStatus = prev.lastStatus; b.lastTestedAt = prev.lastTestedAt
                 b.workedOnWifi = prev.workedOnWifi; b.workedOnCellular = prev.workedOnCellular
             }
             nextList.append(b)
         }
-        nextList = Self.curateBest(nextList)
-        if !nextList.contains(where: \.isSelected) {
-            var c = 0
-            for i in nextList.indices where nextList[i].transport == .obfs4 && c < 6 { nextList[i].isSelected = true; c += 1 }
+        // Never wipe a healthy local seed down to a tiny partial response (e.g. Tor Moat only returns 1 unique obfs4!)
+        if nextList.filter({ !$0.isCustom }).count < 12 {
+            for b in prevAutos where dedup.insert(Self.fingerprint(of: b)).inserted {
+                nextList.append(b)
+            }
+            if nextList.filter({ !$0.isCustom }).count < 12,
+               let url = Bundle.main.url(forResource: "bridges_ru", withExtension: nil) ?? Bundle.main.url(forResource: "bridges_ru", withExtension: "txt"),
+               let seedText = try? String(contentsOf: url, encoding: .utf8) {
+                for b in Self.parseBridgeLines(seedText, isCustom: false) where dedup.insert(Self.fingerprint(of: b)).inserted {
+                    nextList.append(b)
+                }
+            }
         }
-        bridges = nextList
+        bridges = Self.curateBest(nextList)
+        _ = ensureSelectionIfEmpty()
         lastUpdatedAt = Date()
         lastSourceName = sourcesHit.first ?? "Сеть"
         lastStatusMessage = "Обновлено: \(bridges.count) лучших (\(sourcesHit.joined(separator: ", ")))"
@@ -454,16 +541,20 @@ final class BridgeStore: ObservableObject {
 
     private func fetchText(url: URL, session: URLSession) async -> String? {
         guard let (data, resp) = try? await session.data(from: url),
-              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              data.count <= 2 * 1024 * 1024 else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
     private func fetchMoatBuiltin(session: URLSession) async -> [TorBridge]? {
         guard let (data, resp) = try? await session.data(from: moatBuiltinURL),
               let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: [String]] else { return nil }
+              data.count <= 512 * 1024,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         var lines: [String] = []
-        for key in ["obfs4", "webtunnel", "snowflake"] { if let list = json[key] { lines.append(contentsOf: list) } }
+        for key in ["obfs4", "webtunnel", "snowflake"] {
+            if let list = json[key] as? [String] { lines.append(contentsOf: list) }
+        }
         return Self.parseBridgeLines(lines.joined(separator: "\n"), isCustom: false)
     }
 
@@ -485,46 +576,63 @@ final class BridgeStore: ObservableObject {
             }
             if recentlyOnline.count >= 3 {
                 var picked: [TorBridge] = []
-                for b in recentlyOnline where b.transport == .obfs4 && picked.count < 4 { picked.append(b) }
+                var seenFP = Set<String>()
+                for b in recentlyOnline where b.transport == .obfs4 && picked.count < 4 {
+                    if seenFP.insert(Self.fingerprint(of: b)).inserted { picked.append(b) }
+                }
                 var wt = 0
                 for b in recentlyOnline where b.transport == .webtunnel && wt < 2 {
-                    if !picked.contains(where: { $0.id == b.id }) { picked.append(b); wt += 1 }
+                    if seenFP.insert(Self.fingerprint(of: b)).inserted { picked.append(b); wt += 1 }
                 }
-                for b in recentlyOnline where !picked.contains(where: { $0.id == b.id }) && picked.count < pick {
-                    picked.append(b)
+                for b in recentlyOnline where picked.count < pick {
+                    if seenFP.insert(Self.fingerprint(of: b)).inserted { picked.append(b) }
                 }
-                return Self.deduplicatedByFingerprint(picked)
+                return picked
             }
         }
         lastQuickTestNetworkKey = currentKey
 
-        let customPool = bridges.filter { $0.isEnabled && $0.isCustom }
+        let customPool = Array(bridges.filter { $0.isEnabled && $0.isCustom }.prefix(6))
         let obfs4Pool = bridges.filter { $0.isEnabled && !$0.isCustom && $0.transport == .obfs4 }
             .sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
         let wtPool = bridges.filter { $0.isEnabled && !$0.isCustom && $0.transport == .webtunnel }
             .sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
         let wtTake = min(6, wtPool.count)
-        let obfs4Take = max(0, limit - customPool.count - wtTake)
+        let obfs4Take = max(4, limit - customPool.count - wtTake)
         let sample = Self.deduplicatedByFingerprint(
             customPool + Array(obfs4Pool.prefix(obfs4Take)) + Array(wtPool.prefix(wtTake))
         )
         guard !sample.isEmpty else { return [] }
 
         var liveResults: [(UUID, BridgeTransport, Int)] = []
+        var offlineIDs: [UUID] = []
         await withTaskGroup(of: (UUID, BridgeTransport, Int?).self) { group in
             for b in sample {
                 let id = b.id
                 let tr = b.transport
                 let bridgeCopy = b
-                group.addTask { (id, tr, await Self.measureBridgeLatency(bridgeCopy, timeout: 2.2)) }
+                group.addTask { (id, tr, await Self.measureBridgeLatency(bridgeCopy, timeout: 2.5)) }
             }
             for await (id, tr, rtt) in group {
-                if let idx = bridges.firstIndex(where: { $0.id == id }) {
-                    bridges[idx].latencyMs = rtt
-                    bridges[idx].lastTestedAt = Date()
-                    bridges[idx].lastStatus = rtt != nil ? .online : .offline
+                if let rtt {
+                    liveResults.append((id, tr, rtt))
+                    if let idx = bridges.firstIndex(where: { $0.id == id }) {
+                        bridges[idx].latencyMs = rtt
+                        bridges[idx].lastTestedAt = Date()
+                        bridges[idx].lastStatus = .online
+                    }
+                } else {
+                    offlineIDs.append(id)
                 }
-                if let rtt { liveResults.append((id, tr, rtt)) }
+            }
+        }
+        // Only mark failures offline if at least one bridge responded (prevents poisoning cache during full outage)
+        if !liveResults.isEmpty {
+            let offlineSet = Set(offlineIDs)
+            for idx in bridges.indices where offlineSet.contains(bridges[idx].id) && !bridges[idx].isCustom {
+                bridges[idx].latencyMs = nil
+                bridges[idx].lastTestedAt = Date()
+                bridges[idx].lastStatus = .offline
             }
         }
         let vpnActive = TorManager.shared.isExternalVPNActive
@@ -534,19 +642,29 @@ final class BridgeStore: ObservableObject {
             if aFake != bFake { return !aFake }
             return a.2 < b.2
         }
-        // Pick balanced live mix: up to 4 obfs4 + up to 2 WebTunnel (fill remainder with fastest)
         var pickedIDs: [UUID] = []
-        for item in liveResults where item.1 == .obfs4 && pickedIDs.count < 4 { pickedIDs.append(item.0) }
+        var seenFP = Set<String>()
+        let byID = Dictionary(bridges.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for item in liveResults where item.1 == .obfs4 && pickedIDs.count < 4 {
+            if let b = byID[item.0], seenFP.insert(Self.fingerprint(of: b)).inserted {
+                pickedIDs.append(item.0)
+            }
+        }
         var wtCount = 0
         for item in liveResults where item.1 == .webtunnel && wtCount < 2 {
-            pickedIDs.append(item.0); wtCount += 1
+            if let b = byID[item.0], seenFP.insert(Self.fingerprint(of: b)).inserted {
+                pickedIDs.append(item.0); wtCount += 1
+            }
         }
-        for item in liveResults where !pickedIDs.contains(item.0) && pickedIDs.count < pick {
-            pickedIDs.append(item.0)
+        for item in liveResults where pickedIDs.count < pick {
+            if let b = byID[item.0], seenFP.insert(Self.fingerprint(of: b)).inserted {
+                pickedIDs.append(item.0)
+            }
         }
         let pickedSet = Set(pickedIDs)
         if !pickedSet.isEmpty {
             for idx in bridges.indices {
+                if bridges[idx].isCustom { continue }
                 bridges[idx].isSelected = pickedSet.contains(bridges[idx].id)
             }
             save()
@@ -573,8 +691,8 @@ final class BridgeStore: ObservableObject {
         guard !candidates.isEmpty else { return }
         isTesting = true; testProgress = 0
         lastStatusMessage = "Тестируем \(candidates.count) мостов…"
-        let ids = Set(candidates.map(\.id))
-        for idx in bridges.indices where ids.contains(bridges[idx].id) { bridges[idx].lastStatus = .testing }
+        let candidateIDs = Set(candidates.map(\.id))
+        for idx in bridges.indices where candidateIDs.contains(bridges[idx].id) { bridges[idx].lastStatus = .testing }
 
         let total = Double(candidates.count); var done = 0.0
         await withTaskGroup(of: (UUID, Int?).self) { group in
@@ -606,19 +724,21 @@ final class BridgeStore: ObservableObject {
             if aFake != bFake { return !aFake }
             return (a.latencyMs ?? 99_999) < (b.latencyMs ?? 99_999)
         }
-        let online = bridges.filter { $0.lastStatus == .online }.sorted { a, b in
-            let aFake = (a.latencyMs ?? 999) < 15 && vpnActive
-            let bFake = (b.latencyMs ?? 999) < 15 && vpnActive
-            if aFake != bFake { return !aFake }
-            return (a.latencyMs ?? 99_999) < (b.latencyMs ?? 99_999)
-        }
-        if autoSelectBest, !online.isEmpty {
-            let best = Set(online.prefix(5).map(\.id))
+        let testedOnline = Self.deduplicatedByFingerprint(
+            bridges.filter { candidateIDs.contains($0.id) && $0.lastStatus == .online }.sorted { a, b in
+                let aFake = (a.latencyMs ?? 999) < 15 && vpnActive
+                let bFake = (b.latencyMs ?? 999) < 15 && vpnActive
+                if aFake != bFake { return !aFake }
+                return (a.latencyMs ?? 99_999) < (b.latencyMs ?? 99_999)
+            }
+        )
+        if autoSelectBest, !testedOnline.isEmpty {
+            let best = Set(testedOnline.prefix(5).map(\.id))
             for idx in bridges.indices { bridges[idx].isSelected = best.contains(bridges[idx].id) }
-            lastStatusMessage = "Выбраны лучшие \(best.count) мостов (лучший: \(online.first?.latencyMs ?? 0) мс)"
+            lastStatusMessage = "Выбраны лучшие \(best.count) мостов (лучший: \(testedOnline.first?.latencyMs ?? 0) мс)"
             Haptics.success()
-        } else if let fastest = online.first?.latencyMs {
-            lastStatusMessage = "Онлайн: \(online.count)/\(candidates.count) • Лучший: \(fastest) мс"
+        } else if let fastest = testedOnline.first?.latencyMs {
+            lastStatusMessage = "Онлайн: \(testedOnline.count)/\(candidates.count) • Лучший: \(fastest) мс"
             Haptics.light()
         } else {
             lastStatusMessage = "Доступных мостов не найдено — попробуйте VPN или Snowflake."
@@ -631,7 +751,8 @@ final class BridgeStore: ObservableObject {
         if bridge.transport == .webtunnel,
            let urlToken = bridge.rawLine.split(separator: " ").first(where: { $0.lowercased().hasPrefix("url=") }),
            let rawURL = urlToken.split(separator: "=", maxSplits: 1).last,
-           let url = URL(string: String(rawURL)) {
+           let url = URL(string: String(rawURL)),
+           url.scheme?.lowercased() == "https" {
             return await measureWebTunnelHTTPS(url: url, timeout: timeout)
         }
         if bridge.transport == .snowflake,
@@ -642,6 +763,7 @@ final class BridgeStore: ObservableObject {
     }
 
     private static func measureWebTunnelHTTPS(url: URL, timeout: TimeInterval) async -> Int? {
+        guard url.scheme?.lowercased() == "https" else { return nil }
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = timeout
         cfg.timeoutIntervalForResource = timeout
@@ -649,13 +771,16 @@ final class BridgeStore: ObservableObject {
         defer { session.finishTasksAndInvalidate() }
         let start = CFAbsoluteTimeGetCurrent()
         var req = URLRequest(url: url)
-        req.httpMethod = "GET"
+        req.httpMethod = "HEAD"
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         do {
             let (_, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse else { return nil }
-            // WebTunnel / Snowflake broker return 2xx/400/404/405/426 when TLS+server are genuinely healthy; reject 5xx
-            guard http.statusCode < 500 else { return nil }
+            // Reject captive-portal cross-host redirects and ISP censorship status 451 / 5xx
+            if let finalHost = http.url?.host?.lowercased(), let origHost = url.host?.lowercased(), finalHost != origHost {
+                return nil
+            }
+            guard http.statusCode < 500 && http.statusCode != 451 else { return nil }
             return max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
         } catch {
             return nil
@@ -671,16 +796,18 @@ final class BridgeStore: ObservableObject {
             let start = CFAbsoluteTimeGetCurrent()
             let queue = DispatchQueue(label: "darkonion.bridge.ping.\(UUID().uuidString)")
             final class OnceState: @unchecked Sendable {
-                private let lock = NSLock(); private var resumed = false
+                private let lock = NSLock(); private var resumed = false; private var isReady = false
                 func claim() -> Bool { lock.lock(); defer { lock.unlock() }; guard !resumed else { return false }; resumed = true; return true }
+                func markReady() { lock.lock(); isReady = true; lock.unlock() }
+                func checkReady() -> Bool { lock.lock(); defer { lock.unlock() }; return isReady }
             }
             let once = OnceState()
             @Sendable func finish(_ value: Int?) { guard once.claim() else { return }; connection.cancel(); continuation.resume(returning: value) }
             connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
+                    once.markReady()
                     let rtt = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
-                    // Verify socket stays open for 220ms and isn't immediately reset/EOF'd by DPI or returning plaintext HTTP
                     connection.receive(minimumIncompleteLength: 1, maximumLength: 32) { data, _, isComplete, error in
                         if error != nil || isComplete {
                             finish(nil)
@@ -699,7 +826,9 @@ final class BridgeStore: ObservableObject {
                 default: break
                 }
             }
-            queue.asyncAfter(deadline: .now() + timeout) { finish(nil) }
+            queue.asyncAfter(deadline: .now() + timeout) {
+                if !once.checkReady() { finish(nil) }
+            }
             connection.start(queue: queue)
         }
     }

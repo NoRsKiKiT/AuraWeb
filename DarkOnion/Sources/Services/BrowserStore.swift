@@ -311,6 +311,11 @@ final class BrowserStore: ObservableObject {
         isBarCollapsed = false
         isLoading = false
         loadProgress = 0
+        isPageTranslated = false
+        isHideElementMode = false
+        passwordFieldFocused = false
+        showScrollEdgeButton = false
+        isNearPageBottom = false
         showTabsOverview = false
         syncActiveAddress()
         saveTabs()
@@ -386,8 +391,16 @@ final class BrowserStore: ObservableObject {
 
         if wasActive {
             MediaNowPlayingService.shared.clear()
+            detectedVideos.removeAll()
+            selectedVideoForDownload = nil
+            selectedVideoVariants = []
             isLoading = false
             loadProgress = 0
+            isPageTranslated = false
+            isHideElementMode = false
+            passwordFieldFocused = false
+            showScrollEdgeButton = false
+            isNearPageBottom = false
             if let next = tabs.first(where: { $0.scope == tabScope }) {
                 activeTabID = next.id
             } else if tabScope == .regular {
@@ -428,9 +441,16 @@ final class BrowserStore: ObservableObject {
             tabsPendingScrollRestore.removeValue(forKey: id)
         }
         tabs.removeAll { $0.scope == scope }
-        MediaNowPlayingService.shared.clear()
-        isLoading = false
-        loadProgress = 0
+        if activeScope == scope {
+            MediaNowPlayingService.shared.clear()
+            isLoading = false
+            loadProgress = 0
+            isPageTranslated = false
+            isHideElementMode = false
+            passwordFieldFocused = false
+            showScrollEdgeButton = false
+            isNearPageBottom = false
+        }
         if scope == .regular {
             let fresh = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
             tabs.append(fresh)
@@ -484,14 +504,26 @@ final class BrowserStore: ObservableObject {
 
     func closeTabs(ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
-        let removedActive = activeTabID.map { ids.contains($0) } ?? false
+        let closableIDs = Set(tabs.filter { ids.contains($0.id) && !$0.isPinned }.map(\.id))
+        guard !closableIDs.isEmpty else { return }
+        let removedActive = activeTabID.map { closableIDs.contains($0) } ?? false
         let prevScope = activeScope
-        for id in ids {
+        for id in closableIDs {
             tabSnapshots.removeValue(forKey: id)
             pendingScrollProgress.removeValue(forKey: id)
             tabsPendingScrollRestore.removeValue(forKey: id)
         }
-        tabs.removeAll { ids.contains($0.id) }
+        tabs.removeAll { closableIDs.contains($0.id) }
+        if removedActive {
+            MediaNowPlayingService.shared.clear()
+            isLoading = false
+            loadProgress = 0
+            isPageTranslated = false
+            isHideElementMode = false
+            passwordFieldFocused = false
+            showScrollEdgeButton = false
+            isNearPageBottom = false
+        }
         if tabs(for: .regular).isEmpty {
             let fresh = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
             tabs.append(fresh)
@@ -510,7 +542,7 @@ final class BrowserStore: ObservableObject {
         syncActiveAddress()
         saveTabs()
         Haptics.soft()
-        showToast(L10n.t("Закрыто вкладок: \(ids.count)", "Closed \(ids.count) tabs"), symbol: "trash.fill", style: .info)
+        showToast(L10n.t("Закрыто вкладок: \(closableIDs.count)", "Closed \(closableIDs.count) tabs"), symbol: "trash.fill", style: .info)
     }
 
     func switchTabByOffset(_ offset: Int) {
@@ -612,10 +644,19 @@ final class BrowserStore: ObservableObject {
         tabs[idx].scrollProgress = 0
         pendingScrollProgress.removeValue(forKey: tabID)
         tabsPendingScrollRestore.removeValue(forKey: tabID)
+        MediaNowPlayingService.shared.clear()
+        detectedVideos.removeAll()
+        selectedVideoForDownload = nil
+        selectedVideoVariants = []
         canGoBack = false
         canGoForward = false
         isLoading = false
         loadProgress = 0
+        isPageTranslated = false
+        isHideElementMode = false
+        passwordFieldFocused = false
+        showScrollEdgeButton = false
+        isNearPageBottom = false
         addressInput = ""
         isBarCollapsed = false
         saveTabs()
@@ -732,7 +773,7 @@ final class BrowserStore: ObservableObject {
 
     func sendActiveTabToVault(collectionID: UUID? = nil, mediaType: VaultMediaType = .auto) {
         guard let current = activeTab, let url = current.url else { return }
-        newTab(scope: .vault, url: url, makeActive: false, collectionID: nil, mediaType: mediaType)
+        newTab(scope: .vault, url: url, makeActive: false, collectionID: collectionID, mediaType: mediaType)
         showToast(L10n.t("Сохранено в приватную папку", "Saved to Private Folder"), symbol: "lock.fill", style: .success)
     }
 
@@ -779,15 +820,31 @@ final class BrowserStore: ObservableObject {
     func removeDuplicateVaultTabs() -> Int {
         var seen = Set<String>()
         var removed = 0
+        var removedActive = false
         tabs.removeAll { tab in
             guard tab.scope == .vault, let key = tab.urlString?.lowercased(), !key.isEmpty else { return false }
             if seen.contains(key) {
                 tabSnapshots.removeValue(forKey: tab.id)
+                pendingScrollProgress.removeValue(forKey: tab.id)
+                tabsPendingScrollRestore.removeValue(forKey: tab.id)
+                if tab.id == activeTabID { removedActive = true }
                 removed += 1
                 return true
             }
             seen.insert(key)
             return false
+        }
+        if removedActive {
+            if let fallback = tabs.first(where: { $0.scope == .vault }) ?? tabs.first(where: { $0.scope == .regular }) {
+                activeScope = fallback.scope
+                activeTabID = fallback.id
+            } else {
+                let fresh = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
+                tabs.append(fresh)
+                activeScope = .regular
+                activeTabID = fresh.id
+            }
+            syncActiveAddress()
         }
         if removed > 0 {
             saveTabs()
@@ -876,10 +933,14 @@ final class BrowserStore: ObservableObject {
             let store = WKWebsiteDataStore(forIdentifier: vaultDataStoreUUID)
             await store.removeData(ofTypes: types, modifiedSince: .distantPast)
             closeAllTabs(in: .vault)
+            VaultMediaStore.shared.wipeAll()
         }
         closeAllTabs(in: .incognito)
-        clearHistory()
+        history.removeAll()
+        saveHistory()
         AppSettings.shared.totalBlockedTrackers = 0
+        AppSettings.shared.totalBlockedRedirects = 0
+        AppSettings.shared.dailyBlockedStats = [:]
         showToast(includeVault ? "Все данные полностью удалены" : "Кэш, cookies и история очищены", symbol: "shield.slash.fill", style: .success)
     }
 
@@ -965,9 +1026,22 @@ final class BrowserStore: ObservableObject {
 
     func triggerPanicAction() {
         VaultAuthManager.shared.lock()
+        PasswordManagerService.shared.lock()
+        PageSpeechService.shared.stop()
+        MediaNowPlayingService.shared.clear()
+        NotificationCenter.default.post(name: .darkOnionLockLocalStorage, object: nil)
         showTabsOverview = false
         showSettings = false
         showTorSheet = false
+        showPasswordManager = false
+        showShieldMenu = false
+        showBridgesSheet = false
+        showDownloadsSheet = false
+        showHistorySheet = false
+        showBookmarksSheet = false
+        showOfflineArchive = false
+        showVideoDownloader = false
+        isEditingAddress = false
         activeScope = .regular
         if let clean = tabs(for: .regular).first(where: { $0.urlString == nil }) {
             activeTabID = clean.id

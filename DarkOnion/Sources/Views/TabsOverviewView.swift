@@ -379,6 +379,10 @@ struct TabsOverviewView: View {
                                 isLight: isLight,
                                 onSelect: {
                                     if isSelectingTabs {
+                                        guard !tab.isPinned else {
+                                            Haptics.warning()
+                                            return
+                                        }
                                         if selectedTabIDs.contains(tab.id) {
                                             selectedTabIDs.remove(tab.id)
                                         } else {
@@ -602,9 +606,9 @@ struct TabsOverviewView: View {
                         let dx = value.translation.width
                         let pred = value.predictedEndTranslation.width
                         let targetIdx: Int
-                        if activeIdx == 1 && (dx > segW * 0.28 || pred > segW * 0.48) {
+                        if activeIdx == 1 && (dx < -segW * 0.28 || pred < -segW * 0.48) {
                             targetIdx = 0
-                        } else if activeIdx == 0 && (dx < -segW * 0.28 || pred < -segW * 0.48) {
+                        } else if activeIdx == 0 && (dx > segW * 0.28 || pred > segW * 0.48) {
                             targetIdx = 1
                         } else {
                             targetIdx = activeIdx
@@ -620,16 +624,18 @@ struct TabsOverviewView: View {
     }
 
     private var multiSelectBottomBar: some View {
-        HStack(spacing: 12) {
+        let closable = currentVisibleTabs.filter { !$0.isPinned }
+        let allSelected = !closable.isEmpty && closable.allSatisfy { selectedTabIDs.contains($0.id) }
+        return HStack(spacing: 12) {
             Button {
                 Haptics.selection()
-                if selectedTabIDs.count == currentVisibleTabs.count {
+                if allSelected {
                     selectedTabIDs.removeAll()
                 } else {
-                    selectedTabIDs = Set(currentVisibleTabs.map(\.id))
+                    selectedTabIDs = Set(closable.map(\.id))
                 }
             } label: {
-                Text(selectedTabIDs.count == currentVisibleTabs.count && !currentVisibleTabs.isEmpty
+                Text(allSelected
                      ? L10n.t("Снять все", "Deselect All")
                      : L10n.t("Выбрать все", "Select All"))
                     .font(ThemePalette.uiFont(14.5, weight: .semibold))

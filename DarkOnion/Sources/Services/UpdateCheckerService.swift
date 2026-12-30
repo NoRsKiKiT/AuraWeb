@@ -77,14 +77,31 @@ final class UpdateCheckerService: ObservableObject {
     func checkForUpdates(useTorProxy: Bool = false, silent: Bool = false) async {
         guard state != .checking else { return }
         if useTorProxy && !TorManager.shared.phase.isConnected {
-            state = .failed(L10n.t("Сначала подключите Tor или отключите проверку через Tor.", "Connect Tor first or turn off checking via Tor."))
+            if !silent {
+                state = .failed(L10n.t("Сначала подключите Tor или отключите проверку через Tor.", "Connect Tor first or turn off checking via Tor."))
+            }
+            return
+        }
+        if !useTorProxy && TorManager.shared.shouldBlockClearnetRequests {
+            if !silent {
+                state = .failed(L10n.t("Включён Kill-Switch. Подключите Tor.", "Kill-Switch is active. Connect Tor."))
+            }
             return
         }
         state = .checking
 
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 15
-        if useTorProxy, let proxy = TorManager.shared.activeProxyConfiguration {
+        cfg.timeoutIntervalForResource = 30
+        if useTorProxy {
+            guard let proxy = TorManager.shared.activeProxyConfiguration else {
+                if !silent {
+                    state = .failed(L10n.t("Прокси Tor недоступен.", "Tor proxy unavailable."))
+                } else {
+                    state = .idle
+                }
+                return
+            }
             cfg.proxyConfigurations = [proxy]
         }
         let session = URLSession(configuration: cfg)
@@ -104,7 +121,11 @@ final class UpdateCheckerService: ObservableObject {
                 return
             }
 
-            let relObj = (try? JSONSerialization.jsonObject(with: relData) as? [String: Any]) ?? [:]
+            guard let relObj = try? JSONSerialization.jsonObject(with: relData) as? [String: Any],
+                  relObj["tag_name"] != nil || relObj["name"] != nil else {
+                state = .failed(L10n.t("Некорректный ответ от GitHub.", "Invalid response from GitHub."))
+                return
+            }
             let relTitle = (relObj["name"] as? String) ?? "Aura Web V 1.0"
             let rawNotes = (relObj["body"] as? String) ?? ""
             let releaseCommit = Self.extractBuildCommit(from: rawNotes)
@@ -130,9 +151,9 @@ final class UpdateCheckerService: ObservableObject {
                    let candidate = URL(string: u),
                    isTrustedGitHubURL(candidate) {
                     ipaURL = candidate
+                    if let s = ipa["size"] as? Int64 { ipaSize = s }
+                    else if let s = ipa["size"] as? Int { ipaSize = Int64(s) }
                 }
-                if let s = ipa["size"] as? Int64 { ipaSize = s }
-                else if let s = ipa["size"] as? Int { ipaSize = Int64(s) }
             }
 
             // Fetch latest commit on main for visibility alongside permanent V 1.0 tag
@@ -153,15 +174,18 @@ final class UpdateCheckerService: ObservableObject {
                 }
             }
 
-            // Compare installed build SHA against the release's stamped SHA first;
-            // fall back to published date with a 15-min CI buffer so a freshly installed IPA isn't flagged newer.
+            // Compare installed build SHA strictly against the published IPA release SHA (never raw commits/main bot commits!)
             let isNewer: Bool
             if installedCommitSHA != "local", !releaseCommit.isEmpty {
-                isNewer = releaseCommit.lowercased() != installedCommitSHA.lowercased()
+                if releaseCommit.lowercased() == installedCommitSHA.lowercased() {
+                    isNewer = false
+                } else if let instDate = installedBuildDate, let pub = published {
+                    isNewer = pub.timeIntervalSince(instDate) > 60
+                } else {
+                    isNewer = true
+                }
             } else if let instDate = installedBuildDate, let pub = published {
                 isNewer = pub.timeIntervalSince(instDate) > 900
-            } else if installedCommitSHA != "local", !remoteSHA.isEmpty {
-                isNewer = remoteSHA.lowercased() != installedCommitSHA.lowercased()
             } else {
                 isNewer = false
             }

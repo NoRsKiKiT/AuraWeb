@@ -60,18 +60,25 @@ final class ContentBlockerService {
         }
     }
 
+    private static func domainBlockRules(domain: String, loadType: [String]? = nil) -> [[String: Any]] {
+        let escaped = NSRegularExpression.escapedPattern(for: domain)
+        let filters = [
+            "^https?://([^/]+\\.)?\(escaped)[:/?#]",
+            "^https?://([^/]+\\.)?\(escaped)$"
+        ]
+        return filters.map { filter in
+            var trigger: [String: Any] = ["url-filter": filter]
+            if let loadType { trigger["load-type"] = loadType }
+            return ["trigger": trigger, "action": ["type": "block"]]
+        }
+    }
+
     private func loadDomainRuleList(identifier: String, domains: [String]) async -> WKContentRuleList? {
         guard let store = WKContentRuleListStore.default() else { return nil }
         if let compiled = try? await store.contentRuleList(forIdentifier: identifier) {
             return compiled
         }
-        let rules: [[String: Any]] = domains.map { domain in
-            let escaped = NSRegularExpression.escapedPattern(for: domain)
-            return [
-                "trigger": ["url-filter": "^https?://([^/]+\\.)?\(escaped)(:|/|$)"],
-                "action": ["type": "block"]
-            ]
-        }
+        let rules: [[String: Any]] = domains.flatMap { Self.domainBlockRules(domain: $0) }
         guard let data = try? JSONSerialization.data(withJSONObject: rules, options: []),
               let json = String(data: data, encoding: .utf8) else { return nil }
         return try? await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
@@ -79,41 +86,35 @@ final class ContentBlockerService {
 
     func loadMinerRuleList() async -> WKContentRuleList? {
         if let existing = minerRuleList { return existing }
-        let compiled = await loadDomainRuleList(identifier: "DarkOnionCryptoMiners_v1", domains: Self.cryptoMinerDomains)
+        let compiled = await loadDomainRuleList(identifier: "DarkOnionCryptoMiners_v2", domains: Self.cryptoMinerDomains)
         minerRuleList = compiled
         return compiled
     }
 
     func loadSocialRuleList() async -> WKContentRuleList? {
         if let existing = socialRuleList { return existing }
-        let compiled = await loadDomainRuleList(identifier: "DarkOnionSocial_v1", domains: Self.socialTrackerDomains)
+        let compiled = await loadDomainRuleList(identifier: "DarkOnionSocial_v2", domains: Self.socialTrackerDomains)
         socialRuleList = compiled
         return compiled
     }
 
     func loadMalwareRuleList() async -> WKContentRuleList? {
         if let existing = malwareRuleList { return existing }
-        let compiled = await loadDomainRuleList(identifier: "DarkOnionMalware_v1", domains: Self.malwareAndScamDomains)
+        let compiled = await loadDomainRuleList(identifier: "DarkOnionMalware_v2", domains: Self.malwareAndScamDomains)
         malwareRuleList = compiled
         return compiled
     }
 
     func reloadUserBlocklist(domains: [String]) async -> WKContentRuleList? {
         guard let store = WKContentRuleListStore.default() else { return nil }
-        let identifier = "DarkOnionUserBlocklist_v1"
+        let identifier = "DarkOnionUserBlocklist_v2"
         let clean = domains.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }
         guard !clean.isEmpty else {
             userBlocklist = nil
             try? await store.removeContentRuleList(forIdentifier: identifier)
             return nil
         }
-        let rules: [[String: Any]] = clean.map { domain in
-            let escaped = NSRegularExpression.escapedPattern(for: domain)
-            return [
-                "trigger": ["url-filter": "^https?://([^/]+\\.)?\(escaped)(:|/|$)"],
-                "action": ["type": "block"]
-            ]
-        }
+        let rules: [[String: Any]] = clean.flatMap { Self.domainBlockRules(domain: $0) }
         guard let data = try? JSONSerialization.data(withJSONObject: rules, options: []),
               let json = String(data: data, encoding: .utf8) else { return nil }
         do {
@@ -131,11 +132,15 @@ final class ContentBlockerService {
         socialRuleList = nil
         malwareRuleList = nil
         if let store = WKContentRuleListStore.default() {
-            try? await store.removeContentRuleList(forIdentifier: "DarkOnionBlocker_standard_v4")
-            try? await store.removeContentRuleList(forIdentifier: "DarkOnionBlocker_premium_v4")
-            try? await store.removeContentRuleList(forIdentifier: "DarkOnionCryptoMiners_v1")
-            try? await store.removeContentRuleList(forIdentifier: "DarkOnionSocial_v1")
-            try? await store.removeContentRuleList(forIdentifier: "DarkOnionMalware_v1")
+            for oldID in [
+                "DarkOnionBlocker_standard_v4", "DarkOnionBlocker_premium_v4",
+                "DarkOnionBlocker_standard_v5", "DarkOnionBlocker_premium_v5",
+                "DarkOnionCryptoMiners_v1", "DarkOnionSocial_v1", "DarkOnionMalware_v1",
+                "DarkOnionCryptoMiners_v2", "DarkOnionSocial_v2", "DarkOnionMalware_v2",
+                "DarkOnionUserBlocklist_v1", "DarkOnionUserBlocklist_v2"
+            ] {
+                try? await store.removeContentRuleList(forIdentifier: oldID)
+            }
         }
         _ = await loadRuleList(mode: .standard)
         _ = await loadRuleList(mode: .premium)
@@ -183,6 +188,11 @@ final class ContentBlockerService {
         "track-clicks.xyz", "go-redirect.top", "secure-redirect.click", "push-sub.com", "notix.io"
     ]
 
+    static let thirdPartyOnlyPopupDomains: Set<String> = [
+        "bongacams.com", "chaturbate.com", "stripchat.com", "cam4.com",
+        "livejasmin.com", "jerkmate.com", "shorte.st", "ouo.io", "adf.ly"
+    ]
+
     static let premiumAdAndAdultPopupDomains: [String] = [
         "popads.net", "popcash.net", "propellerads.com", "propellerclick.com", "propu.sh",
         "exoclick.com", "exosrv.com", "syndication.exosrv.com", "syndication.realsrv.com",
@@ -223,37 +233,38 @@ final class ContentBlockerService {
         if !host.isEmpty && premiumAdAndAdultPopupDomains.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
             return true
         }
-        let full = url.absoluteString.lowercased()
-        if full.hasSuffix(".jpg") || full.hasSuffix(".jpeg") || full.hasSuffix(".png") || full.hasSuffix(".webp") || full.hasSuffix(".gif") || full.hasSuffix(".mp4") || full.hasSuffix(".m3u8") {
+        let ext = url.pathExtension.lowercased()
+        if ["jpg", "jpeg", "png", "webp", "gif", "mp4", "m3u8", "webm", "ts", "m4s"].contains(ext) {
             return false
         }
+        let full = url.absoluteString.lowercased()
         return suspiciousAdPathPatterns.contains(where: { full.contains($0) })
     }
 
     private static func buildRulesJSON(mode: AdBlockMode) -> String? {
-        var domains = standardTrackerDomains
-        if mode == .premium {
-            domains.append(contentsOf: premiumAdAndAdultPopupDomains)
+        var rules: [[String: Any]] = []
+        for domain in standardTrackerDomains {
+            rules.append(contentsOf: domainBlockRules(domain: domain, loadType: ["third-party"]))
         }
-        var rules: [[String: Any]] = domains.map { domain in
-            let escaped = NSRegularExpression.escapedPattern(for: domain)
-            return [
-                "trigger": [
-                    "url-filter": "^https?://([^/]+\\.)?\(escaped)(:|/|$)",
-                    "load-type": mode == .premium ? ["third-party", "first-party"] : ["third-party"]
-                ],
-                "action": ["type": "block"]
+        if mode == .premium {
+            for domain in premiumAdAndAdultPopupDomains {
+                let lt = thirdPartyOnlyPopupDomains.contains(domain) ? ["third-party"] : ["third-party", "first-party"]
+                rules.append(contentsOf: domainBlockRules(domain: domain, loadType: lt))
+            }
+            let keywordFilters = [
+                ".*popunder.*", ".*clickunder.*", ".*adserver.*", ".*coin-hive.*",
+                ".*cryptonight.*", ".*preroll[-_]?ad.*", ".*vast[-_]?ad.*", ".*vpaid.*",
+                ".*smartlink.*", ".*directlink.*", ".*afu\\.php.*", ".*click\\.php\\?zone.*"
             ]
-        }
-
-        if mode == .premium {
-            rules.append([
-                "trigger": [
-                    "url-filter": ".*(popunder|clickunder|adserver|coin-hive|cryptonight|preroll[-_]?ad|vast[-_]?ad|vpaid|smartlink|directlink|afu\\.php|click\\.php\\?zone).*",
-                    "resource-type": ["script", "popup", "raw", "document"]
-                ],
-                "action": ["type": "block"]
-            ])
+            for kw in keywordFilters {
+                rules.append([
+                    "trigger": [
+                        "url-filter": kw,
+                        "resource-type": ["script", "popup", "raw", "document"]
+                    ],
+                    "action": ["type": "block"]
+                ])
+            }
             rules.append([
                 "trigger": ["url-filter": ".*"],
                 "action": [
@@ -423,6 +434,10 @@ final class ContentBlockerService {
         });
         if (document.documentElement) {
           mo.observe(document.documentElement, { childList: true, subtree: true });
+        } else {
+          document.addEventListener('DOMContentLoaded', function() {
+            if (document.documentElement) mo.observe(document.documentElement, { childList: true, subtree: true });
+          }, { once: true });
         }
       }
     })();
@@ -756,7 +771,7 @@ final class ContentBlockerService {
         for (var i = 0; i < vs.length; i++) {
           if (!vs[i].paused && !vs[i].ended && vs[i].readyState >= 2) return vs[i];
         }
-        if (lastActiveVideo && lastActiveVideo.readyState >= 1) return lastActiveVideo;
+        if (lastActiveVideo && lastActiveVideo.isConnected && lastActiveVideo.readyState >= 1) return lastActiveVideo;
         return vs.length ? vs[0] : null;
       }
       function findBestMediaElement() {
@@ -764,7 +779,7 @@ final class ContentBlockerService {
         for (var i = 0; i < vs.length; i++) {
           if (!vs[i].paused && !vs[i].ended) return vs[i];
         }
-        if (lastActiveVideo) return lastActiveVideo;
+        if (lastActiveVideo && lastActiveVideo.isConnected) return lastActiveVideo;
         return vs.length ? vs[0] : null;
       }
       function emitMediaState(el) {
@@ -937,8 +952,10 @@ final class ContentBlockerService {
           }
           window.__doTranslateActive = true;
           window.__doTranslateLang = targetLang;
+          var mySession = (window.__doTranslateSession = (window.__doTranslateSession || 0) + 1);
           window.__doOrigTextNodes = [];
           window.__doSeenNodes = new WeakSet();
+          window.__doObservedImgs = new WeakSet();
           window.__doTranslatedImgs = new Set();
           window.__doOverlayByImg = new Map();
           window.__doWaitingImgs = new WeakSet();
@@ -957,7 +974,7 @@ final class ContentBlockerService {
             if (r.width < 110 || r.height < 80) return false;
             var vh = window.innerHeight || 844;
             var vw = window.innerWidth || 390;
-            return (r.bottom > -24 && r.top < vh + 24 && r.right > -24 && r.left < vw + 24);
+            return (r.bottom > -120 && r.top < vh + 120 && r.right > -48 && r.left < vw + 48);
           }
 
           function positionLayer(layer, img, host) {
@@ -1028,7 +1045,7 @@ final class ContentBlockerService {
           }
 
           window.__doApplyTextBatch = function(batchId, translatedArray) {
-            if (!window.__doTranslateActive) return;
+            if (!window.__doTranslateActive || window.__doTranslateSession !== mySession) return;
             var nodes = window.__doBatchMap[batchId];
             if (nodes && translatedArray) {
               for (var i = 0; i < nodes.length && i < translatedArray.length; i++) {
@@ -1040,7 +1057,7 @@ final class ContentBlockerService {
           };
 
           window.__doApplyImageOverlay = function(imgUrl, blocks) {
-            if (!window.__doTranslateActive || !blocks || !blocks.length) return;
+            if (!window.__doTranslateActive || window.__doTranslateSession !== mySession || !blocks || !blocks.length) return;
             if (location.href !== window.__doLastHref) {
               window.__doLastHref = location.href;
               removeAllOverlays();
@@ -1116,8 +1133,8 @@ final class ContentBlockerService {
                 var padY = isFloating ? 0.006 : Math.max(0.007, b.h * 0.06);
                 var maskX = Math.max(1, (b.x - padX) * w);
                 var maskY = Math.max(1, (b.y - padY) * h);
-                var maskW = Math.min(w - maskX - 1, (b.w + padX * 2) * w);
-                var maskH = Math.min(h - maskY - 1, (b.h + padY * 2) * h);
+                var maskW = Math.max(12, Math.min(w - maskX - 1, (b.w + padX * 2) * w));
+                var maskH = Math.max(12, Math.min(h - maskY - 1, (b.h + padY * 2) * h));
                 var isWhiteBubble = !isFloating && ((b.bg || '#FFFFFF').toUpperCase() === '#FFFFFF');
                 var bgCol = isFloating ? 'rgba(12,12,16,0.84)' : (isWhiteBubble ? 'rgba(255,255,255,0.97)' : (b.bg || '#FFFFFF'));
                 var fgCol = isFloating ? '#FFFFFF' : (isWhiteBubble ? '#111111' : (b.fg || '#111111'));
@@ -1129,8 +1146,8 @@ final class ContentBlockerService {
                 var boxY = maskY;
                 var centerX = maskX + maskW / 2;
                 var centerY = maskY + maskH / 2;
-                if (!isFloating && b.t.length >= 4 && boxW < w * 0.28) {
-                  var targetMinW = Math.min(w * 0.42, Math.max(boxW * 1.35, Math.sqrt(b.t.length) * 15.0));
+                if (!isFloating && b.t.length >= 4 && boxW < w * 0.34) {
+                  var targetMinW = Math.min(w * 0.46, Math.max(boxW * 1.45, Math.sqrt(b.t.length) * 16.0));
                   boxW = Math.max(boxW, targetMinW);
                   boxX = Math.max(2, Math.min(w - boxW - 2, centerX - boxW / 2));
                 }
@@ -1155,36 +1172,58 @@ final class ContentBlockerService {
 
                 var span = document.createElement('span');
                 span.textContent = b.t;
-                // Keep whole words intact — NEVER split mid-word like "сексуал / ьно" or "Мя / у.."
                 span.style.cssText = 'display:block;width:100%;font:600 ' + startFont.toFixed(1) + 'px/1.08 -apple-system,BlinkMacSystemFont,sans-serif;text-align:center;word-break:keep-all;overflow-wrap:normal;hyphens:none;-webkit-hyphens:none;letter-spacing:-0.02em;';
                 box.appendChild(span);
                 textLayer.appendChild(box);
 
-                // First shrink font smoothly to fit both width (whole words) & height
+                // First shrink gently down to 8.0px before widening bubble further
                 var curF = startFont;
                 var guard = 0;
+                var softFloor = Math.min(startFont, 8.0);
                 var maxInnerW = Math.max(14, boxW - padH * 2);
                 var maxInnerH = Math.max(12, boxH - padV * 2);
-                while (guard < 60 && curF > fontFloor) {
-                  var sr = span.getBoundingClientRect();
-                  var sw = Math.max(span.scrollWidth || 0, sr.width);
-                  var sh = Math.max(span.scrollHeight || 0, sr.height);
-                  if (sw <= maxInnerW + 0.5 && sh <= maxInnerH + 0.5) break;
-                  curF = Math.max(fontFloor, curF - 0.25);
+                while (guard < 30 && curF > softFloor) {
+                  var sr0 = span.getBoundingClientRect();
+                  if (Math.max(span.scrollWidth || 0, sr0.width) <= maxInnerW + 0.5 && Math.max(span.scrollHeight || 0, sr0.height) <= maxInnerH + 0.5) break;
+                  curF = Math.max(softFloor, curF - 0.4);
                   span.style.fontSize = curF.toFixed(1) + 'px';
                   guard++;
                 }
 
-                // Expand bubble width first if a whole word still overflows horizontally
-                var finalRect = span.getBoundingClientRect();
-                var finalW = Math.max(span.scrollWidth || 0, finalRect.width);
-                if (finalW + padH * 2 > boxW) {
-                  boxW = Math.min(w - 4, finalW + padH * 2 + 6);
+                // Expand width for intact words before shrinking all the way to fontFloor
+                var midRect = span.getBoundingClientRect();
+                var midW = Math.max(span.scrollWidth || 0, midRect.width);
+                if (midW + padH * 2 > boxW && boxW < w - 6) {
+                  boxW = Math.min(w - 4, midW + padH * 2 + 6);
                   boxX = Math.max(2, Math.min(w - boxW - 2, centerX - boxW / 2));
                   box.style.width = boxW.toFixed(1) + 'px';
                   box.style.left = boxX.toFixed(1) + 'px';
+                  maxInnerW = Math.max(14, boxW - padH * 2);
                 }
-                // Re-measure height after final width so bottom lines never clip
+
+                while (guard < 55 && curF > fontFloor) {
+                  var sr = span.getBoundingClientRect();
+                  if (Math.max(span.scrollWidth || 0, sr.width) <= maxInnerW + 0.5 && Math.max(span.scrollHeight || 0, sr.height) <= maxInnerH + 0.5) break;
+                  curF = Math.max(fontFloor, curF - 0.4);
+                  span.style.fontSize = curF.toFixed(1) + 'px';
+                  guard++;
+                }
+
+                // Only break a giant single word if the bubble already spans near full width
+                var finalRect = span.getBoundingClientRect();
+                var finalW = Math.max(span.scrollWidth || 0, finalRect.width);
+                if (finalW + padH * 2 > boxW) {
+                  if (boxW < w - 6) {
+                    boxW = Math.min(w - 4, finalW + padH * 2 + 6);
+                    boxX = Math.max(2, Math.min(w - boxW - 2, centerX - boxW / 2));
+                    box.style.width = boxW.toFixed(1) + 'px';
+                    box.style.left = boxX.toFixed(1) + 'px';
+                  }
+                  if (finalW + padH * 2 > boxW) {
+                    span.style.overflowWrap = 'break-word';
+                    span.style.wordBreak = 'break-word';
+                  }
+                }
                 finalRect = span.getBoundingClientRect();
                 var finalH = Math.max(span.scrollHeight || 0, finalRect.height);
                 if (finalH + padV * 2 > boxH) {
@@ -1378,8 +1417,8 @@ final class ContentBlockerService {
               } else {
                 clearOverlayForImg(img);
               }
-              if (window.__doImgObserver && !img.__doObserved) {
-                img.__doObserved = true;
+              if (window.__doImgObserver && window.__doObservedImgs && !window.__doObservedImgs.has(img)) {
+                window.__doObservedImgs.add(img);
                 window.__doImgObserver.observe(img);
               }
             }
@@ -1441,6 +1480,16 @@ final class ContentBlockerService {
           if (window.MutationObserver) {
             var pendingRoots = [];
             var mutTimer = null;
+            function flushPendingRoots() {
+              mutTimer = null;
+              if (!window.__doTranslateActive) { pendingRoots.length = 0; return; }
+              var batch = pendingRoots.splice(0, 60);
+              scanRoots(batch, false);
+              scanVisibleImages();
+              if (pendingRoots.length > 0 && !mutTimer) {
+                mutTimer = setTimeout(flushPendingRoots, 220);
+              }
+            }
             window.__doMutObserver = new MutationObserver(function(mutations) {
               if (location.href !== window.__doLastHref) {
                 window.__doLastHref = location.href;
@@ -1466,12 +1515,7 @@ final class ContentBlockerService {
               }
               if (needPrune) pruneStaleOverlays();
               if (mutTimer || !pendingRoots.length) return;
-              mutTimer = setTimeout(function() {
-                mutTimer = null;
-                var batch = pendingRoots.splice(0, 60);
-                scanRoots(batch, false);
-                scanVisibleImages();
-              }, 220);
+              mutTimer = setTimeout(flushPendingRoots, 220);
             });
             window.__doMutObserver.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset'] });
           }
@@ -1547,7 +1591,12 @@ final class ContentBlockerService {
           var attrs = ['data-original', 'data-full', 'data-hires', 'data-zoom-image', 'data-large', 'data-src', 'data-lazy-src'];
           for (var a = 0; a < attrs.length; a++) {
             var val = img.getAttribute(attrs[a]);
-            if (val && /^https?:\/\//i.test(val)) return { url: val, alt: img.alt || '' };
+            if (val && !val.startsWith('data:')) {
+              try {
+                var absAttr = new URL(val, location.href).href;
+                if (/^https?:\/\//i.test(absAttr)) return { url: absAttr, alt: img.alt || '' };
+              } catch(e) {}
+            }
           }
           var fromSet = bestFromSrcset(img.getAttribute('srcset'));
           if (fromSet) {
@@ -1661,9 +1710,16 @@ final class ContentBlockerService {
         } catch(err) {}
       }, true);
       window.__darkOnionFillLogin = function(user, pass) {
-        var pw = document.activeElement && document.activeElement.type === 'password'
+        function visiblePw() {
+          var list = document.querySelectorAll('input[type="password"]');
+          for (var i = 0; i < list.length; i++) {
+            if (list[i].offsetParent !== null) return list[i];
+          }
+          return list[0] || null;
+        }
+        var pw = (document.activeElement && document.activeElement.type === 'password')
           ? document.activeElement
-          : document.querySelector('input[type="password"]');
+          : visiblePw();
         if (!pw) return false;
         var root = pw.form || document;
         var uf = findUserField(root, pw);
@@ -1672,16 +1728,24 @@ final class ContentBlockerService {
         return true;
       };
       window.__darkOnionFillPassword = function(pass) {
-        var pw = document.activeElement && document.activeElement.type === 'password'
+        function visiblePw() {
+          var list = document.querySelectorAll('input[type="password"]');
+          for (var i = 0; i < list.length; i++) {
+            if (list[i].offsetParent !== null) return list[i];
+          }
+          return list[0] || null;
+        }
+        var pw = (document.activeElement && document.activeElement.type === 'password')
           ? document.activeElement
-          : document.querySelector('input[type="password"]');
+          : visiblePw();
         if (!pw) return false;
         setNativeValue(pw, pass || '');
-        var root = pw.form || document;
-        var allPw = root.querySelectorAll('input[type="password"]');
-        for (var i = 0; i < allPw.length; i++) {
-          if (allPw[i] !== pw && !allPw[i].value) {
-            setNativeValue(allPw[i], pass || '');
+        if (pw.form) {
+          var allPw = pw.form.querySelectorAll('input[type="password"]');
+          for (var i = 0; i < allPw.length; i++) {
+            if (allPw[i] !== pw && allPw[i].offsetParent !== null && !allPw[i].value) {
+              setNativeValue(allPw[i], pass || '');
+            }
           }
         }
         return true;
@@ -1697,13 +1761,17 @@ final class ContentBlockerService {
       if (!origFetch) return;
       var domains = ['doubleclick.net','google-analytics.com','googletagmanager.com','mc.yandex.ru','facebook.net','popads.net','exoclick.com','juicyads.com','trafficjunky.net','taboola.com','outbrain.com','adsterra.com','propellerads.com'];
       window.fetch = function(input) {
-        var url = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
-        for (var i = 0; i < domains.length; i++) {
-          if (url.indexOf(domains[i]) !== -1) {
-            try { window.webkit.messageHandlers.darkOnionStats.postMessage({ blocked: 1 }); } catch(e) {}
-            return Promise.reject(new Error('Blocked by Aura Block'));
+        var raw = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
+        try {
+          var h = raw ? new URL(raw, location.href).host.toLowerCase() : '';
+          for (var i = 0; i < domains.length; i++) {
+            var d = domains[i];
+            if (h === d || (h.length > d.length && h.slice(-(d.length + 1)) === '.' + d)) {
+              try { window.webkit.messageHandlers.darkOnionStats.postMessage({ blocked: 1 }); } catch(e) {}
+              return Promise.reject(new Error('Blocked by Aura Block'));
+            }
           }
-        }
+        } catch(e) {}
         return origFetch.apply(this, arguments);
       };
     })();
@@ -1814,7 +1882,8 @@ final class ContentBlockerService {
             var rules = [
               'html, body { -webkit-text-size-adjust: 100% !important; max-width: 100vw !important; overflow-x: hidden !important; }',
               'body { padding-left: 6px; padding-right: 6px; box-sizing: border-box !important; }',
-              'img, video, iframe, embed, object, svg { max-width: 100% !important; height: auto !important; }',
+              'img, video { max-width: 100% !important; height: auto !important; }',
+              'iframe, embed, object, svg { max-width: 100% !important; }',
               'pre, code { max-width: 100% !important; overflow-x: auto !important; white-space: pre-wrap; word-break: break-word; }',
               'input[type="text"], input[type="search"], input[type="url"], input[type="password"], textarea, select { max-width: 100% !important; box-sizing: border-box !important; font-size: max(15px, 1em) !important; }',
               'table { max-width: 100% !important; }',
@@ -1833,6 +1902,13 @@ final class ContentBlockerService {
             if (!active) {
               var s = document.getElementById(STYLE_ID);
               if (s && s.parentNode) s.parentNode.removeChild(s);
+              var inj = document.querySelector('meta[name="viewport"][data-do-injected="1"]');
+              if (inj && inj.parentNode) inj.parentNode.removeChild(inj);
+              var mod = document.querySelector('meta[name="viewport"][data-do-orig-vp"]');
+              if (mod) {
+                mod.setAttribute('content', mod.getAttribute('data-do-orig-vp') || '');
+                mod.removeAttribute('data-do-orig-vp');
+              }
               return;
             }
             var host = (location.hostname || '').toLowerCase();
@@ -1966,10 +2042,12 @@ final class ContentBlockerService {
               selected: null,
               frame: null,
               btn: null,
-              hiddenStack: []
+              hiddenStack: [],
+              hideTimers: []
             };
           }
           var st = window.__doHidePickerState;
+          if (!st.hideTimers) st.hideTimers = [];
 
           function notifyCount() {
             try {
@@ -2061,9 +2139,12 @@ final class ContentBlockerService {
               el.style.transition = 'opacity 0.22s cubic-bezier(0.22,1,0.36,1), transform 0.22s cubic-bezier(0.22,1,0.36,1)';
               el.style.opacity = '0';
               el.style.transform = 'scale(0.95)';
-              setTimeout(function() {
-                el.style.display = 'none';
+              var tid = setTimeout(function() {
+                if (st.hiddenStack.indexOf(entry) !== -1) {
+                  el.style.display = 'none';
+                }
               }, 210);
+              st.hideTimers.push(tid);
             } catch(err) {
               el.style.display = 'none';
             }
@@ -2100,6 +2181,9 @@ final class ContentBlockerService {
           }
 
           if (ACTION === 'cancel') {
+            var timers = st.hideTimers || [];
+            for (var t = 0; t < timers.length; t++) { clearTimeout(timers[t]); }
+            st.hideTimers = [];
             var stack = st.hiddenStack || [];
             for (var i = stack.length - 1; i >= 0; i--) {
               var item = stack[i];
@@ -2117,6 +2201,7 @@ final class ContentBlockerService {
           }
 
           if (ACTION === 'commit') {
+            st.hideTimers = [];
             st.hiddenStack = [];
             cleanupListeners();
             return 'committed';
@@ -2226,7 +2311,7 @@ final class ContentBlockerService {
       window.__doVideoAdShield = true;
       var adRe = /(\/vast(\.xml|\?|_|-)|\/vpaid|ima3?\.js|doubleclick\.net\/gampad|pubads\.g\.doubleclick|googlesyndication\.com\/pagead|exosrv\.com\/.*vast|syndication\.exosrv|adserver.*preroll|\/midroll|\/preroll[-_]?ad|ad_tag=|vast_tag=|yandex\.ru\/ads\/video)/i;
       function emitAdBlocked() {
-        try { window.webkit.messageHandlers.darkOnionStats.postMessage({ tracker: 1 }); } catch(e) {}
+        try { window.webkit.messageHandlers.darkOnionStats.postMessage({ blocked: 1 }); } catch(e) {}
       }
       try {
         var origFetch = window.fetch;
@@ -2236,7 +2321,7 @@ final class ContentBlockerService {
               var u = typeof input === 'string' ? input : (input && input.url ? input.url : '');
               if (u && adRe.test(u)) {
                 emitAdBlocked();
-                return Promise.resolve(new Response('', { status: 204, statusText: 'No Content' }));
+                return Promise.resolve(new Response(null, { status: 204, statusText: 'No Content' }));
               }
             } catch(e) {}
             return origFetch.apply(this, arguments);
@@ -2246,6 +2331,7 @@ final class ContentBlockerService {
       try {
         var origOpen = XMLHttpRequest.prototype.open;
         XMLHttpRequest.prototype.open = function(method, url) {
+          this.__doSkipXHR = false;
           try {
             if (url && adRe.test(String(url))) {
               this.__doSkipXHR = true;
@@ -2264,23 +2350,31 @@ final class ContentBlockerService {
           return origSend.apply(this, arguments);
         };
       } catch(e) {}
-      var style = document.createElement('style');
-      style.textContent = `
-        .ytp-ad-overlay-container, .ytp-ad-text-overlay, .video-ads, .ima-ad-container,
-        .vjs-ad-playing .vjs-ad-overlay, .preroll-overlay, .video-ad-overlay,
-        [class*="player-ad-overlay"], [class*="vast-overlay"], [id*="ima-container"] {
-          display: none !important;
-          pointer-events: none !important;
-        }
-      `;
-      (document.head || document.documentElement).appendChild(style);
+      function injectStyle() {
+        var root = document.head || document.documentElement;
+        if (!root) return false;
+        var style = document.createElement('style');
+        style.textContent = `
+          .ytp-ad-overlay-container, .ytp-ad-text-overlay, .video-ads, .ima-ad-container,
+          .vjs-ad-playing .vjs-ad-overlay, .preroll-overlay, .video-ad-overlay,
+          [class*="player-ad-overlay"], [class*="vast-overlay"], [id*="ima-container"] {
+            display: none !important;
+            pointer-events: none !important;
+          }
+        `;
+        root.appendChild(style);
+        return true;
+      }
+      if (!injectStyle()) {
+        document.addEventListener('DOMContentLoaded', injectStyle, { once: true });
+      }
       var skipSelectors = [
         '.ytp-ad-skip-button', '.ytp-ad-skip-button-modern', '.ytp-skip-ad-button',
-        '.skip-ad', '.skip-button', '[class*="skip-ad"]', '[class*="ad-skip"]',
         '.videoAdUiSkipButton', '.jw-skippable .jw-skip'
       ];
       function trySkipAds() {
         try {
+          if (!document.querySelector('video')) return;
           for (var i = 0; i < skipSelectors.length; i++) {
             var btn = document.querySelector(skipSelectors[i]);
             if (btn && btn.offsetParent !== null && typeof btn.click === 'function') {
@@ -2295,7 +2389,7 @@ final class ContentBlockerService {
           }
         } catch(e) {}
       }
-      setInterval(trySkipAds, 900);
+      setInterval(trySkipAds, 1100);
     })();
     """#
 

@@ -36,6 +36,8 @@ final class VaultAuthManager: ObservableObject {
         lastError = nil
     }
 
+    private var isAuthenticating = false
+
     func handleScenePhaseChange(isActive: Bool, isBackground: Bool) {
         let settings = AppSettings.shared
         if isBackground {
@@ -45,20 +47,20 @@ final class VaultAuthManager: ObservableObject {
             }
             if settings.vaultAutoLockTimeout == .immediate {
                 lock()
-            } else {
                 NotificationCenter.default.post(name: .darkOnionLockLocalStorage, object: nil)
             }
         } else if !isActive {
-            if settings.appSwitcherPrivacyBlur {
+            // Avoid locking local storage or flashing the disguise sheet during Face ID / PhotosPicker / Control Center
+            if settings.appSwitcherPrivacyBlur && !isAuthenticating {
                 showPrivacyShield = true
             }
-            NotificationCenter.default.post(name: .darkOnionLockLocalStorage, object: nil)
         } else {
             showPrivacyShield = false
             if let bgDate = backgroundedAt, settings.vaultFaceIDEnabled {
                 let elapsed = Date().timeIntervalSince(bgDate)
                 if elapsed >= Double(settings.vaultAutoLockTimeout.rawValue) {
                     lock()
+                    NotificationCenter.default.post(name: .darkOnionLockLocalStorage, object: nil)
                 }
             }
             backgroundedAt = nil
@@ -102,6 +104,9 @@ final class VaultAuthManager: ObservableObject {
         if !settings.vaultFaceIDEnabled {
             return true
         }
+        guard !isAuthenticating else { return false }
+        isAuthenticating = true
+        defer { isAuthenticating = false }
 
         let context = LAContext()
         context.localizedCancelTitle = "Отмена"

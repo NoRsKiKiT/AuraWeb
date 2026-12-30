@@ -100,7 +100,7 @@ struct WebViewContainer: UIViewRepresentable {
         let desktop = pref.desktopMode ?? tab.desktopMode
         let mobileAdapt = !desktop
         let allowJS = (settings.securityLevel != .paranoid) && pref.allowJavaScript
-        let effectiveAdBlock = pref.adBlockOverride ?? settings.adBlockMode
+        let effectiveAdBlock = settings.effectiveAdBlockMode(for: url.host)
         let effectiveCookie = pref.cookieModeOverride ?? settings.cookieBannerMode
         let effectiveAutoplayBlock = pref.blockAutoplay ?? settings.blockAutoplay
         let effectiveZoom = pref.pageZoom ?? settings.defaultPageZoom
@@ -114,7 +114,9 @@ struct WebViewContainer: UIViewRepresentable {
 
         let ucc = WKUserContentController()
         ucc.add(WeakScriptMessageHandler(coordinator), name: "darkOnionStats")
-        ucc.addUserScript(WKUserScript(source: ContentBlockerService.trackerCounterScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        if effectiveAdBlock != .off {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.trackerCounterScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
         ucc.addUserScript(WKUserScript(source: ContentBlockerService.imageContextScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         ucc.addUserScript(WKUserScript(source: ContentBlockerService.mobileViewportAdaptScriptSource(enabled: mobileAdapt), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         if settings.blockWebRTC {
@@ -234,7 +236,7 @@ struct WebViewContainer: UIViewRepresentable {
         webView.customUserAgent = Self.userAgent(desktop: desktop, randomize: settings.randomizeUserAgent)
 
         let imgPress = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.handleImageLongPress(_:)))
-        imgPress.minimumPressDuration = 0.17
+        imgPress.minimumPressDuration = 0.45
         imgPress.delegate = coordinator
         webView.addGestureRecognizer(imgPress)
 
@@ -274,6 +276,7 @@ struct WebViewContainer: UIViewRepresentable {
         private var lastEmittedProgress: Double = -1
         private var comicScrollObserver: NSObjectProtocol?
         private var retriedOnionURLs: Set<String> = []
+        private var upgradedHTTPURLs: Set<String> = []
         private var errorPageNonce: String?
         private var errorPageFailingURL: URL?
         private var isLoadingErrorPage = false
@@ -328,6 +331,9 @@ struct WebViewContainer: UIViewRepresentable {
                 let t = wv.title
                 DispatchQueue.main.async { [weak self] in
                     guard let self, let tabID = self.currentTabID else { return }
+                    let scheme = u?.scheme?.lowercased() ?? ""
+                    guard scheme == "http" || scheme == "https" else { return }
+                    if self.errorPageFailingURL != nil { return }
                     self.parent.store.updateTabMeta(tabID: tabID, url: u, title: t)
                 }
             }
@@ -336,6 +342,9 @@ struct WebViewContainer: UIViewRepresentable {
                 let t = wv.title
                 DispatchQueue.main.async { [weak self] in
                     guard let self, let tabID = self.currentTabID, let u else { return }
+                    let scheme = u.scheme?.lowercased() ?? ""
+                    guard scheme == "http" || scheme == "https" else { return }
+                    if self.errorPageFailingURL != nil { return }
                     self.parent.store.updateTabMeta(tabID: tabID, url: u, title: t)
                 }
             }
@@ -356,7 +365,16 @@ struct WebViewContainer: UIViewRepresentable {
         func attachHandlers(to webView: WKWebView) {
             let store = parent.store
             store.boundWebViewID = ObjectIdentifier(webView)
-            store.reloadCommand = { [weak webView] in webView?.reload() }
+            store.reloadCommand = { [weak self, weak webView] in
+                guard let webView else { return }
+                if let retryURL = self?.errorPageFailingURL {
+                    self?.errorPageFailingURL = nil
+                    self?.errorPageNonce = nil
+                    webView.load(URLRequest(url: retryURL))
+                } else {
+                    webView.reload()
+                }
+            }
             store.stopCommand = { [weak webView] in webView?.stopLoading() }
             store.goBackCommand = { [weak webView] in webView?.goBack() }
             store.goForwardCommand = { [weak webView] in webView?.goForward() }
@@ -732,19 +750,28 @@ struct WebViewContainer: UIViewRepresentable {
             }
             guard parent.settings.autoHideBarOnScroll, !parent.store.isEditingAddress else { return }
             let delta = clampedY - lastScrollOffsetY
-            lastScrollOffsetY = clampedY
             if clampedY < 40 {
+                lastScrollOffsetY = clampedY
                 if parent.store.isBarCollapsed {
                     withAnimation(Motion.snappy(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
                 }
                 return
             }
             // Ignore bottom bounce zone jitter when reaching end of page
-            if maxY > 40 && clampedY >= maxY - 12 { return }
-            if delta > 14, !parent.store.isBarCollapsed {
-                withAnimation(Motion.snappy(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = true }
-            } else if delta < -10, parent.store.isBarCollapsed {
-                withAnimation(Motion.snappy(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
+            if maxY > 40 && clampedY >= maxY - 12 {
+                lastScrollOffsetY = clampedY
+                return
+            }
+            if delta > 14 {
+                lastScrollOffsetY = clampedY
+                if !parent.store.isBarCollapsed {
+                    withAnimation(Motion.snappy(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = true }
+                }
+            } else if delta < -10 {
+                lastScrollOffsetY = clampedY
+                if parent.store.isBarCollapsed {
+                    withAnimation(Motion.snappy(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
+                }
             }
         }
 
@@ -885,16 +912,15 @@ struct WebViewContainer: UIViewRepresentable {
                    let target = batch["target"] as? String,
                    allowedTranslateTargets.contains(target),
                    let wv = message.webView {
-                    let isOnionPage = (wv.url?.host?.lowercased().hasSuffix(".onion") == true)
-                    let useTor = isOnionPage && self.parent.tor.phase.isConnected
+                    let useTor = self.parent.tor.phase.isConnected
                     let useAccurate = true
                     let safeTexts = Array(texts.prefix(200))
-                    Task {
+                    Task { [weak wv] in
                         let translated = await LiveTranslationService.shared.translateBatch(safeTexts, target: target, useTor: useTor, accurate: useAccurate)
                         guard let jsonData = try? JSONSerialization.data(withJSONObject: translated, options: []),
                               let jsonStr = String(data: jsonData, encoding: .utf8) else { return }
                         await MainActor.run {
-                            wv.evaluateJavaScript("window.__doApplyTextBatch && window.__doApplyTextBatch(\(batchId), \(jsonStr));", completionHandler: nil)
+                            wv?.evaluateJavaScript("window.__doApplyTextBatch && window.__doApplyTextBatch(\(batchId), \(jsonStr));", completionHandler: nil)
                         }
                     }
                 }
@@ -907,8 +933,7 @@ struct WebViewContainer: UIViewRepresentable {
                    allowedTranslateTargets.contains(target),
                    let wv = message.webView {
                     let inlineDataURL = (imgReq["dataURL"] as? String) ?? ""
-                    let isOnionPage = (wv.url?.host?.lowercased().hasSuffix(".onion") == true)
-                    let useTor = isOnionPage && self.parent.tor.phase.isConnected
+                    let useTor = self.parent.tor.phase.isConnected
                     let useAccurate = true
                     let modeTag = useAccurate ? "acc" : "fast"
 
@@ -1048,17 +1073,24 @@ struct WebViewContainer: UIViewRepresentable {
                     decisionHandler(.cancel)
                     return
                 }
-                // Optional HTTPS-Only upgrade for clearnet main-frame navigations (never breaks http://*.onion!)
+                // Optional HTTPS-Only upgrade for clearnet main-frame navigations (never breaks http://*.onion or LAN!)
                 if parent.settings.httpsOnlyClearnet,
                    scheme == "http",
                    isMainFrame,
                    let host = url.host?.lowercased(),
                    !host.hasSuffix(".onion"),
+                   !host.hasSuffix(".local"),
                    host != "localhost",
                    host != "127.0.0.1",
+                   host != "::1",
+                   !host.hasPrefix("192.168."),
+                   !host.hasPrefix("10."),
+                   host.range(of: "^172\\.(1[6-9]|2[0-9]|3[0-1])\\.", options: .regularExpression) == nil,
+                   !upgradedHTTPURLs.contains(url.absoluteString),
                    var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
                     comps.scheme = "https"
                     if let upgraded = comps.url {
+                        upgradedHTTPURLs.insert(url.absoluteString)
                         decisionHandler(.cancel)
                         webView.load(URLRequest(url: upgraded))
                         return
@@ -1136,6 +1168,10 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             Task { @MainActor in
+                let finishedScheme = webView.url?.scheme?.lowercased() ?? ""
+                if self.errorPageFailingURL != nil || (finishedScheme != "http" && finishedScheme != "https") {
+                    return
+                }
                 if let urlStr = webView.url?.absoluteString {
                     self.retriedOnionURLs.remove(urlStr)
                 }
@@ -1152,7 +1188,10 @@ struct WebViewContainer: UIViewRepresentable {
 
                 if pref.autoTranslateRU || shouldLiveTranslate {
                     let lang = self.parent.settings.translationTarget.rawValue
-                    webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: true), completionHandler: nil)
+                    webView.evaluateJavaScript("Boolean(window.__doTranslateActive && window.__doTranslateLang === '\(lang)')") { [weak webView] res, _ in
+                        if (res as? Bool) == true { return }
+                        webView?.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: true), completionHandler: nil)
+                    }
                 } else if pref.autoReaderMode {
                     self.parent.store.extractReaderCommand? { title, blocks in
                         Task { @MainActor in

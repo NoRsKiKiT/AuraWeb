@@ -12,9 +12,18 @@ struct TabSearchOverlay: View {
     @State private var query = ""
     @FocusState private var focused: Bool
 
+    private var totalMatchedTabsCount: Int {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let allowed = store.tabs.filter { ($0.scope != .vault || vaultAuth.isUnlocked) && $0.url != nil }
+        if q.isEmpty { return allowed.count }
+        return allowed.filter {
+            $0.title.lowercased().contains(q) || ($0.urlString?.lowercased().contains(q) ?? false)
+        }.count
+    }
+
     private var matchedTabs: [TabItem] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let allowed = store.tabs.filter { $0.scope != .vault || vaultAuth.isUnlocked }
+        let allowed = store.tabs.filter { ($0.scope != .vault || vaultAuth.isUnlocked) && $0.url != nil }
         if q.isEmpty { return Array(allowed.prefix(12)) }
         return allowed.filter {
             $0.title.lowercased().contains(q) || ($0.urlString?.lowercased().contains(q) ?? false)
@@ -32,7 +41,7 @@ struct TabSearchOverlay: View {
     var body: some View {
         NavigationStack {
             List {
-                Section(L10n.t("Открытые вкладки (\(matchedTabs.count))", "Open Tabs (\(matchedTabs.count))")) {
+                Section(L10n.t("Открытые вкладки (\(totalMatchedTabsCount))", "Open Tabs (\(totalMatchedTabsCount))")) {
                     ForEach(matchedTabs) { tab in
                         Button {
                             store.selectTab(tab)
@@ -246,7 +255,7 @@ struct OfflineArchiveView: View {
     private var archiveContent: some View {
         List {
             if manager.items.isEmpty {
-                Text(L10n.t("Архив пуст. В меню «…» нажмите «Сохранить оффлайн» или зажмите любое фото.", "Archive is empty. Use Save Offline in Page Menu or long-press any photo."))
+                Text(L10n.t("Архив пуст. В меню щита нажмите «Сохранить оффлайн» или зажмите любое фото.", "Archive is empty. Use Save Offline in the Shield menu or long-press any photo."))
                     .font(.system(size: 13.5))
                     .foregroundStyle(.secondary)
                     .listRowBackground(ThemePalette.surface(mode: settings.themeMode))

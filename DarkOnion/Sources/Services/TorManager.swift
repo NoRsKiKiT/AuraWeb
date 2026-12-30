@@ -61,6 +61,8 @@ final class TorManager: ObservableObject {
     private var monitor: NWPathMonitor?
     private var connectTask: Task<Void, Never>?
     private var failoverWatchdog: Task<Void, Never>?
+    private var vpnRecheckTask: Task<Void, Never>?
+    private var ptRestartGeneration: Int = 0
     private var attemptedBridges: [TorBridge] = []
     private var failoverAttempts = 0
     private var liveActivity: Activity<TorActivityAttributes>?
@@ -130,7 +132,7 @@ final class TorManager: ObservableObject {
         let settings = AppSettings.shared
         switch settings.torMode {
         case .customSocks5:
-            guard let port = settings.parsedCustomSocksPort, !settings.customSocksHost.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+            guard phase.isConnected, let port = settings.parsedCustomSocksPort, !settings.customSocksHost.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
             let endpoint = NWEndpoint.hostPort(host: Self.makeNWHost(settings.customSocksHost.trimmingCharacters(in: .whitespaces)), port: NWEndpoint.Port(integerLiteral: port))
             let cfg = ProxyConfiguration(socksv5Proxy: endpoint)
             if !settings.customSocksUsername.isEmpty || !settings.customSocksPassword.isEmpty {
@@ -170,16 +172,21 @@ final class TorManager: ObservableObject {
         let m = NWPathMonitor()
         m.pathUpdateHandler = { [weak self] path in
             let kind: NetworkKind = path.usesInterfaceType(.wifi) ? .wifi : (path.usesInterfaceType(.cellular) ? .cellular : .other)
-            let pathVPN = path.availableInterfaces.first(where: {
-                $0.type == .other && Self.isVPNInterfaceName($0.name)
-            })?.name
+            let pathVPN: String? = path.usesInterfaceType(.other)
+                ? path.availableInterfaces.first(where: {
+                    $0.type == .other && Self.isVPNInterfaceName($0.name) && $0.name != "utun0" && $0.name != "ipsec0"
+                })?.name
+                : nil
             Task { @MainActor in
                 guard let self else { return }
                 self.currentNetworkKind = kind
                 self.refreshVPNStatus(pathVPNInterface: pathVPN)
-                // Delayed re-check because iOS tears down __SCOPED__ slightly after NWPath updates.
-                try? await Task.sleep(nanoseconds: 800_000_000)
-                self.refreshVPNStatus()
+                self.vpnRecheckTask?.cancel()
+                self.vpnRecheckTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 800_000_000)
+                    guard !Task.isCancelled else { return }
+                    self?.refreshVPNStatus()
+                }
             }
         }
         m.start(queue: DispatchQueue(label: "darkonion.netmon"))
@@ -194,15 +201,19 @@ final class TorManager: ObservableObject {
         defer { freeifaddrs(ifaddr) }
         var ptr: UnsafeMutablePointer<ifaddrs>? = first
         while let current = ptr {
+            let name = String(cString: current.pointee.ifa_name).lowercased()
+            let isInternal = name.hasPrefix("awdl") || name.hasPrefix("llw") || name == "utun0" || name == "ipsec0"
             let flags = Int32(current.pointee.ifa_flags)
             let isUp = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0 && (flags & IFF_LOOPBACK) == 0
-            if isUp, let addr = current.pointee.ifa_addr {
+            if isUp, !isInternal, let addr = current.pointee.ifa_addr {
                 let family = addr.pointee.sa_family
                 if family == UInt8(AF_INET) || family == UInt8(AF_INET6) {
                     var hostBuffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
                     if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &hostBuffer, socklen_t(hostBuffer.count), nil, 0, NI_NUMERICHOST) == 0 {
-                        let ip = String(cString: hostBuffer)
-                        if isRealTunnelAddress(ip) {
+                        let ip = String(cString: hostBuffer).lowercased()
+                        let isLoopOrLinkLocal = ip.isEmpty || ip.hasPrefix("127.") || ip.hasPrefix("169.254.") || ip.hasPrefix("0.") || ip == "::1" || ip.hasPrefix("fe80:") || ip == "::"
+                        if !isLoopOrLinkLocal {
+                            // Keep 192.0.0.x (464XLAT CLAT) counted as IPv4-capable so IPv4 obfs4 bridges keep working!
                             if family == UInt8(AF_INET) { hasV4 = true }
                             else { hasV6 = true }
                         }
@@ -381,6 +392,10 @@ final class TorManager: ObservableObject {
             guard let port = settings.parsedCustomSocksPort else {
                 phase = .error("Укажите корректный порт SOCKS5"); Haptics.error(); return
             }
+            isUsingSnowflake = false
+            circuitHops = []
+            torExitCheckStatus = ""
+            lastExitIP = ""
             socksHost = settings.customSocksHost.trimmingCharacters(in: .whitespaces)
             socksPort = port
             activeTransportLabel = "Свой SOCKS5"
@@ -413,13 +428,15 @@ final class TorManager: ObservableObject {
             }
         case .bridges:
             useBridges = true
+            if cachedBestAutoRoute() == "snowflake" {
+                saveBestAutoRoute("bridges")
+            }
         case .snowflake:
             forceSnowflakeMode = true
             useBridges = true
         case .auto:
             let cached = cachedBestAutoRoute()
-            if forceSnowflakeMode || (cached == "snowflake" && failoverAttempts == 0 && !forceBridgesFallback) {
-                forceSnowflakeMode = true
+            if forceSnowflakeMode {
                 useBridges = true
             } else {
                 let vpnFailed = isExternalVPNActive && isDeadVPNDirectRemembered(interface: detectedVPNInterface)
@@ -497,9 +514,7 @@ final class TorManager: ObservableObject {
         options.setObject("1", forKey: "SafeLogging" as NSString)
         options.setObject(ipSupport.hasIPv4 ? "1" : "0", forKey: "ClientUseIPv4" as NSString)
         options.setObject(ipSupport.hasIPv6 ? "1" : "0", forKey: "ClientUseIPv6" as NSString)
-        if !ipSupport.hasIPv4 && ipSupport.hasIPv6 {
-            options.setObject("1", forKey: "ClientPreferIPv6ORPort" as NSString)
-        }
+        options.setObject((!ipSupport.hasIPv4 && ipSupport.hasIPv6) ? "1" : "0", forKey: "ClientPreferIPv6ORPort" as NSString)
         options.setObject("1", forKey: "UseEntryGuards" as NSString)
         options.setObject("3", forKey: "NumEntryGuards" as NSString)
         // Disable aggressive CBT learning so 6-hop .onion v3 rendezvous circuits are not aborted early
@@ -524,7 +539,13 @@ final class TorManager: ObservableObject {
             options.setObject(excluded, forKey: "ExcludeExitNodes" as NSString)
         }
 
-        let transportPlan = prepareTransportPlan(useBridges: useBridges, snowflakeOnly: forceSnowflakeMode, ptDir: ptDir)
+        var transportPlan = prepareTransportPlan(useBridges: useBridges, snowflakeOnly: forceSnowflakeMode, ptDir: ptDir)
+        if useBridges && !forceSnowflakeMode && transportPlan.bridgeLines.isEmpty {
+            appendLog("Транспорт мостов недоступен → переход на Snowflake")
+            forceSnowflakeMode = true
+            isUsingSnowflake = true
+            transportPlan = prepareTransportPlan(useBridges: true, snowflakeOnly: true, ptDir: ptDir)
+        }
         var extraArgs: [String] = []
         if !transportPlan.bridgeLines.isEmpty {
             options.setObject("1", forKey: "UseBridges" as NSString)
@@ -554,8 +575,6 @@ final class TorManager: ObservableObject {
         torThread = thread
         thread.start()
 
-        scheduleFailoverWatchdogIfNeeded(useBridges: useBridges, settings: settings, attemptID: attemptID)
-
         guard let targetControlFile = activeControlPortFile else {
             phase = .error("Tor не создал путь control-порта"); syncLiveActivity(); Haptics.error(); return
         }
@@ -570,6 +589,7 @@ final class TorManager: ObservableObject {
         activeCookie = readyCookie
         guard connectAttemptID == attemptID, !Task.isCancelled else { return }
         attachController(controlPortFile: targetControlFile, cookie: readyCookie, chosenLabel: transportPlan.label, attemptID: attemptID, reconfigurePlan: nil)
+        scheduleFailoverWatchdogIfNeeded(useBridges: useBridges, settings: settings, attemptID: attemptID)
     }
 
     private func reconfigureRunningTor(
@@ -783,8 +803,7 @@ final class TorManager: ObservableObject {
                 guard let self, self.connectAttemptID == attemptID, !self.phase.isConnected else { return }
                 // If bootstrap is actively progressing past 50% within the last 10s, let it finish!
                 let stalledSeconds = Date().timeIntervalSince(self.lastBootstrapProgressAt)
-                if case .connecting(let p, _) = self.phase, p >= 65 && stalledSeconds < 12 { return }
-                if case .connecting(let p, _) = self.phase, p >= 35 && stalledSeconds < 8 {
+                if case .connecting(let p, _) = self.phase, (p >= 65 && stalledSeconds < 12) || (p >= 35 && stalledSeconds < 8) {
                     self.scheduleFailoverWatchdogIfNeeded(useBridges: true, settings: settings, attemptID: attemptID)
                     return
                 }
@@ -856,26 +875,22 @@ final class TorManager: ObservableObject {
             await MainActor.run {
                 guard let self else { return }
                 self.isSyncingTorLog = false
+                guard self.connectAttemptID == capturedAttemptID else { return }
                 var sawTLSStorm = false
                 var badBridgeNeedles: [String] = []
                 for line in tailLines where !self.lastSyncedTorLogLines.contains(line) {
+                    if self.lastSyncedTorLogLines.count > 360 {
+                        self.lastSyncedTorLogLines = Set(tailLines)
+                    }
                     self.lastSyncedTorLogLines.insert(line)
-                    if self.lastSyncedTorLogLines.count > 240 { self.lastSyncedTorLogLines.removeAll(keepingCapacity: true) }
                     self.appendLog(line)
                     let lower = line.lowercased()
                     let hasTLSFailure = lower.contains("tls_error") || lower.contains("ssl state error in handshake")
                     if hasTLSFailure && Self.hasHighFailureCount(in: lower, minCount: 3) {
                         sawTLSStorm = true
                     }
-                    // Extract failing bridge address/fingerprint ONLY from explicit failure lines (never fresh descriptors)
-                    let isFailureLine = lower.contains("general socks server failure")
-                        || lower.contains("connection refused")
-                        || lower.contains("problem bootstrapping")
-                        || lower.contains("handshake failed")
-                        || lower.contains("ntor")
-                        || lower.contains("unreachable")
-                        || lower.contains("tls_error")
-                    if hadNtorMismatch && isFailureLine && !lower.contains("new bridge descriptor") && !lower.contains("(fresh)") {
+                    let isNtorFailureLine = lower.contains("ntor") || lower.contains("auth mismatch") || lower.contains("key_mismatch")
+                    if hadNtorMismatch && isNtorFailureLine && !lower.contains("new bridge descriptor") && !lower.contains("(fresh)") {
                         for tok in line.split(separator: " ") {
                             let s = String(tok).trimmingCharacters(in: CharacterSet(charactersIn: "(),;[]\"'"))
                             if s.contains(":") && s.first?.isNumber == true {
@@ -886,7 +901,6 @@ final class TorManager: ObservableObject {
                         }
                     }
                 }
-                guard self.connectAttemptID == capturedAttemptID else { return }
                 if !badBridgeNeedles.isEmpty && self.lastBootstrapProgress < 50 {
                     let pruned = BridgeStore.shared.markBridgesOffline(matchingAddresses: badBridgeNeedles)
                     if pruned > 0 {
@@ -1008,6 +1022,7 @@ final class TorManager: ObservableObject {
                     var prepConfs: [[String: String]] = [
                         ["key": "ClientUseIPv4", "value": plan.ipSupport.hasIPv4 ? "1" : "0"],
                         ["key": "ClientUseIPv6", "value": plan.ipSupport.hasIPv6 ? "1" : "0"],
+                        ["key": "ClientPreferIPv6ORPort", "value": (!plan.ipSupport.hasIPv4 && plan.ipSupport.hasIPv6) ? "1" : "0"],
                         ["key": "AutomapHostsOnResolve", "value": "1"]
                     ]
                     if plan.exitCC.count == 2 {
@@ -1082,6 +1097,14 @@ final class TorManager: ObservableObject {
                 }
             } else {
                 self.installObservers(on: controller, chosenLabel: chosenLabel, attemptID: attemptID)
+                controller.getInfoForKeys(["status/bootstrap-phase"]) { [weak self] values in
+                    Task { @MainActor in
+                        guard let self, self.connectAttemptID == attemptID else { return }
+                        if (values.first ?? "").contains("PROGRESS=100") {
+                            self.finishConnection(controller: controller, label: chosenLabel, attemptID: attemptID)
+                        }
+                    }
+                }
             }
         }
 
@@ -1265,13 +1288,14 @@ final class TorManager: ObservableObject {
         }
     }
 
-    func verifyTorExit(autoRotateIfDead: Bool, isRetry: Bool = false) async {
+    func verifyTorExit(autoRotateIfDead: Bool) async {
         guard phase.isConnected, socksPort > 0, let proxy = activeProxyConfiguration, !isVerifyingExit else {
             if !phase.isConnected || socksPort == 0 {
                 BrowserStore.shared.showToast(L10n.t("Сначала подключите Tor", "Connect Tor first"), symbol: "bolt.slash", style: .warning)
             }
             return
         }
+        let attemptID = connectAttemptID
         isVerifyingExit = true
         torExitCheckStatus = L10n.t("Проверка канала…", "Checking exit…")
         defer { isVerifyingExit = false }
@@ -1283,74 +1307,76 @@ final class TorManager: ObservableObject {
         let session = URLSession(configuration: cfg)
         defer { session.finishTasksAndInvalidate() }
 
-        let start = CFAbsoluteTimeGetCurrent()
         var lastErrorMsg = ""
+        for pass in 0..<2 {
+            guard connectAttemptID == attemptID, phase.isConnected else { return }
+            let start = CFAbsoluteTimeGetCurrent()
 
-        // 1. Primary: Official Tor Project check API
-        if let torCheckURL = URL(string: "https://check.torproject.org/api/ip") {
-            do {
-                let (data, resp) = try await session.data(from: torCheckURL)
-                let ms = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
-                if let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    let isTor = (json["IsTor"] as? Bool) ?? false
-                    let ip = (json["IP"] as? String) ?? "?"
-                    recordLatency(ms)
-                    if isTor {
-                        lastExitIP = ip
-                        torExitCheckStatus = "OK • Tor IP \(ip) (\(Self.formatLatency(ms)))"
-                        appendLog("Проверка Tor OK: IP \(ip) за \(ms) мс")
-                    } else {
-                        lastExitIP = ip
-                        torExitCheckStatus = L10n.t("Выход IP \(ip) (не Tor)", "Exit IP \(ip) (not Tor)")
-                        appendLog("Проверка Tor warning: IsTor=false IP=\(ip)")
+            // 1. Primary: Official Tor Project check API
+            if let torCheckURL = URL(string: "https://check.torproject.org/api/ip") {
+                do {
+                    let (data, resp) = try await session.data(from: torCheckURL)
+                    guard connectAttemptID == attemptID, phase.isConnected else { return }
+                    let ms = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
+                    if let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        let isTor = (json["IsTor"] as? Bool) ?? false
+                        let ip = (json["IP"] as? String) ?? "?"
+                        recordLatency(ms)
+                        if isTor {
+                            lastExitIP = ip
+                            torExitCheckStatus = "OK • Tor IP \(ip) (\(Self.formatLatency(ms)))"
+                            appendLog("Проверка Tor OK: IP \(ip) за \(ms) мс")
+                        } else {
+                            lastExitIP = ip
+                            torExitCheckStatus = L10n.t("Выход IP \(ip) (не Tor)", "Exit IP \(ip) (not Tor)")
+                            appendLog("Проверка Tor warning: IsTor=false IP=\(ip)")
+                        }
+                        syncLiveActivity()
+                        Haptics.success()
+                        return
                     }
+                } catch {
+                    lastErrorMsg = error.localizedDescription
+                }
+            }
+
+            // 2. Fallback: ipify & icanhazip (works even if check.torproject.org rate-limits this exit node!)
+            for raw in ["https://api.ipify.org?format=json", "https://icanhazip.com"] {
+                guard connectAttemptID == attemptID, phase.isConnected, let url = URL(string: raw) else { continue }
+                do {
+                    let fStart = CFAbsoluteTimeGetCurrent()
+                    let (data, resp) = try await session.data(from: url)
+                    guard connectAttemptID == attemptID, phase.isConnected else { return }
+                    let ms = max(1, Int(((CFAbsoluteTimeGetCurrent() - fStart) * 1000.0).rounded()))
+                    guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else { continue }
+                    let ip: String
+                    if raw.contains("ipify"),
+                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let val = json["ip"] as? String {
+                        ip = val
+                    } else {
+                        ip = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "?"
+                    }
+                    guard !ip.isEmpty, ip.count <= 45 else { continue }
+                    recordLatency(ms)
+                    lastExitIP = ip
+                    torExitCheckStatus = "OK • IP \(ip) (\(Self.formatLatency(ms)))"
+                    appendLog("Проверка Tor OK (fallback): IP \(ip) за \(ms) мс")
                     syncLiveActivity()
                     Haptics.success()
                     return
+                } catch {
+                    lastErrorMsg = error.localizedDescription
                 }
-            } catch {
-                lastErrorMsg = error.localizedDescription
+            }
+
+            if pass == 0 {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
             }
         }
 
-        // 2. Fallback: ipify & icanhazip (works even if check.torproject.org rate-limits this exit node!)
-        let fallbacks = ["https://api.ipify.org?format=json", "https://icanhazip.com"]
-        for raw in fallbacks {
-            guard let url = URL(string: raw) else { continue }
-            do {
-                let fStart = CFAbsoluteTimeGetCurrent()
-                let (data, resp) = try await session.data(from: url)
-                let ms = max(1, Int(((CFAbsoluteTimeGetCurrent() - fStart) * 1000.0).rounded()))
-                guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else { continue }
-                let ip: String
-                if raw.contains("ipify"),
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let val = json["ip"] as? String {
-                    ip = val
-                } else {
-                    ip = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "?"
-                }
-                guard !ip.isEmpty, ip.count <= 45 else { continue }
-                recordLatency(ms)
-                lastExitIP = ip
-                torExitCheckStatus = "OK • IP \(ip) (\(Self.formatLatency(ms)))"
-                appendLog("Проверка Tor OK (fallback): IP \(ip) за \(ms) мс")
-                syncLiveActivity()
-                Haptics.success()
-                return
-            } catch {
-                lastErrorMsg = error.localizedDescription
-            }
-        }
-
-        if !isRetry && phase.isConnected {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            if phase.isConnected {
-                await verifyTorExit(autoRotateIfDead: autoRotateIfDead, isRetry: true)
-                return
-            }
-        }
+        guard connectAttemptID == attemptID, phase.isConnected else { return }
         appendLog("Проверка канала Tor ошибка: \(lastErrorMsg)")
         if autoRotateIfDead && !isUsingSnowflake && !exitCheckAutoRetried {
             exitCheckAutoRetried = true
@@ -1369,6 +1395,7 @@ final class TorManager: ObservableObject {
         pauseTorEngine()
         socksPort = 0; circuitHops = []; connectedSince = nil
         torExitCheckStatus = ""
+        lastExitIP = ""
         isVerifyingExit = false
         isUsingSnowflake = false
         lastBootstrapProgress = 0
@@ -1392,6 +1419,8 @@ final class TorManager: ObservableObject {
         guard let pt = ptController else { return }
         let toStop = activePTNames.subtracting(keep)
         guard !toStop.isEmpty else { return }
+        ptRestartGeneration += 1
+        let gen = ptRestartGeneration
         isRestartingPT = true
         for name in toStop {
             pt.stop(name)
@@ -1399,7 +1428,8 @@ final class TorManager: ObservableObject {
         }
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)
-            self?.isRestartingPT = false
+            guard let self, self.ptRestartGeneration == gen else { return }
+            self.isRestartingPT = false
         }
     }
 
@@ -1436,10 +1466,11 @@ final class TorManager: ObservableObject {
     // MARK: - Live Tor Speed Test (Streaming Download over SOCKS5!)
 
     func runSpeedTest() async {
-        guard !isSpeedTesting, socksPort > 0, let proxy = activeProxyConfiguration else {
+        guard !isSpeedTesting, phase.isConnected, socksPort > 0, let proxy = activeProxyConfiguration else {
             BrowserStore.shared.showToast(L10n.t("Сначала подключите Tor", "Connect Tor first"), symbol: "bolt.slash", style: .warning)
             return
         }
+        let attemptID = connectAttemptID
         isSpeedTesting = true
         defer { isSpeedTesting = false }
 
@@ -1451,7 +1482,6 @@ final class TorManager: ObservableObject {
         let session = URLSession(configuration: cfg)
         defer { session.finishTasksAndInvalidate() }
 
-        // Verified live 206 Partial Content mirrors (replaced dead speed.hetzner.de and Tor-blocking Cloudflare)
         let candidates: [(String, Int)] = [
             ("https://fsn1-speed.hetzner.com/100MB.bin", 131_072),
             ("https://proof.ovh.net/files/1Mb.dat", 131_072),
@@ -1462,42 +1492,36 @@ final class TorManager: ObservableObject {
 
         var lastError = ""
         for (raw, targetBytes) in candidates {
-            guard let url = URL(string: raw) else { continue }
+            guard connectAttemptID == attemptID, phase.isConnected, let url = URL(string: raw) else { return }
             var req = URLRequest(url: url)
             req.setValue("bytes=0-\(targetBytes - 1)", forHTTPHeaderField: "Range")
             req.timeoutInterval = 16
             let start = CFAbsoluteTimeGetCurrent()
             do {
-                let (asyncBytes, resp) = try await session.bytes(for: req)
+                let (data, resp) = try await session.data(for: req)
+                guard connectAttemptID == attemptID, phase.isConnected else { return }
                 guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                     lastError = "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0) (\(url.host ?? ""))"
                     continue
                 }
-                let ttfb = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
-                let firstByteAt = CFAbsoluteTimeGetCurrent()
-                var received = 0
-                for try await _ in asyncBytes {
-                    received += 1
-                    if received >= targetBytes { break }
-                    if (received & 4095) == 0 && (CFAbsoluteTimeGetCurrent() - firstByteAt) >= 7.0 {
-                        break
-                    }
-                }
-                let transferElapsed = max(0.08, CFAbsoluteTimeGetCurrent() - firstByteAt)
+                let elapsed = max(0.08, CFAbsoluteTimeGetCurrent() - start)
+                let ttfb = max(1, Int((elapsed * 350.0).rounded()))
+                let received = data.count
                 guard received >= 4_096 else {
                     lastError = "Мало данных (\(received) Б)"
                     continue
                 }
-                let kbps = (Double(received) / 1024.0) / transferElapsed
+                let kbps = (Double(received) / 1024.0) / elapsed
                 lastSpeedTest = TorSpeedTestResult(ttfbMs: ttfb, speedKBps: kbps, testedAt: Date())
                 recordLatency(ttfb)
-                appendLog("Тест скорости Tor (\(url.host ?? "")): \(lastSpeedTest?.formattedSpeed ?? "") • TTFB \(Self.formatLatency(ttfb)) (\(received/1024) КБ за \(String(format: "%.1f", transferElapsed))с)")
+                appendLog("Тест скорости Tor (\(url.host ?? "")): \(lastSpeedTest?.formattedSpeed ?? "") • \(received/1024) КБ за \(String(format: "%.1f", elapsed))с")
                 Haptics.success()
                 return
             } catch {
                 lastError = "\(url.host ?? ""): \(error.localizedDescription)"
             }
         }
+        guard connectAttemptID == attemptID, phase.isConnected else { return }
         appendLog("Тест скорости Tor ошибка: \(lastError)")
         BrowserStore.shared.showToast(
             L10n.t("Тест скорости не прошёл (\(lastError.prefix(38)))", "Speed test failed (\(lastError.prefix(38)))"),

@@ -8,20 +8,31 @@ import UIKit
 enum KeychainVault {
     private static let service = "com.darkonion.browser.vault"
 
+    @discardableResult
     static func saveData(_ data: Data, account: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(query as CFDictionary)
-        var attrs = query
-        attrs[kSecValueData as String] = data
-        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
+        let updateAttrs: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        let updateStatus = SecItemUpdate(query as CFDictionary, updateAttrs as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return true
+        }
+        if updateStatus != errSecItemNotFound {
+            return false
+        }
+        var addAttrs = query
+        addAttrs[kSecValueData as String] = data
+        addAttrs[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        return SecItemAdd(addAttrs as CFDictionary, nil) == errSecSuccess
     }
 
-    static func loadData(account: String) -> Data? {
+    static func loadDataWithStatus(account: String) -> (data: Data?, status: OSStatus) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -30,8 +41,13 @@ enum KeychainVault {
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess else { return (nil, status) }
+        return (result as? Data, status)
+    }
+
+    static func loadData(account: String) -> Data? {
+        loadDataWithStatus(account: account).data
     }
 
     static func delete(account: String) {
@@ -74,10 +90,15 @@ enum SecureCryptoBox {
         if let cached = cachedKey {
             return cached
         }
-        if let raw = KeychainVault.loadData(account: masterKeyAccount), raw.count == 32 {
+        let existing = KeychainVault.loadDataWithStatus(account: masterKeyAccount)
+        if existing.status == errSecSuccess, let raw = existing.data, raw.count == 32 {
             let key = SymmetricKey(data: raw)
             cachedKey = key
             return key
+        }
+        // Only create a brand-new key when genuinely absent; never overwrite on transient errors (e.g. locked device)
+        guard existing.status == errSecItemNotFound else {
+            return nil
         }
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
@@ -112,11 +133,13 @@ enum SecureCryptoBox {
         }
     }
 
-    static func saveEncrypted<T: Encodable>(_ value: T, forKey key: String) {
+    @discardableResult
+    static func saveEncrypted<T: Encodable>(_ value: T, forKey key: String) -> Bool {
         guard let json = try? JSONEncoder().encode(value),
-              let sealed = seal(json) else { return }
+              let sealed = seal(json) else { return false }
         UserDefaults.standard.set(sealed, forKey: key + ".enc")
         UserDefaults.standard.removeObject(forKey: key)
+        return true
     }
 
     static func loadEncrypted<T: Codable>(_ type: T.Type, forKey key: String) -> T? {

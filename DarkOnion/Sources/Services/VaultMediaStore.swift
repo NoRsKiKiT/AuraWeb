@@ -127,10 +127,16 @@ final class VaultMediaStore: ObservableObject {
         return candidate
     }
 
+    private var indexLoadFailed = false
+
     private func load() {
         if let decoded = SecureCryptoBox.loadEncrypted([VaultMediaItem].self, forKey: indexKey) {
             let fm = FileManager.default
             items = decoded.filter { fm.fileExists(atPath: fileURL(for: $0).path) }
+            indexLoadFailed = false
+        } else if UserDefaults.standard.data(forKey: indexKey) != nil {
+            // Encrypted index exists on disk but failed to decrypt right now — never overwrite it with []
+            indexLoadFailed = true
         }
         var loadedTags = SecureCryptoBox.loadEncrypted([String].self, forKey: tagsKey) ?? []
         if !UserDefaults.standard.bool(forKey: clearedPresetsKey) {
@@ -144,6 +150,7 @@ final class VaultMediaStore: ObservableObject {
     }
 
     private func save() {
+        guard !indexLoadFailed else { return }
         SecureCryptoBox.saveEncrypted(items, forKey: indexKey)
     }
 
@@ -175,6 +182,19 @@ final class VaultMediaStore: ObservableObject {
         saveTags()
         save()
         Haptics.light()
+    }
+
+    func ensureTag(_ tag: String, on itemID: UUID) {
+        guard let idx = items.firstIndex(where: { $0.id == itemID }) else { return }
+        if !availableTags.contains(tag) {
+            availableTags.append(tag)
+            saveTags()
+        }
+        if !items[idx].tags.contains(tag) {
+            items[idx].tags.append(tag)
+            save()
+            Haptics.selection()
+        }
     }
 
     func toggleTag(_ tag: String, on itemID: UUID) {
@@ -882,7 +902,7 @@ struct VaultMediaTagEditorSheet: View {
                             .foregroundStyle(primary)
                         Button(L10n.t("Добавить", "Add")) {
                             if let tag = mediaStore.addAvailableTag(customTagDraft) {
-                                mediaStore.toggleTag(tag, on: itemID)
+                                mediaStore.ensureTag(tag, on: itemID)
                             }
                             customTagDraft = ""
                         }
@@ -1020,7 +1040,10 @@ struct VaultMediaViewer: View {
                 player?.play()
             }
         }
-        .onDisappear { player?.pause() }
+        .onDisappear {
+            player?.pause()
+            player = nil
+        }
         .sheet(isPresented: $showShare) {
             if let item { ShareSheet(items: [mediaStore.fileURL(for: item)]) }
         }

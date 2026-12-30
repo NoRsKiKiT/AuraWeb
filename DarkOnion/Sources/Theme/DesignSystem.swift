@@ -569,11 +569,13 @@ struct LiquidGlassBackground<S: InsettableShape>: View {
 
     var body: some View {
         let light = colorScheme == .light
+        let isOLED = !light && AppSettings.shared.themeMode == .oled
+        let darkSurface = isOLED ? wpTheme.adaptiveOLEDSurface : Color(hex: "1C1C1F")
         let tintAccent = wpTheme.hasWallpaperTint ? (light ? wpTheme.adaptiveAccentLight : wpTheme.adaptiveAccentDark) : (light ? Color(hex: "1C1C1E") : .white)
         if #available(iOS 26.0, *) {
             let fillColor: Color = light
                 ? Color.white.opacity(max(0.30, tintOpacity * 0.60))
-                : wpTheme.adaptiveOLEDSurface.opacity(max(0.28, tintOpacity * 0.62))
+                : darkSurface.opacity(max(0.28, tintOpacity * 0.62))
             let tintColor: Color = light
                 ? tintAccent.opacity(interactive ? 0.14 : 0.07)
                 : tintAccent.opacity(interactive ? 0.12 : 0.06)
@@ -585,7 +587,7 @@ struct LiquidGlassBackground<S: InsettableShape>: View {
         } else {
             let overlayColor: Color = light
                 ? Color.white.opacity(max(0.50, tintOpacity * 0.80))
-                : wpTheme.adaptiveOLEDSurface.opacity(max(0.52, tintOpacity))
+                : darkSurface.opacity(max(0.52, tintOpacity))
             let shadowColor: Color = light ? Color.black.opacity(0.06) : Color.black.opacity(0.36)
             shape
                 .fill(.ultraThinMaterial)
@@ -1023,7 +1025,7 @@ struct WallpaperBackdrop: View {
                     }
                     LinearGradient(
                         colors: isLight
-                            ? [Color.white.opacity(0.24), Color.clear, Color.white.opacity(0.30)]
+                            ? [Color.white.opacity(0.46), Color.white.opacity(0.28), Color.white.opacity(0.52)]
                             : [Color.black.opacity(0.32), Color.black.opacity(0.14), Color.black.opacity(0.46)],
                         startPoint: .top,
                         endPoint: .bottom
@@ -1120,7 +1122,6 @@ private final class SecureContainerView: UIView {
 
     private func secureCanvasView() -> UIView? {
         secureField.subviews.first(where: { String(describing: type(of: $0)).contains("Canvas") })
-            ?? secureField.subviews.first
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {

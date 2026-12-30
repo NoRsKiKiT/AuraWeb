@@ -176,7 +176,6 @@ struct OnboardingView: View {
                 endRadius: max(w, h) * 0.68
             )
         }
-        .drawingGroup()
         .ignoresSafeArea()
     }
 

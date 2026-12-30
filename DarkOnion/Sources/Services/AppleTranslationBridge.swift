@@ -127,6 +127,8 @@ final class AppleTranslationBridge: ObservableObject {
         #endif
     }
 
+    private var jobTimeoutTask: Task<Void, Never>?
+
     private func enqueue(_ job: PendingJob) {
         queue.append(job)
         pumpNextIfNeeded()
@@ -137,6 +139,8 @@ final class AppleTranslationBridge: ObservableObject {
     }
 
     fileprivate func completeCurrentJob(with result: [String]?) {
+        jobTimeoutTask?.cancel()
+        jobTimeoutTask = nil
         guard !queue.isEmpty else {
             isProcessing = false
             return
@@ -153,6 +157,14 @@ final class AppleTranslationBridge: ObservableObject {
         activeSourceID = next.sourceLang
         activeTargetID = next.targetLang
         activeJobToken = next.id
+        jobTimeoutTask?.cancel()
+        let timeoutNs: UInt64 = next.prepareOnly ? 90_000_000_000 : 12_000_000_000
+        let jobID = next.id
+        jobTimeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: timeoutNs)
+            guard !Task.isCancelled, let self, self.peekCurrentJob()?.id == jobID else { return }
+            self.completeCurrentJob(with: nil)
+        }
     }
 }
 

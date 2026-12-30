@@ -329,6 +329,7 @@ struct BookmarksManagerView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
+    @State private var showAddSheet = false
 
     var body: some View {
         let primary = ThemePalette.primaryText(highContrast: true)
@@ -403,14 +404,16 @@ struct BookmarksManagerView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         store.editingFavorite = nil
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { store.showAddFavoriteSheet = true }
+                        showAddSheet = true
                     } label: { Image(systemName: "plus").foregroundStyle(primary) }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }.foregroundStyle(primary)
                 }
             }
+        }
+        .sheet(isPresented: $showAddSheet) {
+            AddFavoriteSheet(store: store, settings: settings)
         }
         .preferredColorScheme(ThemePalette.colorScheme)
     }
@@ -760,13 +763,16 @@ struct ShareSheet: UIViewControllerRepresentable {
 
 struct ToastBanner: View {
     let message: ToastMessage
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var isLight: Bool { colorScheme == .light }
 
     private var tint: Color {
         switch message.style {
         case .success: return ThemePalette.online
         case .warning: return ThemePalette.warning
         case .error: return ThemePalette.danger
-        case .info: return .white
+        case .info: return isLight ? Color(hex: "1C1C1E") : .white
         }
     }
 
@@ -777,7 +783,7 @@ struct ToastBanner: View {
                 .foregroundStyle(tint)
             Text(message.text)
                 .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(isLight ? Color(hex: "1C1C1E") : .white)
                 .lineLimit(1)
         }
         .padding(.horizontal, 16)

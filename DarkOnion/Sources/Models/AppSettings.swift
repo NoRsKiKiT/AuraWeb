@@ -351,7 +351,7 @@ final class AppSettings: ObservableObject {
         clearDataOnExit = defaults.bool(forKey: "clearDataOnExit")
         translationTarget = TranslationLanguage(rawValue: defaults.string(forKey: "translationTarget") ?? "") ?? .ru
         ocrSourceLanguage = OCRSourceLanguage(rawValue: defaults.string(forKey: "ocrSourceLanguage") ?? "") ?? .auto
-        ocrQualityAccurate = true
+        ocrQualityAccurate = defaults.object(forKey: "ocrQualityAccurate") as? Bool ?? true
         stripTrackingParams = defaults.bool(forKey: "stripTrackingParams")
         randomizeUserAgent = defaults.bool(forKey: "randomizeUserAgent")
         saveHistory = defaults.bool(forKey: "saveHistory")
