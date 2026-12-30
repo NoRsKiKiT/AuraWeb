@@ -225,6 +225,7 @@ struct PrivacySettingsView: View {
             // 5. Key Privacy Controls
             Section(L10n.t("ПРИВАТНОСТЬ", "PRIVACY")) {
                 iconToggle("key.fill", [Color(hex: "F59E0B"), Color(hex: "FBBF24")], L10n.t("Сохранять пароли", "Offer to save passwords"), isOn: $settings.offerSavePasswords)
+                iconToggle("eye.trianglebadge.exclamationmark.fill", [Color(hex: "7C3AED"), Color(hex: "A855F7")], L10n.t("Защита от скриншотов", "Block screenshots (Private)"), isOn: $settings.blockPrivateScreenshots)
                 iconToggle("clock.badge.xmark", [Color(hex: "636366"), Color(hex: "8E8E93")], L10n.t("Не писать .onion в историю", "Skip .onion in history"), isOn: $settings.skipHistoryForOnion)
                 iconToggle("trash.circle.fill", [Color(hex: "FF3B30"), Color(hex: "FF6B4A")], L10n.t("Очищать данные при выходе", "Clear data on exit"), isOn: $settings.clearDataOnExit)
                 iconToggle("arrow.up.forward.app.fill", [Color(hex: "F97316"), Color(hex: "FB923C")], L10n.t("Спрашивать перед внеш. прил.", "Confirm external apps"), isOn: $settings.confirmExternalApps)

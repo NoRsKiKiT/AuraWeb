@@ -112,10 +112,14 @@ final class BrowserStore: ObservableObject {
     var exportFullPagePDFCommand: ((@escaping (URL?) -> Void) -> Void)?
     @Published var isPageTranslated: Bool = false
     @Published var isSpeakingPage: Bool = false
+    @Published var showScrollEdgeButton: Bool = false
+    @Published var isNearPageBottom: Bool = false
     @Published var activeLiveTranslateHosts: Set<String> = []
     private var pendingScrollProgress: [UUID: Double] = [:]
     private var tabsPendingScrollRestore: [UUID: String] = [:]
     var fillLoginCommand: ((String, String) -> Void)?
+    var fillGeneratedPasswordCommand: ((String) -> Void)?
+    var scrollToEdgeCommand: ((Bool) -> Void)?
 
     // Isolated persistent datastore ID for Vault (`porno`) so comics keep login/chapter while isolated from regular tabs
     let vaultDataStoreUUID = UUID(uuidString: "D48B0A10-1234-4B9E-8F55-2026DA091000")!

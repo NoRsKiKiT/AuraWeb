@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PasswordManagerView: View {
     @ObservedObject var settings: AppSettings
@@ -10,6 +11,8 @@ struct PasswordManagerView: View {
     @State private var editingCredential: SavedCredential?
     @State private var showEditor = false
     @State private var revealedIDs: Set<UUID> = []
+    @State private var showCSVImporter = false
+    @State private var csvExportURL: URL?
 
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var rowBg: Color { ThemePalette.surface(mode: settings.themeMode) }
@@ -60,13 +63,32 @@ struct PasswordManagerView: View {
         .toolbar {
             if manager.isUnlocked {
                 ToolbarItem(placement: isEmbedded ? .topBarTrailing : .topBarLeading) {
-                    Button {
-                        editingCredential = nil
-                        showEditor = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .fontWeight(.semibold)
-                            .foregroundStyle(textPrimary)
+                    HStack(spacing: 12) {
+                        Menu {
+                            Button(L10n.t("Экспорт CSV", "Export CSV"), systemImage: "square.and.arrow.up") {
+                                let csv = manager.exportCSV()
+                                let out = FileManager.default.temporaryDirectory.appendingPathComponent("AuraWeb_Passwords.csv")
+                                if (try? csv.write(to: out, atomically: true, encoding: .utf8)) != nil {
+                                    csvExportURL = out
+                                }
+                            }
+                            .disabled(manager.credentials.isEmpty)
+                            Button(L10n.t("Импорт CSV", "Import CSV"), systemImage: "square.and.arrow.down") {
+                                showCSVImporter = true
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .fontWeight(.medium)
+                                .foregroundStyle(textPrimary)
+                        }
+                        Button {
+                            editingCredential = nil
+                            showEditor = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(textPrimary)
+                        }
                     }
                 }
             }
@@ -84,6 +106,32 @@ struct PasswordManagerView: View {
         .sheet(isPresented: $showEditor) {
             PasswordEditorSheet(settings: settings, existing: editingCredential) { saved in
                 manager.addOrUpdate(saved)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { csvExportURL != nil },
+            set: { if !$0 { csvExportURL = nil } }
+        )) {
+            if let csvExportURL {
+                ShareSheet(items: [csvExportURL])
+            }
+        }
+        .fileImporter(
+            isPresented: $showCSVImporter,
+            allowedContentTypes: [.commaSeparatedText, .plainText],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                if let raw = try? String(contentsOf: url, encoding: .utf8) {
+                    let count = manager.importCSV(raw)
+                    BrowserStore.shared.showToast(
+                        L10n.t("Импортировано: \(count)", "Imported: \(count)"),
+                        symbol: count > 0 ? "checkmark.circle.fill" : "info.circle",
+                        style: count > 0 ? .success : .info
+                    )
+                }
             }
         }
     }

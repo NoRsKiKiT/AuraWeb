@@ -468,6 +468,22 @@ struct WebViewContainer: UIViewRepresentable {
                 let js = "var a=\(json); window.__darkOnionFillLogin && window.__darkOnionFillLogin(a[0], a[1]);"
                 webView.evaluateJavaScript(js, completionHandler: nil)
             }
+            store.fillGeneratedPasswordCommand = { [weak webView] pass in
+                guard let webView,
+                      let data = try? JSONSerialization.data(withJSONObject: [pass], options: []),
+                      let json = String(data: data, encoding: .utf8) else { return }
+                let js = "var a=\(json); window.__darkOnionFillPassword && window.__darkOnionFillPassword(a[0]);"
+                webView.evaluateJavaScript(js, completionHandler: nil)
+            }
+            store.scrollToEdgeCommand = { [weak webView] toTop in
+                guard let webView else { return }
+                let sv = webView.scrollView
+                let inset = sv.adjustedContentInset
+                let minY = -inset.top
+                let maxY = max(minY, sv.contentSize.height - sv.bounds.height + inset.bottom)
+                let targetY = toTop ? minY : maxY
+                sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: targetY), animated: true)
+            }
             store.saveOfflineArchiveCommand = { [weak webView, weak store] in
                 guard let webView, let store else { return }
                 let pageTitle = webView.title ?? "Страница"
@@ -689,6 +705,23 @@ struct WebViewContainer: UIViewRepresentable {
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             let inset = scrollView.adjustedContentInset
             let scrollable = scrollView.contentSize.height - scrollView.bounds.height + inset.top + inset.bottom
+            let minY = -inset.top
+            let maxY = max(minY, scrollView.contentSize.height - scrollView.bounds.height + inset.bottom)
+            let clampedY = max(minY, min(maxY, scrollView.contentOffset.y))
+            if !parent.store.isEditingAddress,
+               let tabID = currentTabID,
+               tabID == parent.store.activeTabID {
+                let shouldShowEdge = scrollable > scrollView.bounds.height * 1.4 && (clampedY > 180 || (scrollView.isDragging || scrollView.isDecelerating))
+                let nearBottom = clampedY >= maxY - 220
+                if parent.store.showScrollEdgeButton != shouldShowEdge {
+                    withAnimation(Motion.snappy(reduced: parent.settings.reducedMotionOverride)) {
+                        parent.store.showScrollEdgeButton = shouldShowEdge
+                    }
+                }
+                if parent.store.isNearPageBottom != nearBottom {
+                    parent.store.isNearPageBottom = nearBottom
+                }
+            }
             if !parent.store.isEditingAddress,
                (scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating),
                let tabID = currentTabID,
@@ -698,9 +731,6 @@ struct WebViewContainer: UIViewRepresentable {
                 parent.store.updateActiveTabScrollProgress(progress)
             }
             guard parent.settings.autoHideBarOnScroll, !parent.store.isEditingAddress else { return }
-            let minY = -inset.top
-            let maxY = max(minY, scrollView.contentSize.height - scrollView.bounds.height + inset.bottom)
-            let clampedY = max(minY, min(maxY, scrollView.contentOffset.y))
             let delta = clampedY - lastScrollOffsetY
             lastScrollOffsetY = clampedY
             if clampedY < 40 {
@@ -1082,6 +1112,8 @@ struct WebViewContainer: UIViewRepresentable {
             }
             errorPageNonce = nil
             errorPageFailingURL = nil
+            if parent.store.showScrollEdgeButton { parent.store.showScrollEdgeButton = false }
+            if parent.store.isNearPageBottom { parent.store.isNearPageBottom = false }
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
@@ -1365,7 +1397,9 @@ struct WebViewContainer: UIViewRepresentable {
                     Task { @MainActor in self.parent.store.moveTabToVault(linkURL) }
                 })
                 items.append(UIAction(title: L10n.t("Скопировать ссылку", "Copy Link"), image: UIImage(systemName: "doc.on.doc")) { _ in
-                    UIPasteboard.general.string = linkURL.absoluteString
+                    guard let self else { return }
+                    let clean = self.parent.settings.stripTrackingParams ? URLSanitizer.stripTrackingParameters(from: linkURL) : linkURL
+                    UIPasteboard.general.string = clean.absoluteString
                     Task { @MainActor in Haptics.light() }
                 })
                 if let imgURL = imageURL {

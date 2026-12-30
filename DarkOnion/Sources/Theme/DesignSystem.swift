@@ -1044,3 +1044,124 @@ struct WallpaperBackdrop: View {
         .allowsHitTesting(false)
     }
 }
+
+// MARK: - Screenshot & Screen-Recording Shield (iOS Secure TextField Canvas)
+
+struct SecureScreenshotProtectedView<Content: View>: View {
+    let enabled: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if enabled {
+            SecureCanvasRepresentable(content: content())
+        } else {
+            content()
+        }
+    }
+}
+
+private final class SecureContainerView: UIView {
+    let secureField = UITextField()
+    var hostedView: UIView? {
+        didSet { attachHostIfReady() }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        secureField.isSecureTextEntry = true
+        secureField.isUserInteractionEnabled = false
+        secureField.backgroundColor = .clear
+        secureField.borderStyle = .none
+        addSubview(secureField)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        setNeedsLayout()
+        layoutIfNeeded()
+        attachHostIfReady()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        secureField.frame = bounds
+        secureField.layoutIfNeeded()
+        attachHostIfReady()
+        if let canvas = secureCanvasView() {
+            canvas.isUserInteractionEnabled = true
+            canvas.frame = secureField.bounds
+            hostedView?.frame = canvas.bounds
+        } else {
+            hostedView?.frame = bounds
+        }
+    }
+
+    func attachHostIfReady() {
+        guard let hostedView else { return }
+        if let canvas = secureCanvasView() {
+            canvas.isUserInteractionEnabled = true
+            canvas.backgroundColor = .clear
+            if hostedView.superview !== canvas {
+                hostedView.removeFromSuperview()
+                canvas.addSubview(hostedView)
+            }
+            canvas.frame = secureField.bounds
+            hostedView.frame = canvas.bounds
+        } else if hostedView.superview == nil {
+            addSubview(hostedView)
+            hostedView.frame = bounds
+        }
+    }
+
+    private func secureCanvasView() -> UIView? {
+        secureField.subviews.first(where: { String(describing: type(of: $0)).contains("Canvas") })
+            ?? secureField.subviews.first
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isHidden, alpha > 0.01, isUserInteractionEnabled else { return nil }
+        if let hostedView {
+            let converted = hostedView.convert(point, from: self)
+            if let hit = hostedView.hitTest(converted, with: event) {
+                return hit
+            }
+        }
+        return nil
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.contains(point)
+    }
+}
+
+private struct SecureCanvasRepresentable<Content: View>: UIViewRepresentable {
+    let content: Content
+
+    func makeCoordinator() -> Coordinator { Coordinator(content: content) }
+
+    func makeUIView(context: Context) -> SecureContainerView {
+        let container = SecureContainerView()
+        let host = context.coordinator.hostingController
+        host.view.backgroundColor = .clear
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.hostedView = host.view
+        return container
+    }
+
+    func updateUIView(_ uiView: SecureContainerView, context: Context) {
+        context.coordinator.hostingController.rootView = content
+        uiView.attachHostIfReady()
+    }
+
+    final class Coordinator {
+        let hostingController: UIHostingController<Content>
+        init(content: Content) {
+            self.hostingController = UIHostingController(rootView: content)
+        }
+    }
+}

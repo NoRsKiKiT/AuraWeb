@@ -31,15 +31,17 @@ struct RootBrowserView: View {
                     if tor.shouldBlockClearnetRequests || (tab.isOnion && !tor.phase.isConnected && settings.torMode != .customSocks5) {
                         torWaitingInterstitial(url: url)
                     } else {
-                        WebViewContainer(
-                            tab: tab,
-                            url: url,
-                            proxyGeneration: tor.proxyGeneration,
-                            store: store,
-                            tor: tor,
-                            settings: settings
-                        )
-                        .id("\(tab.id.uuidString)-\(tor.proxyGeneration.uuidString)")
+                        SecureScreenshotProtectedView(enabled: settings.blockPrivateScreenshots && (tab.scope == .incognito || tab.scope == .vault)) {
+                            WebViewContainer(
+                                tab: tab,
+                                url: url,
+                                proxyGeneration: tor.proxyGeneration,
+                                store: store,
+                                tor: tor,
+                                settings: settings
+                            )
+                            .id("\(tab.id.uuidString)-\(tor.proxyGeneration.uuidString)")
+                        }
                         .ignoresSafeArea(edges: .bottom)
                         .overlay {
                             if settings.comicBrightnessDimmer > 0.01 {
@@ -96,6 +98,27 @@ struct RootBrowserView: View {
                     )
                 }
                 .ignoresSafeArea(.keyboard, edges: .bottom)
+
+                // Compact floating «Вверх / Вниз» pill on long pages
+                if store.showScrollEdgeButton,
+                   store.activeTab?.url != nil,
+                   !store.isEditingAddress,
+                   !store.showShieldMenu,
+                   !store.showTabsOverview,
+                   !store.isHideElementMode,
+                   !store.passwordFieldFocused {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            scrollEdgePill
+                        }
+                    }
+                    .padding(.trailing, max(12, metrics.horizontalPadding - 2))
+                    .padding(.bottom, (store.isBarCollapsed ? 58 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 16)
+                    .transition(.scale(scale: 0.85, anchor: .trailing).combined(with: .opacity))
+                    .zIndex(14)
+                }
 
                 // Optional comic reader edge tap zones (smooth page-down / page-up)
                 if settings.comicTapTurnPages && store.activeTab?.url != nil && !store.isEditingAddress && !store.showShieldMenu {
@@ -221,6 +244,10 @@ struct RootBrowserView: View {
                 store.voiceSearchRequested = false
                 startVoiceInput()
             }
+        }
+        .onChange(of: store.activeTabID) { _, _ in
+            store.showScrollEdgeButton = false
+            store.isNearPageBottom = false
         }
         .sheet(isPresented: $store.showAddFavoriteSheet) { AddFavoriteSheet(store: store, settings: settings) }
         .sheet(isPresented: $store.showBookmarksSheet) { BookmarksManagerView(store: store, settings: settings) }
@@ -429,44 +456,117 @@ struct RootBrowserView: View {
         .shadow(color: .black.opacity(isLight ? 0.12 : 0.45), radius: 12, y: 6)
     }
 
+    private var scrollEdgePill: some View {
+        let isLight = settings.themeMode == .light
+        let fg: Color = isLight ? Color(hex: "1C1C1E") : .white
+        let divColor: Color = isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.14)
+        return VStack(spacing: 0) {
+            Button {
+                Haptics.light()
+                store.scrollToEdgeCommand?(true)
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(fg.opacity(store.isNearPageBottom ? 1.0 : 0.78))
+                    .frame(width: 38, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.t("Вверх", "Scroll to Top"))
+
+            Rectangle()
+                .fill(divColor)
+                .frame(width: 20, height: 0.6)
+
+            Button {
+                Haptics.light()
+                store.scrollToEdgeCommand?(false)
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(fg.opacity(store.isNearPageBottom ? 0.35 : 0.92))
+                    .frame(width: 38, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.t("Вниз", "Scroll to Bottom"))
+        }
+        .background {
+            LiquidGlassBackground(shape: Capsule(), tintOpacity: max(0.76, settings.glassOpacity), interactive: true)
+        }
+        .shadow(color: .black.opacity(isLight ? 0.10 : 0.36), radius: 10, y: 4)
+    }
+
     private var passwordAutofillPill: some View {
         let primary = ThemePalette.primaryText(highContrast: true)
-        return Button {
-            Haptics.light()
-            Task {
-                let host = store.activeTab?.url?.host
-                let wasUnlocked = passwordManager.isUnlocked
-                var unlocked = wasUnlocked
-                if !unlocked {
-                    unlocked = await passwordManager.unlock(reason: L10n.t("Заполнить пароль для \(host ?? "сайта")", "Fill password for \(host ?? "site")"))
+        return HStack(spacing: 8) {
+            Button {
+                Haptics.light()
+                Task {
+                    let host = store.activeTab?.url?.host
+                    let wasUnlocked = passwordManager.isUnlocked
+                    var unlocked = wasUnlocked
+                    if !unlocked {
+                        unlocked = await passwordManager.unlock(reason: L10n.t("Заполнить пароль для \(host ?? "сайта")", "Fill password for \(host ?? "site")"))
+                    }
+                    guard unlocked else { return }
+                    let matches = passwordManager.matchingCredentials(for: host)
+                    if let first = matches.first, matches.count == 1 {
+                        store.fillLoginCommand?(first.username, first.password)
+                        store.passwordFieldFocused = false
+                        if !wasUnlocked { passwordManager.lock() }
+                        store.showToast(L10n.t("Пароль подставлен", "Password filled"), symbol: "key.fill", style: .success)
+                    } else {
+                        store.showPasswordManager = true
+                    }
                 }
-                guard unlocked else { return }
-                let matches = passwordManager.matchingCredentials(for: host)
-                if let first = matches.first, matches.count == 1 {
-                    store.fillLoginCommand?(first.username, first.password)
-                    store.passwordFieldFocused = false
-                    if !wasUnlocked { passwordManager.lock() }
-                    store.showToast(L10n.t("Пароль подставлен", "Password filled"), symbol: "key.fill", style: .success)
-                } else {
-                    store.showPasswordManager = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "key.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(wpTheme.activeAccent)
+                    Text(L10n.t("Заполнить (Face ID)", "Autofill (Face ID)"))
+                        .font(ThemePalette.uiFont(12, weight: .semibold))
+                        .foregroundStyle(primary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 8)
+                .background {
+                    LiquidGlassBackground(shape: Capsule(), tintOpacity: max(0.75, settings.glassOpacity), interactive: true)
                 }
             }
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: "key.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(wpTheme.activeAccent)
-                Text(L10n.t("Заполнить пароль (Face ID)", "Autofill Password (Face ID)"))
-                    .font(ThemePalette.uiFont(12.5, weight: .semibold))
-                    .foregroundStyle(primary)
+            .buttonStyle(LiquidPressStyle())
+
+            Button {
+                let pwd = PasswordManagerService.generateStrongPassword(length: 20, includeSymbols: true)
+                store.fillGeneratedPasswordCommand?(pwd)
+                ClipboardGuard.copySensitive(pwd, expiresIn: 30)
+                store.passwordFieldFocused = false
+                Haptics.success()
+                store.showToast(
+                    L10n.t("Сложный пароль создан и скопирован (30с)", "Strong password filled & copied (30s)"),
+                    symbol: "lock.rotation",
+                    style: .success
+                )
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(wpTheme.activeAccent)
+                    Text(L10n.t("Сгенерировать", "Generate"))
+                        .font(ThemePalette.uiFont(12, weight: .semibold))
+                        .foregroundStyle(primary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background {
+                    LiquidGlassBackground(shape: Capsule(), tintOpacity: max(0.75, settings.glassOpacity), interactive: true)
+                }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background {
-                LiquidGlassBackground(shape: Capsule(), tintOpacity: max(0.75, settings.glassOpacity), interactive: true)
-            }
+            .buttonStyle(LiquidPressStyle())
         }
-        .buttonStyle(LiquidPressStyle())
     }
 
     // MARK: - Context-Aware Liquid Glass Shield Menu (Home: Tor-only | Website: Tor + Aura Block + Translate + Privacy)
@@ -630,7 +730,8 @@ struct RootBrowserView: View {
 
                         // Share, Bookmark, Read Later, Find
                         shieldMenuRow("square.and.arrow.up", L10n.t("Поделиться", "Share"), fg: fg) {
-                            let u = store.activeTab?.url
+                            let raw = store.activeTab?.url
+                            let u = raw.map { settings.stripTrackingParams ? URLSanitizer.stripTrackingParameters(from: $0) : $0 }
                             closeShieldMenu()
                             shieldShareURL = u
                         }

@@ -217,6 +217,113 @@ final class PasswordManagerService: ObservableObject {
         return Int(byte) % upperBound
     }
 
+    func exportCSV() -> String {
+        guard isUnlocked else { return "" }
+        func csvEscape(_ raw: String) -> String {
+            let escaped = raw.replacingOccurrences(of: "\"", with: "\"\"")
+            return "\"\(escaped)\""
+        }
+        var lines = ["name,url,username,password,note"]
+        for c in credentials {
+            let url = c.normalizedDomain.hasPrefix("http") ? c.normalizedDomain : "https://\(c.normalizedDomain)"
+            lines.append([
+                csvEscape(c.normalizedDomain),
+                csvEscape(url),
+                csvEscape(c.username),
+                csvEscape(c.password),
+                csvEscape(c.notes)
+            ].joined(separator: ","))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    @discardableResult
+    func importCSV(_ raw: String) -> Int {
+        guard isUnlocked else { return 0 }
+        let rows = Self.parseCSVRows(raw)
+        guard !rows.isEmpty else { return 0 }
+        var added = 0
+        for (idx, cols) in rows.enumerated() {
+            guard cols.count >= 4 else { continue }
+            let col0 = cols[0].trimmingCharacters(in: .whitespacesAndNewlines)
+            let col1 = cols[1].trimmingCharacters(in: .whitespacesAndNewlines)
+            let user = cols[2].trimmingCharacters(in: .whitespacesAndNewlines)
+            let pass = cols[3]
+            if idx == 0 && col1.lowercased() == "url" && user.lowercased() == "username" {
+                continue
+            }
+            let domainCandidate = col1.isEmpty ? col0 : col1
+            guard !domainCandidate.isEmpty, !pass.isEmpty else { continue }
+            let note = cols.count >= 5 ? cols[4] : ""
+            var item = SavedCredential(domain: domainCandidate, username: user, password: pass, notes: note)
+            item.domain = item.normalizedDomain
+            guard !item.domain.isEmpty else { continue }
+            if let existingIdx = credentials.firstIndex(where: { $0.normalizedDomain == item.domain && $0.username == item.username }) {
+                if credentials[existingIdx].password != item.password {
+                    credentials[existingIdx].password = item.password
+                    credentials[existingIdx].notes = item.notes
+                    credentials[existingIdx].updatedAt = Date()
+                    added += 1
+                }
+            } else {
+                credentials.insert(item, at: 0)
+                added += 1
+            }
+        }
+        if added > 0 {
+            saveToKeychain()
+            Haptics.success()
+        }
+        return added
+    }
+
+    private static func parseCSVRows(_ text: String) -> [[String]] {
+        var rows: [[String]] = []
+        var row: [String] = []
+        var field = ""
+        var inQuotes = false
+        let chars = Array(text)
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if inQuotes {
+                if ch == "\"" {
+                    if i + 1 < chars.count && chars[i + 1] == "\"" {
+                        field.append("\"")
+                        i += 1
+                    } else {
+                        inQuotes = false
+                    }
+                } else {
+                    field.append(ch)
+                }
+            } else {
+                if ch == "\"" {
+                    inQuotes = true
+                } else if ch == "," {
+                    row.append(field)
+                    field = ""
+                } else if ch == "\n" || ch == "\r" {
+                    if ch == "\r" && i + 1 < chars.count && chars[i + 1] == "\n" { i += 1 }
+                    row.append(field)
+                    field = ""
+                    if row.contains(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                        rows.append(row)
+                    }
+                    row = []
+                } else {
+                    field.append(ch)
+                }
+            }
+            i += 1
+        }
+        row.append(field)
+        if row.contains(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+            rows.append(row)
+        }
+        return rows
+    }
+
     static func isWeak(_ password: String) -> Bool {
         if password.count < 10 { return true }
         var hasUpper = false, hasLower = false, hasDigit = false, hasSym = false

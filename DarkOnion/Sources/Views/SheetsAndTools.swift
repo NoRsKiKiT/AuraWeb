@@ -16,10 +16,48 @@ struct AddressEditorOverlay: View {
         }
     }
 
+    private var queryTrimmed: String {
+        store.addressInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private var matchingOpenTabs: [TabItem] {
+        guard !queryTrimmed.isEmpty else { return [] }
+        return store.tabs
+            .filter { tab in
+                guard let u = tab.urlString, !u.isEmpty else { return false }
+                if tab.scope == .vault && !VaultAuthManager.shared.isUnlocked { return false }
+                if tab.id == store.activeTabID { return false }
+                return u.lowercased().contains(queryTrimmed) || tab.title.lowercased().contains(queryTrimmed)
+            }
+            .sorted { ($0.scope == store.activeScope ? 0 : 1) < ($1.scope == store.activeScope ? 0 : 1) }
+            .prefix(3)
+            .map { $0 }
+    }
+
+    private var matchingHistory: [HistoryEntry] {
+        guard !queryTrimmed.isEmpty else { return [] }
+        let openURLs = Set(matchingOpenTabs.compactMap { $0.urlString?.lowercased() })
+        var seen: Set<String> = []
+        var out: [HistoryEntry] = []
+        for entry in store.history {
+            let key = entry.urlString.lowercased()
+            guard !openURLs.contains(key), !seen.contains(key) else { continue }
+            if key.contains(queryTrimmed) || entry.title.lowercased().contains(queryTrimmed) {
+                seen.insert(key)
+                out.append(entry)
+                if out.count >= max(1, 5 - matchingOpenTabs.count) { break }
+            }
+        }
+        return out
+    }
+
     var body: some View {
         let isLight = settings.themeMode == .light
         let primary = ThemePalette.primaryText(highContrast: true)
         let secondary = ThemePalette.secondaryText(highContrast: true)
+        let openMatches = matchingOpenTabs
+        let histMatches = matchingHistory
+
         return ZStack {
             Rectangle()
                 .fill(.ultraThinMaterial)
@@ -29,8 +67,96 @@ struct AddressEditorOverlay: View {
                     dismissOverlay()
                 }
 
-            VStack(spacing: 0) {
+            VStack(spacing: 8) {
                 Spacer(minLength: 24)
+
+                // Smart Open-Tab & History Suggestions (only shown while typing)
+                if !openMatches.isEmpty || !histMatches.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(openMatches.enumerated()), id: \.element.id) { idx, tab in
+                            Button {
+                                Haptics.selection()
+                                dismissOverlay()
+                                store.activeScope = tab.scope
+                                store.activeTabID = tab.id
+                                store.syncActiveAddress()
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "arrow.right.circle.fill")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(WallpaperThemeEngine.shared.activeAccent)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(tab.title.isEmpty ? (tab.url?.host ?? "") : tab.title)
+                                            .font(ThemePalette.uiFont(13.5, weight: .semibold))
+                                            .foregroundStyle(primary)
+                                            .lineLimit(1)
+                                        Text(tab.url?.host ?? tab.urlString ?? "")
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 6)
+                                    Text(L10n.t("Открыта", "Switch"))
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(WallpaperThemeEngine.shared.activeAccent)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(WallpaperThemeEngine.shared.activeAccent.opacity(isLight ? 0.12 : 0.20)))
+                                }
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 9)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            if idx < openMatches.count - 1 || !histMatches.isEmpty {
+                                Divider().opacity(0.25).padding(.leading, 39)
+                            }
+                        }
+
+                        ForEach(Array(histMatches.enumerated()), id: \.element.id) { idx, entry in
+                            Button {
+                                Haptics.selection()
+                                dismissOverlay()
+                                store.openInput(entry.urlString)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "clock")
+                                        .font(.system(size: 14.5, weight: .medium))
+                                        .foregroundStyle(secondary)
+                                        .frame(width: 18)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(entry.title.isEmpty ? entry.urlString : entry.title)
+                                            .font(ThemePalette.uiFont(13.5, weight: .medium))
+                                            .foregroundStyle(primary)
+                                            .lineLimit(1)
+                                        Text(entry.urlString)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 8.5)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            if idx < histMatches.count - 1 {
+                                Divider().opacity(0.25).padding(.leading, 41)
+                            }
+                        }
+                    }
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(isLight ? Color.white.opacity(0.95) : Color(hex: "1C1C22").opacity(0.95))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.14), lineWidth: 0.7)
+                            )
+                    )
+                    .padding(.horizontal, 16)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
 
                 HStack(spacing: 10) {
                     HStack(spacing: 9) {

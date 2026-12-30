@@ -441,7 +441,9 @@ struct VaultMediaStorageView: View {
             if settings.vaultFaceIDEnabled && !isLocallyUnlocked {
                 lockGateView
             } else {
-                storageContentView
+                SecureScreenshotProtectedView(enabled: settings.blockPrivateScreenshots) {
+                    storageContentView
+                }
             }
         }
         .background(bg.ignoresSafeArea())
@@ -477,7 +479,12 @@ struct VaultMediaStorageView: View {
                 .presentationDragIndicator(.visible)
         }
         .fullScreenCover(item: $activeViewerItem) { item in
-            VaultMediaViewer(itemID: item.id, mediaStore: mediaStore, settings: settings)
+            SecureScreenshotProtectedView(enabled: settings.blockPrivateScreenshots) {
+                VaultMediaViewer(itemID: item.id, mediaStore: mediaStore, settings: settings, onClose: {
+                    activeViewerItem = nil
+                })
+            }
+            .background(Color.black.ignoresSafeArea())
         }
         .fileImporter(
             isPresented: $showFileImporter,
@@ -909,6 +916,7 @@ struct VaultMediaViewer: View {
     let itemID: UUID
     @ObservedObject var mediaStore: VaultMediaStore
     @ObservedObject var settings: AppSettings
+    var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var showShare = false
@@ -939,7 +947,7 @@ struct VaultMediaViewer: View {
                     HStack {
                         Button {
                             player?.pause()
-                            dismiss()
+                            if let onClose { onClose() } else { dismiss() }
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 16, weight: .bold))
@@ -971,7 +979,7 @@ struct VaultMediaViewer: View {
                                 Button(L10n.t("Удалить из хранилища", "Delete from Vault"), systemImage: "trash", role: .destructive) {
                                     player?.pause()
                                     mediaStore.delete(item)
-                                    dismiss()
+                                    if let onClose { onClose() } else { dismiss() }
                                 }
                             } label: {
                                 Image(systemName: "ellipsis")

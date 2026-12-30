@@ -1671,6 +1671,21 @@ final class ContentBlockerService {
         setNativeValue(pw, pass || '');
         return true;
       };
+      window.__darkOnionFillPassword = function(pass) {
+        var pw = document.activeElement && document.activeElement.type === 'password'
+          ? document.activeElement
+          : document.querySelector('input[type="password"]');
+        if (!pw) return false;
+        setNativeValue(pw, pass || '');
+        var root = pw.form || document;
+        var allPw = root.querySelectorAll('input[type="password"]');
+        for (var i = 0; i < allPw.length; i++) {
+          if (allPw[i] !== pw && !allPw[i].value) {
+            setNativeValue(allPw[i], pass || '');
+          }
+        }
+        return true;
+      };
     })();
     """
 

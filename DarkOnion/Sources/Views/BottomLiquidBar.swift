@@ -245,6 +245,36 @@ struct BottomLiquidBar: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(L10n.t("Вставить и перейти", "Paste & Go"), systemImage: "doc.on.clipboard") {
+                            let raw = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !raw.isEmpty else {
+                                store.showToast(L10n.t("Буфер пуст", "Clipboard is empty"), symbol: "doc.on.clipboard", style: .info)
+                                return
+                            }
+                            Haptics.light()
+                            store.openInput(raw)
+                        }
+                        if let rawURL = store.activeTab?.url {
+                            Button(L10n.t("Скопировать ссылку", "Copy Clean Link"), systemImage: "doc.on.doc") {
+                                let clean = settings.stripTrackingParams ? URLSanitizer.stripTrackingParameters(from: rawURL) : rawURL
+                                UIPasteboard.general.string = clean.absoluteString
+                                Haptics.success()
+                                store.showToast(L10n.t("Ссылка скопирована", "Link copied"), symbol: "doc.on.doc", style: .success)
+                            }
+                        }
+                        Divider()
+                        if let currentTab = store.activeTab {
+                            Button(L10n.t("Закрыть вкладку", "Close Tab"), systemImage: "xmark", role: .destructive) {
+                                Haptics.medium()
+                                store.closeTab(currentTab)
+                            }
+                        }
+                        Button(L10n.t("Закрыть все вкладки", "Close All Tabs"), systemImage: "trash", role: .destructive) {
+                            Haptics.warning()
+                            store.closeAllTabs(in: store.activeScope)
+                        }
+                    }
 
                     if isOnHomePage {
                         Button {

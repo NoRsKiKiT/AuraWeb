@@ -60,6 +60,7 @@ final class AppSettings: ObservableObject {
     @Published var vaultViewStyle: VaultViewStyle { didSet { save(vaultViewStyle.rawValue, "vaultViewStyle") } }
     @Published var vaultBlurPreviews: Bool { didSet { save(vaultBlurPreviews, "vaultBlurPreviews") } }
     @Published var appSwitcherPrivacyBlur: Bool { didSet { save(appSwitcherPrivacyBlur, "appSwitcherPrivacyBlur") } }
+    @Published var blockPrivateScreenshots: Bool { didSet { save(blockPrivateScreenshots, "blockPrivateScreenshots") } }
 
     // MARK: - Privacy, AdBlock Premium, Cookie Blocker & Per-Site Overrides
     @Published var adBlockMode: AdBlockMode { didSet { save(adBlockMode.rawValue, "adBlockMode") } }
@@ -204,6 +205,7 @@ final class AppSettings: ObservableObject {
             "vaultViewStyle": VaultViewStyle.grid.rawValue,
             "vaultBlurPreviews": false,
             "appSwitcherPrivacyBlur": true,
+            "blockPrivateScreenshots": true,
             "adBlockMode": AdBlockMode.premium.rawValue,
             "antiRedirectEnabled": true,
             "cookieBannerMode": CookieBannerMode.strict.rawValue,
@@ -324,6 +326,7 @@ final class AppSettings: ObservableObject {
         vaultViewStyle = VaultViewStyle(rawValue: defaults.string(forKey: "vaultViewStyle") ?? "") ?? .grid
         vaultBlurPreviews = defaults.bool(forKey: "vaultBlurPreviews")
         appSwitcherPrivacyBlur = defaults.bool(forKey: "appSwitcherPrivacyBlur")
+        blockPrivateScreenshots = defaults.object(forKey: "blockPrivateScreenshots") as? Bool ?? true
 
         adBlockMode = AdBlockMode(rawValue: defaults.string(forKey: "adBlockMode") ?? "") ?? .premium
         antiRedirectEnabled = defaults.bool(forKey: "antiRedirectEnabled")
