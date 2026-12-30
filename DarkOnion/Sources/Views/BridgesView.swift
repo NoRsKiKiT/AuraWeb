@@ -232,6 +232,7 @@ struct BridgesView: View {
             .sheet(isPresented: $showFeedURLSheet) { customFeedSheet }
             .sheet(isPresented: $showExportSheet) { ShareSheet(items: [bridgeStore.exportText()]) }
         }
+        .tint(blueAccent)
         .preferredColorScheme(ThemePalette.colorScheme)
     }
 

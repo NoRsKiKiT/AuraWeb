@@ -129,6 +129,18 @@ struct WebViewContainer: UIViewRepresentable {
         if settings.blockAnnoyances && effectiveAdBlock != .off {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.annoyanceBlockerScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+        if settings.cosmeticFilteringEnabled && effectiveAdBlock != .off {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.cosmeticFilteringScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
+        if settings.blockVideoAds && effectiveAdBlock != .off {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.videoAdShieldScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
+        if settings.blockAntiAdblockWalls && effectiveAdBlock != .off {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.antiAdblockBypassScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        if settings.blockPushPrompts && effectiveAdBlock != .off {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.pushPromptBlockerScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         if settings.blockFingerprinting {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.antiFingerprintingScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
@@ -145,9 +157,9 @@ struct WebViewContainer: UIViewRepresentable {
             if let cached = ContentBlockerService.shared.cachedRuleList(mode: effectiveAdBlock) {
                 ucc.add(cached)
             } else {
-                Task { @MainActor in
+                Task { @MainActor [weak ucc] in
                     if let list = await ContentBlockerService.shared.loadRuleList(mode: effectiveAdBlock) {
-                        ucc.add(list)
+                        ucc?.add(list)
                     }
                 }
             }
@@ -156,9 +168,20 @@ struct WebViewContainer: UIViewRepresentable {
                     ucc.add(userList)
                 } else {
                     let domains = settings.customBlockedDomains
-                    Task { @MainActor in
+                    Task { @MainActor [weak ucc] in
                         if let list = await ContentBlockerService.shared.reloadUserBlocklist(domains: domains) {
-                            ucc.add(list)
+                            ucc?.add(list)
+                        }
+                    }
+                }
+            }
+            if settings.blockSocialTrackers {
+                if let social = ContentBlockerService.shared.cachedSocialRuleList() {
+                    ucc.add(social)
+                } else {
+                    Task { @MainActor [weak ucc] in
+                        if let list = await ContentBlockerService.shared.loadSocialRuleList() {
+                            ucc?.add(list)
                         }
                     }
                 }
@@ -168,9 +191,20 @@ struct WebViewContainer: UIViewRepresentable {
             if let miners = ContentBlockerService.shared.cachedMinerRuleList() {
                 ucc.add(miners)
             } else {
-                Task { @MainActor in
+                Task { @MainActor [weak ucc] in
                     if let list = await ContentBlockerService.shared.loadMinerRuleList() {
-                        ucc.add(list)
+                        ucc?.add(list)
+                    }
+                }
+            }
+        }
+        if settings.blockMalwareDomains {
+            if let malware = ContentBlockerService.shared.cachedMalwareRuleList() {
+                ucc.add(malware)
+            } else {
+                Task { @MainActor [weak ucc] in
+                    if let list = await ContentBlockerService.shared.loadMalwareRuleList() {
+                        ucc?.add(list)
                     }
                 }
             }
@@ -390,9 +424,8 @@ struct WebViewContainer: UIViewRepresentable {
             }
             store.translatePageCommand = { [weak webView, weak self] lang in
                 guard let webView else { return }
-                let useAcc = self?.parent.settings.ocrQualityAccurate ?? AppSettings.shared.ocrQualityAccurate
                 self?.parent.store.activeTranslatedLanguage = lang
-                webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: useAcc), completionHandler: nil)
+                webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: true), completionHandler: nil)
             }
             store.detectPageLanguageCommand = { [weak webView] completion in
                 guard let webView else { completion("en"); return }
@@ -654,29 +687,34 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            let inset = scrollView.adjustedContentInset
+            let scrollable = scrollView.contentSize.height - scrollView.bounds.height + inset.top + inset.bottom
             if !parent.store.isEditingAddress,
                (scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating),
                let tabID = currentTabID,
-               tabID == parent.store.activeTabID {
-                let inset = scrollView.adjustedContentInset
-                let scrollable = scrollView.contentSize.height - scrollView.bounds.height + inset.top + inset.bottom
-                if scrollable > 40 {
-                    let progress = Double((scrollView.contentOffset.y + inset.top) / scrollable)
-                    parent.store.updateActiveTabScrollProgress(progress)
-                }
+               tabID == parent.store.activeTabID,
+               scrollable > 40 {
+                let progress = Double((scrollView.contentOffset.y + inset.top) / scrollable)
+                parent.store.updateActiveTabScrollProgress(progress)
             }
             guard parent.settings.autoHideBarOnScroll, !parent.store.isEditingAddress else { return }
-            let y = scrollView.contentOffset.y
-            let delta = y - lastScrollOffsetY
-            lastScrollOffsetY = y
-            if y < 40 {
-                if parent.store.isBarCollapsed { withAnimation(Motion.snappy()) { parent.store.isBarCollapsed = false } }
+            let minY = -inset.top
+            let maxY = max(minY, scrollView.contentSize.height - scrollView.bounds.height + inset.bottom)
+            let clampedY = max(minY, min(maxY, scrollView.contentOffset.y))
+            let delta = clampedY - lastScrollOffsetY
+            lastScrollOffsetY = clampedY
+            if clampedY < 40 {
+                if parent.store.isBarCollapsed {
+                    withAnimation(Motion.snappy(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
+                }
                 return
             }
+            // Ignore bottom bounce zone jitter when reaching end of page
+            if maxY > 40 && clampedY >= maxY - 12 { return }
             if delta > 14, !parent.store.isBarCollapsed {
-                withAnimation(Motion.snappy()) { parent.store.isBarCollapsed = true }
+                withAnimation(Motion.snappy(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = true }
             } else if delta < -10, parent.store.isBarCollapsed {
-                withAnimation(Motion.snappy()) { parent.store.isBarCollapsed = false }
+                withAnimation(Motion.snappy(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
             }
         }
 
@@ -819,7 +857,7 @@ struct WebViewContainer: UIViewRepresentable {
                    let wv = message.webView {
                     let isOnionPage = (wv.url?.host?.lowercased().hasSuffix(".onion") == true)
                     let useTor = isOnionPage && self.parent.tor.phase.isConnected
-                    let useAccurate = self.parent.settings.ocrQualityAccurate
+                    let useAccurate = true
                     let safeTexts = Array(texts.prefix(200))
                     Task {
                         let translated = await LiveTranslationService.shared.translateBatch(safeTexts, target: target, useTor: useTor, accurate: useAccurate)
@@ -841,7 +879,7 @@ struct WebViewContainer: UIViewRepresentable {
                     let inlineDataURL = (imgReq["dataURL"] as? String) ?? ""
                     let isOnionPage = (wv.url?.host?.lowercased().hasSuffix(".onion") == true)
                     let useTor = isOnionPage && self.parent.tor.phase.isConnected
-                    let useAccurate = self.parent.settings.ocrQualityAccurate
+                    let useAccurate = true
                     let modeTag = useAccurate ? "acc" : "fast"
 
                     let cacheKey = "\(target)|\(modeTag)|\(urlStr)"
@@ -1082,8 +1120,7 @@ struct WebViewContainer: UIViewRepresentable {
 
                 if pref.autoTranslateRU || shouldLiveTranslate {
                     let lang = self.parent.settings.translationTarget.rawValue
-                    let useAcc = self.parent.settings.ocrQualityAccurate
-                    webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: useAcc), completionHandler: nil)
+                    webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: true), completionHandler: nil)
                 } else if pref.autoReaderMode {
                     self.parent.store.extractReaderCommand? { title, blocks in
                         Task { @MainActor in

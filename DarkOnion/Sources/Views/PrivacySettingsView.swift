@@ -116,52 +116,65 @@ struct PrivacySettingsView: View {
 
             // 2. Ad, Popup & Annoyance Shields
             Section(L10n.t("БЛОКИРОВКА РЕКЛАМЫ", "AD & POPUP BLOCKING")) {
-                iconToggle("hand.raised.fill", Color(hex: "FF3B30"), L10n.t("Всплывающие окна", "Block pop-ups"), isOn: $settings.blockPopups)
-                iconToggle("arrow.uturn.backward.circle.fill", Color(hex: "FF9500"), L10n.t("Анти-редирект и кликджекинг", "Anti-redirect & hijack"), isOn: $settings.antiRedirectEnabled)
-                iconToggle("sparkles.rectangle.stack.fill", activeAccent, L10n.t("Баннеры, пуши и «В приложение»", "Annoyances & app banners"), isOn: $settings.blockAnnoyances)
-                iconToggle("cpu.fill", Color(hex: "FF2D55"), L10n.t("Блок крипто-майнеров", "Block crypto-miners"), isOn: $settings.blockCryptoMiners)
+                iconToggle("hand.raised.fill", [Color(hex: "FF3B30"), Color(hex: "FF6B4A")], L10n.t("Всплывающие окна", "Block pop-ups"), isOn: $settings.blockPopups)
+                iconToggle("arrow.uturn.backward.circle.fill", [Color(hex: "F97316"), Color(hex: "FB923C")], L10n.t("Анти-редирект и кликджекинг", "Anti-redirect & hijack"), isOn: $settings.antiRedirectEnabled)
+                iconToggle("sparkles.rectangle.stack.fill", [Color(hex: "007AFF"), Color(hex: "38BDF8")], L10n.t("Баннеры и «В приложение»", "App banners & overlays"), isOn: $settings.blockAnnoyances)
+                iconToggle("cpu.fill", [Color(hex: "EC4899"), Color(hex: "F43F5E")], L10n.t("Блок крипто-майнеров", "Block crypto-miners"), isOn: $settings.blockCryptoMiners)
 
                 HStack(spacing: 12) {
-                    TelegramSquircleIcon(symbol: "eye.slash.fill", colors: [Color(hex: "5856D6")], size: 28)
-                    Text(L10n.t("Cookie-баннеры", "Cookie banners"))
-                        .font(ThemePalette.uiFont(15))
-                        .foregroundStyle(textPrimary)
-                    Spacer(minLength: 8)
-                    Menu {
+                    TelegramSquircleIcon(symbol: "eye.slash.fill", colors: [Color(hex: "5856D6"), Color(hex: "8B5CF6")], size: 28)
+                    Picker(selection: $settings.cookieBannerMode) {
                         ForEach(CookieBannerMode.allCases) { c in
-                            Button {
-                                Haptics.selection()
-                                settings.cookieBannerMode = c
-                            } label: {
-                                if settings.cookieBannerMode == c {
-                                    Label(c.title, systemImage: "checkmark")
-                                } else {
-                                    Text(c.title)
-                                }
-                            }
+                            Text(c.title).tag(c)
                         }
                     } label: {
-                        HStack(spacing: 4) {
-                            Text(settings.cookieBannerMode.title)
-                                .font(ThemePalette.uiFont(14))
-                                .foregroundStyle(textSecondary)
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(textSecondary.opacity(0.75))
-                        }
+                        Text(L10n.t("Cookie-баннеры", "Cookie banners"))
+                            .font(ThemePalette.uiFont(15))
+                            .foregroundStyle(textPrimary)
                     }
+                    .pickerStyle(.menu)
+                    .tint(textSecondary)
                 }
                 .listRowBackground(rowBg)
             }
 
+            // 2b. Aura Block Pro Shields
+            Section {
+                iconToggle("wand.and.stars.inverse", [Color(hex: "7C3AED"), Color(hex: "A855F7")],
+                           L10n.t("Косметическая очистка", "Cosmetic filtering"),
+                           isOn: $settings.cosmeticFilteringEnabled)
+                iconToggle("play.slash.fill", [Color(hex: "E11D48"), Color(hex: "FB7185")],
+                           L10n.t("Видеореклама (VAST / Skip)", "Video ad shield (Skip)"),
+                           isOn: $settings.blockVideoAds)
+                iconToggle("shield.checkered", [Color(hex: "0D9488"), Color(hex: "2DD4BF")],
+                           L10n.t("Обход анти-адблока", "Bypass anti-adblock walls"),
+                           isOn: $settings.blockAntiAdblockWalls)
+                iconToggle("bell.slash.fill", [Color(hex: "F59E0B"), Color(hex: "FBBF24")],
+                           L10n.t("Блок пуш-запросов", "Block push & subscribe prompts"),
+                           isOn: $settings.blockPushPrompts)
+                iconToggle("person.2.slash.fill", [Color(hex: "2563EB"), Color(hex: "60A5FA")],
+                           L10n.t("Соц-виджеты и пиксели", "Social widgets & pixels"),
+                           isOn: $settings.blockSocialTrackers)
+                iconToggle("exclamationmark.shield.fill", [Color(hex: "DC2626"), Color(hex: "F87171")],
+                           L10n.t("Анти-фишинг и вредоносные", "Malware & phishing shield"),
+                           isOn: $settings.blockMalwareDomains)
+            } header: {
+                Text("AURA BLOCK PRO")
+            } footer: {
+                Text(L10n.t(
+                    "Скрывает пустые рекламные блоки, окна анти-адблока, VAST-вставки и запросы уведомлений. Применяется к новым и обновлённым вкладкам.",
+                    "Hides leftover ad frames, anti-adblock walls, VAST video ads, and push permission prompts. Applies to new and reloaded tabs."
+                ))
+            }
+
             // 3. Anti-Tracking, Fingerprint & Network Hardening
             Section(L10n.t("ЗАЩИТА ОТ СЛЕЖКИ", "ANTI-TRACKING & HARDENING")) {
-                iconToggle("hand.raised.fingers.spread.fill", activeAccent, L10n.t("Защита от фингерпринтинга", "Anti-fingerprinting"), isOn: $settings.blockFingerprinting)
-                iconToggle("checkmark.message.fill", Color(hex: "34C759"), L10n.t("Global Privacy Control и DNT", "Global Privacy Control & DNT"), isOn: $settings.sendGPCAndDNT)
-                iconToggle("link.badge.plus", Color(hex: "34C759"), L10n.t("Чистить трекинг в ссылках", "Strip tracking params"), isOn: $settings.stripTrackingParams)
-                iconToggle("network.badge.shield.half.filled", activeAccent, L10n.t("Защита WebRTC (утечка IP)", "Block WebRTC IP leak"), isOn: $settings.blockWebRTC)
-                iconToggle("lock.fill", activeAccent, L10n.t("Только HTTPS (кроме .onion)", "HTTPS-Only (except .onion)"), isOn: $settings.httpsOnlyClearnet)
-                iconToggle("person.crop.circle.badge.questionmark", Color(hex: "8E8E93"), L10n.t("Маскировать User-Agent", "Randomize User-Agent"), isOn: $settings.randomizeUserAgent)
+                iconToggle("hand.raised.fingers.spread.fill", [Color(hex: "4F46E5"), Color(hex: "818CF8")], L10n.t("Защита от фингерпринтинга", "Anti-fingerprinting"), isOn: $settings.blockFingerprinting)
+                iconToggle("checkmark.message.fill", [Color(hex: "28CD41"), Color(hex: "34C759")], L10n.t("Global Privacy Control и DNT", "Global Privacy Control & DNT"), isOn: $settings.sendGPCAndDNT)
+                iconToggle("link.badge.plus", [Color(hex: "0EA5E9"), Color(hex: "22D3EE")], L10n.t("Чистить трекинг в ссылках", "Strip tracking params"), isOn: $settings.stripTrackingParams)
+                iconToggle("network.badge.shield.half.filled", [Color(hex: "0284C7"), Color(hex: "38BDF8")], L10n.t("Защита WebRTC (утечка IP)", "Block WebRTC IP leak"), isOn: $settings.blockWebRTC)
+                iconToggle("lock.fill", [Color(hex: "16A34A"), Color(hex: "4ADE80")], L10n.t("Только HTTPS (кроме .onion)", "HTTPS-Only (except .onion)"), isOn: $settings.httpsOnlyClearnet)
+                iconToggle("person.crop.circle.badge.questionmark", [Color(hex: "636366"), Color(hex: "8E8E93")], L10n.t("Маскировать User-Agent", "Randomize User-Agent"), isOn: $settings.randomizeUserAgent)
             }
 
             // 4. Custom Blocklist, Exceptions & Site Rules
@@ -211,10 +224,10 @@ struct PrivacySettingsView: View {
 
             // 5. Key Privacy Controls
             Section(L10n.t("ПРИВАТНОСТЬ", "PRIVACY")) {
-                iconToggle("key.fill", activeAccent, L10n.t("Сохранять пароли", "Offer to save passwords"), isOn: $settings.offerSavePasswords)
-                iconToggle("clock.badge.xmark", Color(hex: "8E8E93"), L10n.t("Не писать .onion в историю", "Skip .onion in history"), isOn: $settings.skipHistoryForOnion)
-                iconToggle("trash.circle.fill", Color(hex: "FF3B30"), L10n.t("Очищать данные при выходе", "Clear data on exit"), isOn: $settings.clearDataOnExit)
-                iconToggle("arrow.up.forward.app.fill", Color(hex: "FF9500"), L10n.t("Спрашивать перед внеш. прил.", "Confirm external apps"), isOn: $settings.confirmExternalApps)
+                iconToggle("key.fill", [Color(hex: "F59E0B"), Color(hex: "FBBF24")], L10n.t("Сохранять пароли", "Offer to save passwords"), isOn: $settings.offerSavePasswords)
+                iconToggle("clock.badge.xmark", [Color(hex: "636366"), Color(hex: "8E8E93")], L10n.t("Не писать .onion в историю", "Skip .onion in history"), isOn: $settings.skipHistoryForOnion)
+                iconToggle("trash.circle.fill", [Color(hex: "FF3B30"), Color(hex: "FF6B4A")], L10n.t("Очищать данные при выходе", "Clear data on exit"), isOn: $settings.clearDataOnExit)
+                iconToggle("arrow.up.forward.app.fill", [Color(hex: "F97316"), Color(hex: "FB923C")], L10n.t("Спрашивать перед внеш. прил.", "Confirm external apps"), isOn: $settings.confirmExternalApps)
             }
 
             // 6. Cache & Clear Browsing Data
@@ -231,7 +244,7 @@ struct PrivacySettingsView: View {
                     }
                 } label: {
                     HStack(spacing: 12) {
-                        TelegramSquircleIcon(symbol: "internaldrive.fill", colors: [activeAccent], size: 28)
+                        TelegramSquircleIcon(symbol: "internaldrive.fill", colors: [Color(hex: "0284C7"), Color(hex: "38BDF8")], size: 28)
                         Text(L10n.t("Очистить кэш сайтов", "Clear Web Cache"))
                             .font(ThemePalette.uiFont(15))
                             .foregroundStyle(textPrimary)
@@ -262,6 +275,7 @@ struct PrivacySettingsView: View {
         .listSectionSpacing(.compact)
         .scrollContentBackground(.hidden)
         .background(bg.ignoresSafeArea())
+        .tint(activeAccent)
         .navigationTitle(L10n.t("Конфиденциальность", "Privacy"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -292,9 +306,9 @@ struct PrivacySettingsView: View {
         .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(isLight ? Color.black.opacity(0.04) : Color.white.opacity(0.06)))
     }
 
-    private func iconToggle(_ symbol: String, _ color: Color, _ title: String, isOn: Binding<Bool>) -> some View {
+    private func iconToggle(_ symbol: String, _ colors: [Color], _ title: String, isOn: Binding<Bool>) -> some View {
         HStack(spacing: 12) {
-            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 28)
+            TelegramSquircleIcon(symbol: symbol, colors: colors, size: 28)
             Toggle(title, isOn: isOn)
                 .font(ThemePalette.uiFont(15))
                 .foregroundStyle(textPrimary)

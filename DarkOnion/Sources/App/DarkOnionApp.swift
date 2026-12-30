@@ -61,10 +61,12 @@ struct DarkOnionApp: App {
                 wpTheme.refresh(for: settings.wallpaper, customPath: settings.customWallpaperPath, fallbackAccent: settings.accentPalette, useWallpaperHue: autoHue)
             }
             .task {
-                // Pre-compile both AdBlock Standard & Premium lists once on launch
+                // Pre-compile all Aura Block rule lists once on launch
                 _ = await ContentBlockerService.shared.loadRuleList(mode: .standard)
                 _ = await ContentBlockerService.shared.loadRuleList(mode: .premium)
                 _ = await ContentBlockerService.shared.loadMinerRuleList()
+                _ = await ContentBlockerService.shared.loadSocialRuleList()
+                _ = await ContentBlockerService.shared.loadMalwareRuleList()
                 _ = await ContentBlockerService.shared.reloadUserBlocklist(domains: settings.customBlockedDomains)
 
                 // Refresh RU bridges in background if stale

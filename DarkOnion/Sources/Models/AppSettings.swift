@@ -74,6 +74,12 @@ final class AppSettings: ObservableObject {
     @Published var blockFingerprinting: Bool { didSet { save(blockFingerprinting, "blockFingerprinting") } }
     @Published var sendGPCAndDNT: Bool { didSet { save(sendGPCAndDNT, "sendGPCAndDNT") } }
     @Published var blockCryptoMiners: Bool { didSet { save(blockCryptoMiners, "blockCryptoMiners") } }
+    @Published var cosmeticFilteringEnabled: Bool { didSet { save(cosmeticFilteringEnabled, "cosmeticFilteringEnabled") } }
+    @Published var blockVideoAds: Bool { didSet { save(blockVideoAds, "blockVideoAds") } }
+    @Published var blockAntiAdblockWalls: Bool { didSet { save(blockAntiAdblockWalls, "blockAntiAdblockWalls") } }
+    @Published var blockPushPrompts: Bool { didSet { save(blockPushPrompts, "blockPushPrompts") } }
+    @Published var blockSocialTrackers: Bool { didSet { save(blockSocialTrackers, "blockSocialTrackers") } }
+    @Published var blockMalwareDomains: Bool { didSet { save(blockMalwareDomains, "blockMalwareDomains") } }
     @Published var customBlockedDomains: [String] {
         didSet {
             SecureCryptoBox.saveEncrypted(customBlockedDomains, forKey: "customBlockedDomains")
@@ -210,6 +216,12 @@ final class AppSettings: ObservableObject {
             "blockFingerprinting": true,
             "sendGPCAndDNT": true,
             "blockCryptoMiners": true,
+            "cosmeticFilteringEnabled": true,
+            "blockVideoAds": true,
+            "blockAntiAdblockWalls": true,
+            "blockPushPrompts": true,
+            "blockSocialTrackers": true,
+            "blockMalwareDomains": true,
             "clearDataOnExit": false,
             "translationTarget": TranslationLanguage.ru.rawValue,
             "ocrSourceLanguage": OCRSourceLanguage.auto.rawValue,
@@ -325,12 +337,18 @@ final class AppSettings: ObservableObject {
         blockFingerprinting = defaults.bool(forKey: "blockFingerprinting")
         sendGPCAndDNT = defaults.bool(forKey: "sendGPCAndDNT")
         blockCryptoMiners = defaults.bool(forKey: "blockCryptoMiners")
+        cosmeticFilteringEnabled = defaults.object(forKey: "cosmeticFilteringEnabled") as? Bool ?? true
+        blockVideoAds = defaults.object(forKey: "blockVideoAds") as? Bool ?? true
+        blockAntiAdblockWalls = defaults.object(forKey: "blockAntiAdblockWalls") as? Bool ?? true
+        blockPushPrompts = defaults.object(forKey: "blockPushPrompts") as? Bool ?? true
+        blockSocialTrackers = defaults.object(forKey: "blockSocialTrackers") as? Bool ?? true
+        blockMalwareDomains = defaults.object(forKey: "blockMalwareDomains") as? Bool ?? true
         customBlockedDomains = SecureCryptoBox.loadEncrypted([String].self, forKey: "customBlockedDomains") ?? []
         allowlistedHosts = SecureCryptoBox.loadEncrypted([String].self, forKey: "allowlistedHosts") ?? []
         clearDataOnExit = defaults.bool(forKey: "clearDataOnExit")
         translationTarget = TranslationLanguage(rawValue: defaults.string(forKey: "translationTarget") ?? "") ?? .ru
         ocrSourceLanguage = OCRSourceLanguage(rawValue: defaults.string(forKey: "ocrSourceLanguage") ?? "") ?? .auto
-        ocrQualityAccurate = defaults.bool(forKey: "ocrQualityAccurate")
+        ocrQualityAccurate = true
         stripTrackingParams = defaults.bool(forKey: "stripTrackingParams")
         randomizeUserAgent = defaults.bool(forKey: "randomizeUserAgent")
         saveHistory = defaults.bool(forKey: "saveHistory")

@@ -23,12 +23,14 @@ struct TorControlSheet: View {
     private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
     private var textSecondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
 
+    private var accent: Color { wpTheme.activeAccent }
+
     private var statusAccent: Color {
         switch tor.phase {
         case .connected: return Color(hex: "34C759")
         case .connecting: return Color(hex: "FF9500")
         case .error: return Color(hex: "FF3B30")
-        case .disconnected: return tor.isExternalVPNActive ? ThemePalette.accent : ThemePalette.accent.opacity(0.75)
+        case .disconnected: return tor.isExternalVPNActive ? accent : accent.opacity(0.82)
         }
     }
 
@@ -78,11 +80,80 @@ struct TorControlSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                // 1. Compact Power + Status + Live Telemetry Hero
+                // 1. Unified Aura Web / Bridges-Style Hero Card (Power + Telemetry + Integrated Mode Strip)
                 Section {
-                    compactHeroContent
-                        .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
-                        .listRowBackground(rowBg)
+                    VStack(spacing: 12) {
+                        compactHeroContent
+
+                        compactModeStrip
+
+                        HStack(spacing: 8) {
+                            Button {
+                                Haptics.light()
+                                if tor.phase.isConnected {
+                                    Task { await tor.verifyTorExit(autoRotateIfDead: false) }
+                                } else {
+                                    pendingTestActionName = L10n.t("Тест выхода", "Exit Check")
+                                    showNeedTorForTestAlert = true
+                                }
+                            } label: {
+                                Label(
+                                    tor.isVerifyingExit ? L10n.t("Проверка…", "Checking…") : L10n.t("Тест выхода", "Check Exit"),
+                                    systemImage: tor.torExitCheckStatus.hasPrefix("OK") ? "checkmark.shield.fill" : "network"
+                                )
+                                .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                                .foregroundStyle(tor.torExitCheckStatus.hasPrefix("OK") ? Color(hex: "34C759") : accent)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8.5)
+                                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill((tor.torExitCheckStatus.hasPrefix("OK") ? Color(hex: "34C759") : accent).opacity(isLight ? 0.10 : 0.16)))
+                            }
+                            .buttonStyle(LiquidPressStyle())
+
+                            Button {
+                                Haptics.light()
+                                if tor.phase.isConnected {
+                                    Task { await tor.runSpeedTest() }
+                                } else {
+                                    pendingTestActionName = L10n.t("Тест скорости", "Speed Test")
+                                    showNeedTorForTestAlert = true
+                                }
+                            } label: {
+                                Label(
+                                    tor.isSpeedTesting ? L10n.t("Замер…", "Testing…") : (tor.lastSpeedTest?.formattedSpeed ?? L10n.t("Тест скорости", "Speed Test")),
+                                    systemImage: "speedometer"
+                                )
+                                .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                                .foregroundStyle(accent)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8.5)
+                                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(accent.opacity(isLight ? 0.10 : 0.16)))
+                            }
+                            .buttonStyle(LiquidPressStyle())
+                        }
+                    }
+                    .padding(13)
+                    .background {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(rowBg)
+                            .overlay {
+                                if !isLight {
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [statusAccent.opacity(0.14), .clear],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                        )
+                                }
+                            }
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(statusAccent.opacity(isLight ? 0.16 : 0.28), lineWidth: 0.8)
+                            }
+                    }
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0))
+                    .listRowBackground(Color.clear)
                 }
 
                 // 2. Compact 3-Hop Route Strip (only when active)
@@ -94,28 +165,22 @@ struct TorControlSheet: View {
                     }
                 }
 
-                // 3. Compact 4-Mode Transport Bar
-                Section {
-                    compactModeStrip
-                        .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
-                        .listRowBackground(rowBg)
-
-                    if showSocksEditor || settings.torMode == .customSocks5 {
+                // 3. Custom SOCKS5 Editor (when selected)
+                if showSocksEditor || settings.torMode == .customSocks5 {
+                    Section(L10n.t("СВОЙ SOCKS5", "CUSTOM SOCKS5")) {
                         compactSocksEditor
                             .listRowBackground(rowBg)
                     }
-                } header: {
-                    Text(L10n.t("РЕЖИМ", "MODE"))
                 }
 
-                // 4. Essential Controls Only (iOS Settings style)
+                // 4. Essential Controls (Telegram jewel-tone icons, live accent tint)
                 Section {
                     Button {
                         Haptics.light()
                         showBridgesSheetLocal = true
                     } label: {
                         HStack(spacing: 12) {
-                            TelegramSquircleIcon(symbol: "antenna.radiowaves.left.and.right", colors: [wpTheme.activeAccent], size: 28)
+                            TelegramSquircleIcon(symbol: "antenna.radiowaves.left.and.right", colors: [Color(hex: "7C3AED"), Color(hex: "A855F7")], size: 28)
                             Text(L10n.t("Мосты и пинг", "Bridges & Ping"))
                                 .font(ThemePalette.uiFont(15.5))
                                 .foregroundStyle(textPrimary)
@@ -131,34 +196,39 @@ struct TorControlSheet: View {
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
-                        TelegramSquircleIcon(symbol: "globe", colors: [wpTheme.activeAccent], size: 28)
-                        Picker(L10n.t("Страна выхода", "Exit Country"), selection: $settings.exitCountryCode) {
+                        TelegramSquircleIcon(symbol: "globe", colors: [Color(hex: "0EA5E9"), Color(hex: "22D3EE")], size: 28)
+                        Picker(selection: $settings.exitCountryCode) {
                             ForEach(TorCountryOption.presets) { opt in
                                 Text("\(opt.flag) \(opt.code.isEmpty ? L10n.t("Авто", "Auto") : opt.name)").tag(opt.code)
                             }
+                        } label: {
+                            Text(L10n.t("Страна выхода", "Exit Country"))
+                                .font(ThemePalette.uiFont(15.5))
+                                .foregroundStyle(textPrimary)
                         }
+                        .pickerStyle(.menu)
                         .tint(textSecondary)
                     }
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
-                        TelegramSquircleIcon(symbol: "lock.shield.fill", colors: [Color(hex: "34C759")], size: 28)
+                        TelegramSquircleIcon(symbol: "lock.shield.fill", colors: [Color(hex: "28CD41"), Color(hex: "34C759")], size: 28)
                         Toggle("Kill-Switch", isOn: $settings.failClosedKillSwitch)
                             .font(ThemePalette.uiFont(15.5))
-                            .tint(wpTheme.activeAccent)
+                            .tint(accent)
                     }
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
-                        TelegramSquircleIcon(symbol: "capsule.fill", colors: [wpTheme.activeAccent], size: 28)
+                        TelegramSquircleIcon(symbol: "capsule.fill", colors: [Color(hex: "F97316"), Color(hex: "FB923C")], size: 28)
                         Toggle("Dynamic Island", isOn: $settings.liveActivityEnabled)
                             .font(ThemePalette.uiFont(15.5))
-                            .tint(wpTheme.activeAccent)
+                            .tint(accent)
                     }
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
-                        TelegramSquircleIcon(symbol: "network", colors: [Color(hex: "8E8E93")], size: 28)
+                        TelegramSquircleIcon(symbol: "network", colors: [Color(hex: "636366"), Color(hex: "8E8E93")], size: 28)
                         Button {
                             withAnimation(Motion.snappy()) {
                                 if settings.torMode == .customSocks5 {
@@ -184,56 +254,7 @@ struct TorControlSheet: View {
                     .listRowBackground(rowBg)
                 }
 
-                // 5. Quick Actions Row
-                Section {
-                    HStack(spacing: 10) {
-                        Button {
-                            Haptics.light()
-                            if tor.phase.isConnected {
-                                Task { await tor.verifyTorExit(autoRotateIfDead: false) }
-                            } else {
-                                pendingTestActionName = L10n.t("Тест выхода", "Exit Check")
-                                showNeedTorForTestAlert = true
-                            }
-                        } label: {
-                            Label(
-                                tor.isVerifyingExit ? L10n.t("Проверка…", "Checking…") : L10n.t("Тест выхода", "Check Exit"),
-                                systemImage: tor.torExitCheckStatus.hasPrefix("OK") ? "checkmark.shield.fill" : "network"
-                            )
-                            .font(ThemePalette.uiFont(13.5, weight: .semibold))
-                            .foregroundStyle(tor.torExitCheckStatus.hasPrefix("OK") ? Color(hex: "34C759") : wpTheme.activeAccent)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill((tor.torExitCheckStatus.hasPrefix("OK") ? Color(hex: "34C759") : wpTheme.activeAccent).opacity(isLight ? 0.11 : 0.16)))
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            Haptics.light()
-                            if tor.phase.isConnected {
-                                Task { await tor.runSpeedTest() }
-                            } else {
-                                pendingTestActionName = L10n.t("Тест скорости", "Speed Test")
-                                showNeedTorForTestAlert = true
-                            }
-                        } label: {
-                            Label(
-                                tor.isSpeedTesting ? L10n.t("Замер…", "Testing…") : (tor.lastSpeedTest?.formattedSpeed ?? L10n.t("Тест скорости", "Speed Test")),
-                                systemImage: "speedometer"
-                            )
-                            .font(ThemePalette.uiFont(13.5, weight: .semibold))
-                            .foregroundStyle(wpTheme.activeAccent)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(wpTheme.activeAccent.opacity(isLight ? 0.11 : 0.16)))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .listRowInsets(EdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10))
-                    .listRowBackground(rowBg)
-                }
-
-                // 6. Collapsible Compact Core Log
+                // 5. Collapsible Compact Core Log
                 Section {
                     DisclosureGroup(isExpanded: $showLogs) {
                         if tor.logs.isEmpty {
@@ -261,12 +282,12 @@ struct TorControlSheet: View {
                             } label: {
                                 Label(L10n.t("Копировать лог", "Copy log"), systemImage: "doc.on.doc")
                                     .font(ThemePalette.uiFont(13.5, weight: .medium))
-                                    .foregroundStyle(wpTheme.activeAccent)
+                                    .foregroundStyle(accent)
                             }
                         }
                     } label: {
                         HStack(spacing: 12) {
-                            TelegramSquircleIcon(symbol: "terminal.fill", colors: [Color(hex: "3A3A3C")], size: 28)
+                            TelegramSquircleIcon(symbol: "terminal.fill", colors: [Color(hex: "475569"), Color(hex: "64748B")], size: 28)
                             Text(L10n.t("Журнал ядра", "Core Log"))
                                 .font(ThemePalette.uiFont(15.5))
                                 .foregroundStyle(textPrimary)
@@ -296,13 +317,13 @@ struct TorControlSheet: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(textPrimary)
+                            .foregroundStyle(accent)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }
                         .fontWeight(.semibold)
-                        .foregroundStyle(wpTheme.activeAccent)
+                        .foregroundStyle(accent)
                 }
             }
             .onAppear {
@@ -320,6 +341,7 @@ struct TorControlSheet: View {
             }
             .sheet(isPresented: $showBridgesSheetLocal) {
                 BridgesView(bridgeStore: bridgeStore, tor: tor, settings: settings)
+                    .tint(accent)
                     .presentationDetents([.fraction(0.76), .large])
                     .presentationDragIndicator(.visible)
                     .presentationCornerRadius(28)
@@ -336,6 +358,7 @@ struct TorControlSheet: View {
                 Text(L10n.t("Эта проверка работает только при включённом Tor.", "This check works only when Tor is connected."))
             }
         }
+        .tint(accent)
         .preferredColorScheme(ThemePalette.colorScheme)
     }
 

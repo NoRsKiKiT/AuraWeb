@@ -60,7 +60,7 @@ struct PersonalizationView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Gorgeous Telegram-style 4-Tile Icon Switcher (replaces plain oval segmented control)
+            // Compact Telegram-style segmented tab strip
             styledTabBar
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -78,6 +78,7 @@ struct PersonalizationView: View {
             .animation(.easeInOut(duration: 0.18), value: selectedTab)
         }
         .background(bg.ignoresSafeArea())
+        .tint(accent)
         .navigationTitle(L10n.t("Персонализация", "Personalization"))
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: selectedPhotoItem) { _, item in
@@ -103,66 +104,57 @@ struct PersonalizationView: View {
         }
     }
 
-    // MARK: - Rich 4-Tile Icon Tab Bar
+    // MARK: - Compact Telegram Tab Strip
 
     private var styledTabBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 3) {
             ForEach(Tab.allCases) { tab in
                 let active = selectedTab == tab
                 Button {
                     Haptics.selection()
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
                         selectedTab = tab
                     }
                 } label: {
-                    VStack(spacing: 5) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: active ? tab.gradient : [isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.09)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                )
-                                .frame(width: 30, height: 30)
-                            Image(systemName: tab.symbol)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(active ? .white : secondary)
-                        }
+                    HStack(spacing: 4) {
+                        Image(systemName: tab.symbol)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(active ? accent : secondary)
                         Text(tab.title)
-                            .font(.system(size: 10.5, weight: active ? .bold : .medium))
+                            .font(ThemePalette.uiFont(12, weight: active ? .semibold : .medium))
                             .foregroundStyle(active ? primary : secondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 7.5)
+                    .padding(.horizontal, 4)
                     .background {
                         if active {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(rowBg)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder((tab.gradient.first ?? accent).opacity(0.42), lineWidth: 1.0)
-                                )
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(isLight ? Color.white : Color.white.opacity(0.12))
+                                .shadow(color: Color.black.opacity(isLight ? 0.08 : 0.22), radius: 3, y: 1)
                                 .matchedGeometryEffect(id: "persTabActive", in: tabNS)
-                        } else {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(rowBg.opacity(0.55))
                         }
                     }
                 }
                 .buttonStyle(.plain)
             }
         }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.07))
+        )
     }
 
-    // MARK: - 1. Оформление (Telegram-Compact!)
+    // MARK: - 1. Оформление (Clean Telegram Appearance)
 
     private var appearanceList: some View {
-        List {
-            // Compact Theme Row + Single-Row Scrollable Accent Strip (Telegram style!)
+        let swatchCols = Array(repeating: GridItem(.flexible(), spacing: 8), count: 5)
+
+        return List {
+            // Theme Mode (Compact Telegram preview pills)
             Section {
                 HStack(spacing: 8) {
                     ForEach(AppThemeMode.allCases) { mode in
@@ -173,113 +165,123 @@ struct PersonalizationView: View {
                                 settings.themeMode = mode
                             }
                         } label: {
-                            HStack(spacing: 7) {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(themeCanvas(mode))
-                                    .frame(width: 22, height: 22)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .strokeBorder(active ? accent : hairline, lineWidth: active ? 1.8 : 0.7)
-                                    )
+                            VStack(spacing: 6) {
+                                ZStack(alignment: .bottomTrailing) {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(themeCanvas(mode))
+                                        .frame(height: 46)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .strokeBorder(active ? accent : hairline, lineWidth: active ? 2.0 : 0.8)
+                                        )
+                                        .overlay(alignment: .topLeading) {
+                                            VStack(alignment: .leading, spacing: 3.5) {
+                                                RoundedRectangle(cornerRadius: 2.5)
+                                                    .fill(mode == .light ? Color.black.opacity(0.14) : Color.white.opacity(0.22))
+                                                    .frame(width: 28, height: 6)
+                                                RoundedRectangle(cornerRadius: 2.5)
+                                                    .fill(accent.opacity(0.85))
+                                                    .frame(width: 40, height: 6)
+                                            }
+                                            .padding(8)
+                                        }
+                                    if active {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(accent)
+                                            .background(Circle().fill(rowBg).padding(1))
+                                            .padding(4)
+                                    }
+                                }
                                 Text(mode.title)
-                                    .font(ThemePalette.uiFont(12.5, weight: active ? .bold : .medium))
+                                    .font(ThemePalette.uiFont(12.5, weight: active ? .semibold : .regular))
                                     .foregroundStyle(active ? accent : primary)
                                     .lineLimit(1)
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .background(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .fill(active ? accent.opacity(isLight ? 0.10 : 0.16) : (isLight ? Color.black.opacity(0.03) : Color.white.opacity(0.05)))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .strokeBorder(active ? accent.opacity(0.6) : .clear, lineWidth: 1)
-                            )
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
                 .listRowBackground(rowBg)
+            } header: {
+                Text(L10n.t("ТЕМА", "THEME"))
+            }
 
-                // Single-row Telegram horizontal color swatch strip
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(orderedPalettes) { pal in
-                            let active = settings.accentPalette == pal && !settings.autoAccentFromWallpaper
-                            Button {
-                                Haptics.selection()
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    settings.selectAccentPalette(pal)
-                                    wpTheme.refresh(
-                                        for: settings.wallpaper,
-                                        customPath: settings.customWallpaperPath,
-                                        fallbackAccent: pal,
-                                        useWallpaperHue: false
-                                    )
-                                }
-                            } label: {
-                                ZStack {
-                                    Circle()
-                                        .fill(pal.color)
-                                        .frame(width: 29, height: 29)
-                                    if active {
-                                        Circle()
-                                            .strokeBorder(primary, lineWidth: 2)
-                                            .frame(width: 37, height: 37)
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 11, weight: .bold))
-                                            .foregroundStyle(pal == .titanium || pal == .amber ? .black : .white)
-                                    }
-                                }
-                                .frame(width: 38, height: 38)
+            // Accent Color — 2x5 fitted grid (zero right-edge clipping!)
+            Section {
+                LazyVGrid(columns: swatchCols, spacing: 12) {
+                    ForEach(orderedPalettes) { pal in
+                        let active = settings.accentPalette == pal && !settings.autoAccentFromWallpaper
+                        Button {
+                            Haptics.selection()
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                settings.selectAccentPalette(pal)
+                                wpTheme.refresh(
+                                    for: settings.wallpaper,
+                                    customPath: settings.customWallpaperPath,
+                                    fallbackAccent: pal,
+                                    useWallpaperHue: false
+                                )
                             }
-                            .buttonStyle(.plain)
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(pal.color)
+                                    .frame(width: 30, height: 30)
+                                if active {
+                                    Circle()
+                                        .strokeBorder(primary, lineWidth: 2)
+                                        .frame(width: 38, height: 38)
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundStyle(pal == .titanium || pal == .amber ? .black : .white)
+                                }
+                            }
+                            .frame(width: 40, height: 40)
                         }
+                        .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 2)
                 }
+                .padding(.vertical, 4)
                 .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                 .listRowBackground(rowBg)
             } header: {
                 HStack {
-                    Text(L10n.t("ТЕМА И ЦВЕТ", "THEME & COLOR"))
+                    Text(L10n.t("ЦВЕТ АКЦЕНТА", "ACCENT COLOR"))
                     Spacer()
-                    Text(settings.autoAccentFromWallpaper ? L10n.t("Из обоев", "Wallpaper") : settings.accentPalette.title)
+                    Text(settings.accentPalette.title)
                         .foregroundStyle(accent)
                 }
             }
 
-            // Compact Wallpaper Harmony
+            // Minimal Telegram Text & Wallpaper Tint Controls
             Section {
-                iconToggleRow("eyedropper.halffull", [Color(hex: "0EA5E9"), Color(hex: "38BDF8")],
-                              L10n.t("Брать цвет из обоев", "Sample from wallpaper"),
-                              isOn: $settings.autoAccentFromWallpaper)
-                    .onChange(of: settings.autoAccentFromWallpaper) { _, auto in
-                        wpTheme.refresh(for: settings.wallpaper, customPath: settings.customWallpaperPath, fallbackAccent: settings.accentPalette, useWallpaperHue: auto)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L10n.t("Размер текста", "Text size"))
+                            .font(ThemePalette.uiFont(14.5))
+                            .foregroundStyle(primary)
+                        Spacer()
+                        Text("\(Int((settings.uiFontScale * 100).rounded()))%")
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(accent)
                     }
-
-                iconToggleRow("wand.and.stars", [Color(hex: "EC4899"), Color(hex: "F43F5E")],
-                              L10n.t("Тонировать обои", "Harmonize wallpaper"),
-                              isOn: $settings.harmonizeWallpaperTint)
-
-                if settings.harmonizeWallpaperTint {
-                    compactSlider(
-                        title: L10n.t("Сила оттенка", "Tint strength"),
-                        value: $settings.wallpaperTintStrength,
-                        range: 0.05...0.55,
-                        step: 0.02,
-                        text: "\(Int((settings.wallpaperTintStrength * 100).rounded()))%"
-                    )
-                    .listRowBackground(rowBg)
+                    HStack(spacing: 10) {
+                        Text("A")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(secondary)
+                        Slider(value: $settings.uiFontScale, in: 0.85...1.20, step: 0.05)
+                            .tint(accent)
+                        Text("A")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(primary)
+                    }
                 }
-            } header: {
-                Text(L10n.t("ГАРМОНИЯ", "HARMONY"))
-            }
+                .padding(.vertical, 2)
+                .listRowBackground(rowBg)
 
-            // Compact Typography & Glass
-            Section {
                 HStack(spacing: 11) {
                     TelegramSquircleIcon(symbol: "textformat", colors: [Color(hex: "5856D6"), Color(hex: "8B5CF6")], size: 26)
                     Picker("", selection: $settings.uiFontWeightLevel) {
@@ -291,29 +293,11 @@ struct PersonalizationView: View {
                 }
                 .listRowBackground(rowBg)
 
-                compactSlider(
-                    title: L10n.t("Размер текста", "Text size"),
-                    value: $settings.uiFontScale,
-                    range: 0.85...1.20,
-                    step: 0.05,
-                    text: "\(Int((settings.uiFontScale * 100).rounded()))%"
-                )
-                .listRowBackground(rowBg)
-
-                compactSlider(
-                    title: L10n.t("Плотность стекла", "Glass density"),
-                    value: $settings.glassOpacity,
-                    range: 0.25...0.95,
-                    step: 0.05,
-                    text: "\(Int((settings.glassOpacity * 100).rounded()))%"
-                )
-                .listRowBackground(rowBg)
-
-                iconToggleRow("circle.lefthalf.filled", [Color(hex: "F59E0B"), Color(hex: "FBBF24")],
-                              L10n.t("Высокий контраст текста", "High contrast text"),
-                              isOn: $settings.highContrastText)
+                iconToggleRow("wand.and.stars", [Color(hex: "EC4899"), Color(hex: "F43F5E")],
+                              L10n.t("Тонировать обои", "Harmonize wallpaper"),
+                              isOn: $settings.harmonizeWallpaperTint)
             } header: {
-                Text(L10n.t("ШРИФТ И СТЕКЛО", "TYPOGRAPHY & GLASS"))
+                Text(L10n.t("ТЕКСТ И ОБОИ", "TEXT & WALLPAPER"))
             }
         }
         .listStyle(.insetGrouped)

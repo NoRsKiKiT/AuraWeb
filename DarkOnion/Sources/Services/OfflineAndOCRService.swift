@@ -280,12 +280,7 @@ enum ImageOCRService {
     }
 
     static func recognizeBlocks(from image: UIImage, sourceLanguageRaw: String = "auto", accurate: Bool? = nil) async -> [OCRTextBlock] {
-        let useAccurate: Bool
-        if let accurate {
-            useAccurate = accurate
-        } else {
-            useAccurate = await MainActor.run { AppSettings.shared.ocrQualityAccurate }
-        }
+        let useAccurate = accurate ?? true
         let maxDim: CGFloat = useAccurate ? 2400 : 960
         guard let baseCG = normalizedCGImage(image, maxDimension: maxDim),
               baseCG.width > 12, baseCG.height > 12 else { return [] }

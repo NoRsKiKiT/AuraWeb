@@ -424,7 +424,8 @@ struct VaultMediaStorageView: View {
     private var surface: Color { ThemePalette.surface(mode: settings.themeMode) }
     private var primary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
     private var secondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
-    private var accent: Color { settings.accentPalette.color }
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
+    private var accent: Color { wpTheme.activeAccent }
 
     private let columns = [
         GridItem(.flexible(), spacing: 6),

@@ -602,64 +602,12 @@ struct RootBrowserView: View {
                             closeShieldMenu()
                             store.translatePageCommand?(targetCode)
                         }
-                        // Q7: Compact Translation Quality Toggle (Fast vs Accurate for comics)
-                        HStack(spacing: 6) {
-                            Text(L10n.t("Качество", "Quality"))
-                                .font(ThemePalette.uiFont(12, weight: .medium))
-                                .foregroundStyle(subFg)
-                            Spacer()
-                            Button {
-                                guard settings.ocrQualityAccurate else { return }
-                                Haptics.selection()
-                                settings.ocrQualityAccurate = false
-                                store.showToast(L10n.t("Быстрый перевод (макс. скорость)", "Fast translation"), symbol: "bolt.fill", style: .info)
-                                if store.isPageTranslated {
-                                    let lang = settings.translationTarget.rawValue
-                                    store.translatePageCommand?(lang)
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                                        store.translatePageCommand?(lang)
-                                    }
-                                }
-                            } label: {
-                                Text(L10n.t("Быстрый", "Fast"))
-                                    .font(ThemePalette.uiFont(11.5, weight: !settings.ocrQualityAccurate ? .semibold : .regular))
-                                    .foregroundStyle(!settings.ocrQualityAccurate ? .white : fg.opacity(0.75))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(Capsule().fill(!settings.ocrQualityAccurate ? wpTheme.activeAccent : fg.opacity(0.10)))
-                            }
-                            .buttonStyle(.plain)
-                            Button {
-                                guard !settings.ocrQualityAccurate else { return }
-                                Haptics.selection()
-                                settings.ocrQualityAccurate = true
-                                store.showToast(L10n.t("Точный перевод (OCR+контекст)", "Accurate translation"), symbol: "sparkles", style: .info)
-                                if store.isPageTranslated {
-                                    let lang = settings.translationTarget.rawValue
-                                    store.translatePageCommand?(lang)
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                                        store.translatePageCommand?(lang)
-                                    }
-                                }
-                            } label: {
-                                Text(L10n.t("Точный", "Accurate"))
-                                    .font(ThemePalette.uiFont(11.5, weight: settings.ocrQualityAccurate ? .semibold : .regular))
-                                    .foregroundStyle(settings.ocrQualityAccurate ? .white : fg.opacity(0.75))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(Capsule().fill(settings.ocrQualityAccurate ? wpTheme.activeAccent : fg.opacity(0.10)))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 5)
-                        // Temporary Safari-style Hide Elements (restores on reload or X cancel)
+                        // Temporary Hide Elements (restores on reload or X cancel)
                         shieldMenuRow(
                             "eye.slash.circle",
                             store.isHideElementMode
                                 ? L10n.t("Завершить скрытие элементов", "Done Hiding Elements")
                                 : L10n.t("Скрыть элементы", "Hide Elements"),
-                            trailingToggleOn: store.isHideElementMode,
                             fg: fg
                         ) {
                             let next = !store.isHideElementMode

@@ -10,6 +10,8 @@ final class ContentBlockerService {
 
     private var userBlocklist: WKContentRuleList?
     private var minerRuleList: WKContentRuleList?
+    private var socialRuleList: WKContentRuleList?
+    private var malwareRuleList: WKContentRuleList?
 
     func cachedRuleList(mode: AdBlockMode) -> WKContentRuleList? {
         cachedLists[mode]
@@ -23,8 +25,20 @@ final class ContentBlockerService {
         minerRuleList
     }
 
+    func cachedSocialRuleList() -> WKContentRuleList? {
+        socialRuleList
+    }
+
+    func cachedMalwareRuleList() -> WKContentRuleList? {
+        malwareRuleList
+    }
+
     static var totalBuiltInDomains: Int {
-        standardTrackerDomains.count + premiumAdAndAdultPopupDomains.count + cryptoMinerDomains.count
+        standardTrackerDomains.count
+            + premiumAdAndAdultPopupDomains.count
+            + cryptoMinerDomains.count
+            + socialTrackerDomains.count
+            + malwareAndScamDomains.count
     }
 
     func loadRuleList(mode: AdBlockMode) async -> WKContentRuleList? {
@@ -46,15 +60,12 @@ final class ContentBlockerService {
         }
     }
 
-    func loadMinerRuleList() async -> WKContentRuleList? {
-        if let existing = minerRuleList { return existing }
+    private func loadDomainRuleList(identifier: String, domains: [String]) async -> WKContentRuleList? {
         guard let store = WKContentRuleListStore.default() else { return nil }
-        let identifier = "DarkOnionCryptoMiners_v1"
         if let compiled = try? await store.contentRuleList(forIdentifier: identifier) {
-            minerRuleList = compiled
             return compiled
         }
-        let rules: [[String: Any]] = Self.cryptoMinerDomains.map { domain in
+        let rules: [[String: Any]] = domains.map { domain in
             let escaped = NSRegularExpression.escapedPattern(for: domain)
             return [
                 "trigger": ["url-filter": "^https?://([^/]+\\.)?\(escaped)(:|/|$)"],
@@ -63,13 +74,28 @@ final class ContentBlockerService {
         }
         guard let data = try? JSONSerialization.data(withJSONObject: rules, options: []),
               let json = String(data: data, encoding: .utf8) else { return nil }
-        do {
-            let compiled = try await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
-            minerRuleList = compiled
-            return compiled
-        } catch {
-            return nil
-        }
+        return try? await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
+    }
+
+    func loadMinerRuleList() async -> WKContentRuleList? {
+        if let existing = minerRuleList { return existing }
+        let compiled = await loadDomainRuleList(identifier: "DarkOnionCryptoMiners_v1", domains: Self.cryptoMinerDomains)
+        minerRuleList = compiled
+        return compiled
+    }
+
+    func loadSocialRuleList() async -> WKContentRuleList? {
+        if let existing = socialRuleList { return existing }
+        let compiled = await loadDomainRuleList(identifier: "DarkOnionSocial_v1", domains: Self.socialTrackerDomains)
+        socialRuleList = compiled
+        return compiled
+    }
+
+    func loadMalwareRuleList() async -> WKContentRuleList? {
+        if let existing = malwareRuleList { return existing }
+        let compiled = await loadDomainRuleList(identifier: "DarkOnionMalware_v1", domains: Self.malwareAndScamDomains)
+        malwareRuleList = compiled
+        return compiled
     }
 
     func reloadUserBlocklist(domains: [String]) async -> WKContentRuleList? {
@@ -102,14 +128,20 @@ final class ContentBlockerService {
     func forceRecompileAll(customDomains: [String]) async {
         cachedLists.removeAll()
         minerRuleList = nil
+        socialRuleList = nil
+        malwareRuleList = nil
         if let store = WKContentRuleListStore.default() {
             try? await store.removeContentRuleList(forIdentifier: "DarkOnionBlocker_standard_v4")
             try? await store.removeContentRuleList(forIdentifier: "DarkOnionBlocker_premium_v4")
             try? await store.removeContentRuleList(forIdentifier: "DarkOnionCryptoMiners_v1")
+            try? await store.removeContentRuleList(forIdentifier: "DarkOnionSocial_v1")
+            try? await store.removeContentRuleList(forIdentifier: "DarkOnionMalware_v1")
         }
         _ = await loadRuleList(mode: .standard)
         _ = await loadRuleList(mode: .premium)
         _ = await loadMinerRuleList()
+        _ = await loadSocialRuleList()
+        _ = await loadMalwareRuleList()
         _ = await reloadUserBlocklist(domains: customDomains)
     }
 
@@ -130,6 +162,25 @@ final class ContentBlockerService {
         "coinhive.com", "cryptoloot.pro", "coin-hive.com", "jsecoin.com", "minero.cc",
         "webminepool.com", "authedmine.com", "crypto-loot.com", "ppoi.org", "coinnebula.com",
         "minr.pw", "coinblind.com", "monerominer.rocks", "browsermine.com"
+    ]
+
+    static let socialTrackerDomains: [String] = [
+        "analytics.tiktok.com", "business-api.tiktok.com", "tr.snapchat.com", "sc-static.net",
+        "ct.pinterest.com", "log.pinterest.com", "px.ads.linkedin.com", "snap.licdn.com",
+        "static.ads-twitter.com", "analytics.twitter.com", "platform.twitter.com",
+        "pixel.reddit.com", "alb.reddit.com", "events.redditmedia.com",
+        "stats.vk-portal.net", "tns-counter.ru", "ad.mail.ru", "mc.yandex.com",
+        "static.addtoany.com", "s7.addthis.com", "platform-api.sharethis.com",
+        "widgets.outbrain.com", "bat.bing.com", "cdn.onesignal.com", "onesignal.com"
+    ]
+
+    static let malwareAndScamDomains: [String] = [
+        "pop-cash.com", "push-notifications.top", "fast-track-links.com", "click-redirect.biz",
+        "win-prize-now.com", "your-iphone-infected.com", "security-alert-ios.com", "update-flash-player.org",
+        "get-browser-update.net", "system-warning-apple.com", "cryptojack.io", "webminerpool.com",
+        "monero-pool.net", "coinhave.com", "coinimp.com", "cloudcoins.co", "afminer.com",
+        "ad-delivery.net", "adexchangecloud.com", "malvertise.net", "redirtop.com", "lnk-trk.com",
+        "track-clicks.xyz", "go-redirect.top", "secure-redirect.click", "push-sub.com", "notix.io"
     ]
 
     static let premiumAdAndAdultPopupDomains: [String] = [
@@ -2075,4 +2126,234 @@ final class ContentBlockerService {
         })();
         """#
     }
+
+    // Aura Block Pro: Cosmetic filtering for leftover empty ad slots, sponsored cards & promo strips
+    static let cosmeticFilteringScriptSource: String = #"""
+    (function() {
+      if (window.__doCosmeticFilter) return;
+      window.__doCosmeticFilter = true;
+      var style = document.createElement('style');
+      style.id = '__do-cosmetic-style';
+      style.textContent = `
+        ins.adsbygoogle, [data-ad-client], [data-ad-slot], [data-ad-zone], [data-adunit],
+        [id^="div-gpt-ad"], [id^="google_ads_"], [id^="taboola-"], [id^="outbrain_widget_"],
+        .OUTBRAIN, .taboola-placeholder, .mgid-widget, .ad-placeholder, .ad-slot, .ad-wrapper,
+        .ad-unit, .ad-block, .advertisement, .sponsored-content, .sponsored-post, .native-ad,
+        .promoted-tweet, [data-testid="placementTracking"], [aria-label="Advertisement"],
+        [class*="banner-container-ad"], [class*="ad-sticky"], [class*="bottom-ad-bar"],
+        [class*="floating-banner-ad"], [class*="dfp-ad"], [class*="yan-banner"],
+        aside[class*="ad-"], div[class*="commercial-unit"], .yandex_rtb_R-A, [id^="yandex_rtb_"],
+        [class*="DirectBanner"], [class*="promo-floating"], [class*="adfox-"] {
+          display: none !important;
+          visibility: hidden !important;
+          height: 0 !important;
+          min-height: 0 !important;
+          max-height: 0 !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          overflow: hidden !important;
+          pointer-events: none !important;
+        }
+      `;
+      (document.head || document.documentElement).appendChild(style);
+      var timer = null;
+      function collapseEmptyFrames() {
+        try {
+          var ads = document.querySelectorAll('iframe[src*="doubleclick"],iframe[src*="googlesyndication"],iframe[src*="adnxs"],iframe[src*="exosrv"],iframe[src*="realsrv"],iframe[src*="juicyads"],iframe[src*="trafficjunky"],iframe[src*="adsterra"],iframe[src*="mgid"],iframe[src*="yandex.ru/ads"]');
+          for (var i = 0; i < ads.length; i++) {
+            var el = ads[i];
+            el.style.setProperty('display', 'none', 'important');
+            el.style.setProperty('height', '0', 'important');
+          }
+        } catch(e) {}
+      }
+      function scheduleSweep() {
+        if (timer) return;
+        timer = setTimeout(function() {
+          timer = null;
+          collapseEmptyFrames();
+        }, 450);
+      }
+      document.addEventListener('DOMContentLoaded', collapseEmptyFrames, { once: true });
+      if (window.MutationObserver) {
+        var obs = new MutationObserver(scheduleSweep);
+        var startObs = function() {
+          if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+        };
+        if (document.body) startObs();
+        else document.addEventListener('DOMContentLoaded', startObs, { once: true });
+      }
+    })();
+    """#
+
+    // Aura Block Pro: Video ad shield (blocks VAST/IMA/mid-roll fetch/XHR, hides overlay banners, auto-clicks Skip)
+    static let videoAdShieldScriptSource: String = #"""
+    (function() {
+      if (window.__doVideoAdShield) return;
+      window.__doVideoAdShield = true;
+      var adRe = /(\/vast(\.xml|\?|_|-)|\/vpaid|ima3?\.js|doubleclick\.net\/gampad|pubads\.g\.doubleclick|googlesyndication\.com\/pagead|exosrv\.com\/.*vast|syndication\.exosrv|adserver.*preroll|\/midroll|\/preroll[-_]?ad|ad_tag=|vast_tag=|yandex\.ru\/ads\/video)/i;
+      function emitAdBlocked() {
+        try { window.webkit.messageHandlers.darkOnionStats.postMessage({ tracker: 1 }); } catch(e) {}
+      }
+      try {
+        var origFetch = window.fetch;
+        if (typeof origFetch === 'function') {
+          window.fetch = function(input) {
+            try {
+              var u = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+              if (u && adRe.test(u)) {
+                emitAdBlocked();
+                return Promise.resolve(new Response('', { status: 204, statusText: 'No Content' }));
+              }
+            } catch(e) {}
+            return origFetch.apply(this, arguments);
+          };
+        }
+      } catch(e) {}
+      try {
+        var origOpen = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function(method, url) {
+          try {
+            if (url && adRe.test(String(url))) {
+              this.__doSkipXHR = true;
+              emitAdBlocked();
+              return origOpen.call(this, method, 'about:blank', true);
+            }
+          } catch(e) {}
+          return origOpen.apply(this, arguments);
+        };
+        var origSend = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.send = function() {
+          if (this.__doSkipXHR) {
+            try { this.abort(); } catch(e) {}
+            return;
+          }
+          return origSend.apply(this, arguments);
+        };
+      } catch(e) {}
+      var style = document.createElement('style');
+      style.textContent = `
+        .ytp-ad-overlay-container, .ytp-ad-text-overlay, .video-ads, .ima-ad-container,
+        .vjs-ad-playing .vjs-ad-overlay, .preroll-overlay, .video-ad-overlay,
+        [class*="player-ad-overlay"], [class*="vast-overlay"], [id*="ima-container"] {
+          display: none !important;
+          pointer-events: none !important;
+        }
+      `;
+      (document.head || document.documentElement).appendChild(style);
+      var skipSelectors = [
+        '.ytp-ad-skip-button', '.ytp-ad-skip-button-modern', '.ytp-skip-ad-button',
+        '.skip-ad', '.skip-button', '[class*="skip-ad"]', '[class*="ad-skip"]',
+        '.videoAdUiSkipButton', '.jw-skippable .jw-skip'
+      ];
+      function trySkipAds() {
+        try {
+          for (var i = 0; i < skipSelectors.length; i++) {
+            var btn = document.querySelector(skipSelectors[i]);
+            if (btn && btn.offsetParent !== null && typeof btn.click === 'function') {
+              btn.click();
+              emitAdBlocked();
+            }
+          }
+          var ytAd = document.querySelector('.ad-showing video');
+          if (ytAd && ytAd.duration && isFinite(ytAd.duration) && ytAd.currentTime < ytAd.duration - 0.1) {
+            ytAd.muted = true;
+            ytAd.currentTime = ytAd.duration;
+          }
+        } catch(e) {}
+      }
+      setInterval(trySkipAds, 900);
+    })();
+    """#
+
+    // Aura Block Pro: Anti-adblock wall & scroll-lock bypass
+    static let antiAdblockBypassScriptSource: String = #"""
+    (function() {
+      if (window.__doAntiAdblockBypass) return;
+      window.__doAntiAdblockBypass = true;
+      try {
+        Object.defineProperty(window, 'canRunAds', { get: function() { return true; }, configurable: true });
+        Object.defineProperty(window, 'isAdBlockActive', { get: function() { return false; }, configurable: true });
+        Object.defineProperty(window, 'adBlockDetected', { get: function() { return false; }, configurable: true });
+        Object.defineProperty(window, 'fuckAdBlock', {
+          value: { onDetected: function() { return this; }, onNotDetected: function(cb) { if (typeof cb === 'function') cb(); return this; }, check: function() { return false; }, clearEvent: function() {} },
+          configurable: true,
+          writable: false
+        });
+      } catch(e) {}
+      var wallStyle = document.createElement('style');
+      wallStyle.textContent = `
+        [class*="adblock-modal"], [id*="adblock-modal"], [class*="adblock-overlay"], [id*="adblock-overlay"],
+        [class*="adblock-wall"], [class*="adblock-notice"], [class*="adblock-banner"],
+        [class*="adb-overlay"], [class*="fc-ab-root"], .fc-dialog-overlay, .tp-modal-open .tp-backdrop,
+        [class*="disable-adblock"], [id*="disable-adblock"], [class*="anti-adblock"] {
+          display: none !important;
+          visibility: hidden !important;
+          pointer-events: none !important;
+        }
+        html.fc-ab-dialog-open, body.fc-ab-dialog-open, body.adblock-open {
+          overflow: auto !important;
+          position: static !important;
+        }
+      `;
+      (document.head || document.documentElement).appendChild(wallStyle);
+      function unlockScroll() {
+        try {
+          var modals = document.querySelectorAll('[role="dialog"], [class*="overlay"], [class*="modal"]');
+          for (var i = 0; i < modals.length; i++) {
+            var m = modals[i];
+            var txt = (m.textContent || '').toLowerCase();
+            if (txt.length > 12 && txt.length < 900 && (
+              (txt.indexOf('adblock') !== -1 || txt.indexOf('ad blocker') !== -1 || txt.indexOf('блокировщик') !== -1) &&
+              (txt.indexOf('disable') !== -1 || txt.indexOf('whitelist') !== -1 || txt.indexOf('turn off') !== -1 || txt.indexOf('отключите') !== -1 || txt.indexOf('добавьте в исключ') !== -1)
+            )) {
+              m.style.setProperty('display', 'none', 'important');
+              if (document.body) document.body.style.overflow = 'auto';
+              if (document.documentElement) document.documentElement.style.overflow = 'auto';
+            }
+          }
+        } catch(e) {}
+      }
+      document.addEventListener('DOMContentLoaded', function() {
+        unlockScroll();
+        setTimeout(unlockScroll, 1200);
+        setTimeout(unlockScroll, 3000);
+      }, { once: true });
+    })();
+    """#
+
+    // Aura Block Pro: Push notification & newsletter subscription prompt blocker
+    static let pushPromptBlockerScriptSource: String = #"""
+    (function() {
+      if (window.__doPushBlocker) return;
+      window.__doPushBlocker = true;
+      try {
+        if (window.Notification) {
+          Object.defineProperty(Notification, 'permission', { get: function() { return 'denied'; }, configurable: true });
+          Notification.requestPermission = function(cb) {
+            if (typeof cb === 'function') { try { cb('denied'); } catch(e) {} }
+            return Promise.resolve('denied');
+          };
+        }
+        if (window.PushManager && PushManager.prototype) {
+          PushManager.prototype.subscribe = function() {
+            return Promise.reject(new DOMException('Push blocked by Aura Block', 'NotAllowedError'));
+          };
+        }
+      } catch(e) {}
+      var style = document.createElement('style');
+      style.textContent = `
+        #onesignal-slidedown-container, .onesignal-slidedown-container, .onesignal-bell-container,
+        [class*="push-subscribe"], [id*="push-subscribe"], [class*="webpush-prompt"],
+        [class*="notification-prompt"], [id*="notification-prompt"], [class*="gravitec"],
+        [class*="sendpulse-prompt"], [class*="pushcrew"], [class*="popmechanic-"],
+        [class*="subscribe-modal"], [id*="subscribe-popup"], [class*="newsletter-overlay"] {
+          display: none !important;
+          visibility: hidden !important;
+          pointer-events: none !important;
+        }
+      `;
+      (document.head || document.documentElement).appendChild(style);
+    })();
+    """#
 }
