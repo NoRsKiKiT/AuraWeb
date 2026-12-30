@@ -53,13 +53,6 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                // Compact Horizontal Logo Header (no tall hero card)
-                Section {
-                    compactBrandHeader
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 2, trailing: 4))
-                }
-
                 // 1. Browser Core (Telegram jewel-tone icons + native Menu Pickers)
                 Section {
                     NavigationLink(value: SettingsRoute.general) {
@@ -232,6 +225,7 @@ struct SettingsView: View {
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(.compact)
+            .contentMargins(.top, 10, for: .scrollContent)
             .scrollContentBackground(.hidden)
             .background(bg.ignoresSafeArea())
             .navigationTitle(L10n.t("Настройки", "Settings"))
@@ -250,6 +244,9 @@ struct SettingsView: View {
                 }
             }
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    compactBrandHeader
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }
                         .fontWeight(.semibold)
@@ -303,33 +300,30 @@ struct SettingsView: View {
     }
 
     private var compactBrandHeader: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             Image(settings.selectedAppIcon.previewAsset)
                 .resizable()
                 .interpolation(.high)
                 .scaledToFill()
-                .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .frame(width: 28, height: 28)
+                .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.16), lineWidth: 0.7)
+                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                        .strokeBorder(isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.18), lineWidth: 0.6)
                 )
 
             Text(settings.effectiveDisguiseLabel)
-                .font(ThemePalette.uiFont(21, weight: .bold))
+                .font(ThemePalette.uiFont(17, weight: .bold))
                 .foregroundStyle(textPrimary)
                 .lineLimit(1)
 
             Text("V 1.0")
-                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                 .foregroundStyle(textSecondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
                 .background(Capsule().fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.10)))
-
-            Spacer(minLength: 0)
         }
-        .padding(.vertical, 2)
     }
 
     private var chevron: some View {
@@ -526,27 +520,37 @@ struct SettingsView: View {
 
         return List {
             Section {
-                VStack(spacing: 10) {
-                    if let uiImg = UIImage(named: "IconPreviewObsidian") {
-                        Image(uiImage: uiImg)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 72, height: 72)
-                            .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).stroke(accent.opacity(0.35), lineWidth: 1.0))
-                    } else {
-                        OnionShieldGlyph(statusColor: accent, size: 58, isLight: ThemePalette.isLight, pulsing: false)
+                HStack(spacing: 14) {
+                    Image(settings.selectedAppIcon.previewAsset)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                        .frame(width: 52, height: 52)
+                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .strokeBorder(accent.opacity(0.30), lineWidth: 0.8)
+                        )
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 7) {
+                            Text("Aura Web")
+                                .font(ThemePalette.uiFont(19, weight: .bold))
+                                .foregroundStyle(textPrimary)
+                            Text("V 1.0")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundStyle(textSecondary)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.10)))
+                        }
+                        Text(L10n.t("Личный браузер для iPhone", "Personal browser for iPhone"))
+                            .font(ThemePalette.uiFont(12.5))
+                            .foregroundStyle(textSecondary)
                     }
-                    Text("Aura Web")
-                        .font(ThemePalette.uiFont(21, weight: .bold))
-                        .foregroundStyle(textPrimary)
-                    Text("V 1.0 • iOS")
-                        .font(.system(size: 12.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(textSecondary)
+                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .listRowBackground(Color.clear)
+                .padding(.vertical, 4)
+                .listRowBackground(rowBg)
             }
 
             Section(L10n.t("О ПРОЕКТЕ", "ABOUT")) {
@@ -623,6 +627,7 @@ struct SettingsView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
+        .contentMargins(.top, 10, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(bg.ignoresSafeArea())
         .navigationTitle(L10n.t("О приложении", "About"))

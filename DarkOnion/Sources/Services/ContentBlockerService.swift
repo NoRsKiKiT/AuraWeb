@@ -1081,6 +1081,14 @@ final class ContentBlockerService {
               var w = dims.w;
               var h = dims.h;
 
+              // Two-layer stack: ALL bubble masks render strictly BELOW ALL text spans
+              var bgLayer = document.createElement('div');
+              bgLayer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:1;';
+              var textLayer = document.createElement('div');
+              textLayer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:2;';
+              layer.appendChild(bgLayer);
+              layer.appendChild(textLayer);
+
               var cleanBlocks = [];
               var sortedBlocks = blocks.slice().sort(function(a, b) {
                 return (b.w * b.h) - (a.w * a.h);
@@ -1099,69 +1107,75 @@ final class ContentBlockerService {
                 }
                 if (!overlaps) cleanBlocks.push(cand);
               }
-              var fontFloor = 5.8;
+              var fontFloor = 5.0;
+              host.appendChild(layer);
               for (var j = 0; j < cleanBlocks.length; j++) {
                 var b = cleanBlocks[j];
                 var isFloating = !!b.fl;
-                var padX = isFloating ? 0.008 : Math.max(0.010, b.w * 0.08);
-                var padY = isFloating ? 0.006 : Math.max(0.008, b.h * 0.08);
+                var padX = isFloating ? 0.008 : Math.max(0.009, b.w * 0.06);
+                var padY = isFloating ? 0.006 : Math.max(0.007, b.h * 0.06);
                 var maskX = Math.max(1, (b.x - padX) * w);
                 var maskY = Math.max(1, (b.y - padY) * h);
                 var maskW = Math.min(w - maskX - 1, (b.w + padX * 2) * w);
                 var maskH = Math.min(h - maskY - 1, (b.h + padY * 2) * h);
                 var isWhiteBubble = !isFloating && ((b.bg || '#FFFFFF').toUpperCase() === '#FFFFFF');
-                var bgCol = isFloating ? 'rgba(12,12,16,0.82)' : (isWhiteBubble ? 'rgba(255,255,255,0.98)' : (b.bg || '#FFFFFF'));
+                var bgCol = isFloating ? 'rgba(12,12,16,0.84)' : (isWhiteBubble ? 'rgba(255,255,255,0.97)' : (b.bg || '#FFFFFF'));
                 var fgCol = isFloating ? '#FFFFFF' : (isWhiteBubble ? '#111111' : (b.fg || '#111111'));
 
-                // Widen skinny vertical manga boxes early so Russian words fit cleanly without breaking or clipping
+                // Widen narrow manga boxes cleanly so Russian words stay intact
                 var boxW = maskW;
                 var boxH = maskH;
                 var boxX = maskX;
                 var boxY = maskY;
                 var centerX = maskX + maskW / 2;
                 var centerY = maskY + maskH / 2;
-                if (!isFloating && b.t.length >= 6 && boxW < w * 0.24) {
-                  var targetMinW = Math.min(w * 0.36, Math.max(boxW * 1.45, Math.sqrt(b.t.length) * 14.5));
+                if (!isFloating && b.t.length >= 4 && boxW < w * 0.28) {
+                  var targetMinW = Math.min(w * 0.42, Math.max(boxW * 1.35, Math.sqrt(b.t.length) * 15.0));
                   boxW = Math.max(boxW, targetMinW);
                   boxX = Math.max(2, Math.min(w - boxW - 2, centerX - boxW / 2));
                 }
-                // Crisp rounded rect (never 34% oval clipping corners of text!)
-                var radius = isFloating ? '8px' : '9px';
-                var padV = isFloating ? 3 : 3;
-                var padH = isFloating ? 6 : 4;
+                var radius = isFloating ? '7px' : '8px';
+                var padV = isFloating ? 2 : 3;
+                var padH = isFloating ? 5 : 4;
+
+                var maskEl = document.createElement('div');
+                var maskShadow = isFloating
+                  ? 'backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);box-shadow:0 2px 6px rgba(0,0,0,0.28);'
+                  : ('box-shadow:0 0 3px 2px ' + bgCol + ';');
+                maskEl.style.cssText = 'position:absolute;left:' + boxX.toFixed(1) + 'px;top:' + boxY.toFixed(1) + 'px;width:' + boxW.toFixed(1) + 'px;height:' + boxH.toFixed(1) + 'px;background:' + bgCol + ';border-radius:' + radius + ';' + maskShadow;
+                bgLayer.appendChild(maskEl);
 
                 var box = document.createElement('div');
                 box.setAttribute('lang', targetLang);
-                var extraShadow = isFloating
-                  ? 'backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);text-shadow:0 1px 2px rgba(0,0,0,0.65);box-shadow:0 2px 8px rgba(0,0,0,0.28);'
-                  : ('box-shadow:0 0 5px 3px ' + bgCol + ';');
-                var estLineH = (b.lh && b.lh > 0.005) ? (b.lh * h * 0.90) : 13.0;
-                var areaFont = Math.sqrt((boxW * boxH) / Math.max(5, b.t.length * 0.92)) * 0.96;
-                var startFont = Math.max(fontFloor, Math.min(isFloating ? 15.5 : 13.8, Math.min(areaFont, estLineH * 1.15)));
-                box.style.cssText = 'position:absolute;left:' + boxX.toFixed(1) + 'px;top:' + boxY.toFixed(1) + 'px;width:' + boxW.toFixed(1) + 'px;min-height:' + boxH.toFixed(1) + 'px;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:' + radius + ';padding:' + padV + 'px ' + padH + 'px;box-sizing:border-box;overflow:visible;' + extraShadow;
+                var estLineH = (b.lh && b.lh > 0.005) ? (b.lh * h * 0.88) : 12.2;
+                var areaFont = Math.sqrt((boxW * boxH) / Math.max(5, b.t.length * 1.05)) * 0.94;
+                var startFont = Math.max(fontFloor, Math.min(isFloating ? 13.5 : 12.8, Math.min(areaFont, estLineH * 1.08)));
+                var textShadow = isFloating ? 'text-shadow:0 1px 2px rgba(0,0,0,0.65);' : '';
+                box.style.cssText = 'position:absolute;left:' + boxX.toFixed(1) + 'px;top:' + boxY.toFixed(1) + 'px;width:' + boxW.toFixed(1) + 'px;min-height:' + boxH.toFixed(1) + 'px;display:flex;align-items:center;justify-content:center;text-align:center;color:' + fgCol + ';padding:' + padV + 'px ' + padH + 'px;box-sizing:border-box;overflow:visible;' + textShadow;
 
                 var span = document.createElement('span');
                 span.textContent = b.t;
-                span.style.cssText = 'display:block;width:100%;font:600 ' + startFont.toFixed(1) + 'px/1.10 -apple-system,BlinkMacSystemFont,sans-serif;text-align:center;word-break:normal;overflow-wrap:break-word;hyphens:none;-webkit-hyphens:none;letter-spacing:-0.015em;';
+                // Keep whole words intact — NEVER split mid-word like "сексуал / ьно" or "Мя / у.."
+                span.style.cssText = 'display:block;width:100%;font:600 ' + startFont.toFixed(1) + 'px/1.08 -apple-system,BlinkMacSystemFont,sans-serif;text-align:center;word-break:keep-all;overflow-wrap:normal;hyphens:none;-webkit-hyphens:none;letter-spacing:-0.02em;';
                 box.appendChild(span);
-                layer.appendChild(box);
+                textLayer.appendChild(box);
 
-                // Measure real rendered span dimensions (including overflowing single words via scrollWidth) — ZERO clipped letters!
+                // First shrink font smoothly to fit both width (whole words) & height
                 var curF = startFont;
                 var guard = 0;
-                var maxInnerW = Math.max(12, boxW - padH * 2);
+                var maxInnerW = Math.max(14, boxW - padH * 2);
                 var maxInnerH = Math.max(12, boxH - padV * 2);
-                while (guard < 56 && curF > fontFloor) {
+                while (guard < 60 && curF > fontFloor) {
                   var sr = span.getBoundingClientRect();
                   var sw = Math.max(span.scrollWidth || 0, sr.width);
                   var sh = Math.max(span.scrollHeight || 0, sr.height);
                   if (sw <= maxInnerW + 0.5 && sh <= maxInnerH + 0.5) break;
-                  curF = Math.max(fontFloor, curF - 0.3);
+                  curF = Math.max(fontFloor, curF - 0.25);
                   span.style.fontSize = curF.toFixed(1) + 'px';
                   guard++;
                 }
 
-                // If a long Russian word or phrase still needs room, expand bubble cleanly inside image bounds
+                // Expand bubble width first if a whole word still overflows horizontally
                 var finalRect = span.getBoundingClientRect();
                 var finalW = Math.max(span.scrollWidth || 0, finalRect.width);
                 if (finalW + padH * 2 > boxW) {
@@ -1169,19 +1183,23 @@ final class ContentBlockerService {
                   boxX = Math.max(2, Math.min(w - boxW - 2, centerX - boxW / 2));
                   box.style.width = boxW.toFixed(1) + 'px';
                   box.style.left = boxX.toFixed(1) + 'px';
-                  finalRect = span.getBoundingClientRect();
                 }
+                // Re-measure height after final width so bottom lines never clip
+                finalRect = span.getBoundingClientRect();
                 var finalH = Math.max(span.scrollHeight || 0, finalRect.height);
                 if (finalH + padV * 2 > boxH) {
                   boxH = Math.min(h - 4, finalH + padV * 2 + 4);
                   boxY = Math.max(2, Math.min(h - boxH - 2, centerY - boxH / 2));
-                  box.style.height = boxH.toFixed(1) + 'px';
-                  box.style.top = boxY.toFixed(1) + 'px';
-                } else {
-                  box.style.height = boxH.toFixed(1) + 'px';
                 }
+                box.style.top = boxY.toFixed(1) + 'px';
+                box.style.height = boxH.toFixed(1) + 'px';
+
+                // Keep background mask synced 1:1 with final text box
+                maskEl.style.left = boxX.toFixed(1) + 'px';
+                maskEl.style.top = boxY.toFixed(1) + 'px';
+                maskEl.style.width = boxW.toFixed(1) + 'px';
+                maskEl.style.height = boxH.toFixed(1) + 'px';
               }
-              host.appendChild(layer);
               if (window.__doOverlayByImg) window.__doOverlayByImg.set(img, layer);
               applied = true;
             }

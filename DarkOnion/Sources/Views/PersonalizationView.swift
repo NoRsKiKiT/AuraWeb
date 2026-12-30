@@ -393,43 +393,21 @@ struct PersonalizationView: View {
                     }
                 }
 
-                VStack(spacing: 0) {
-                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                        HStack(spacing: 11) {
-                            TelegramSquircleIcon(symbol: "photo.badge.plus.fill", colors: [Color(hex: "007AFF"), Color(hex: "38BDF8")], size: 26)
-                            Text(L10n.t("Выбрать фото из галереи", "Photo from Library"))
-                                .font(ThemePalette.uiFont(14.5, weight: .medium))
-                                .foregroundStyle(primary)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(secondary)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                    HStack(spacing: 11) {
+                        TelegramSquircleIcon(symbol: "photo.badge.plus.fill", colors: [Color(hex: "007AFF"), Color(hex: "38BDF8")], size: 26)
+                        Text(L10n.t("Выбрать фото из галереи", "Photo from Library"))
+                            .font(ThemePalette.uiFont(14.5, weight: .medium))
+                            .foregroundStyle(primary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(secondary)
                     }
-                    Divider().overlay(hairline).padding(.leading, 50)
-                    compactSlider(
-                        title: L10n.t("Яркость обоев", "Brightness"),
-                        value: $settings.wallpaperOpacity,
-                        range: 0.25...1.0,
-                        step: 0.05,
-                        text: "\(Int((settings.wallpaperOpacity * 100).rounded()))%"
-                    )
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    Divider().overlay(hairline).padding(.leading, 14)
-                    compactSlider(
-                        title: L10n.t("Размытие", "Blur"),
-                        value: $settings.wallpaperBlur,
-                        range: 0...24,
-                        step: 1,
-                        text: "\(Int(settings.wallpaperBlur.rounded()))"
-                    )
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
+                    .padding(.vertical, 11)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(rowBg))
                 }
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(rowBg))
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
@@ -531,90 +509,81 @@ struct PersonalizationView: View {
         .scrollContentBackground(.hidden)
     }
 
-    // MARK: - 4. Сетка
+    // MARK: - 4. Сетка (Compact Essentials Only)
 
     private var layoutList: some View {
         List {
-            Section(L10n.t("ГЛАВНАЯ СТРАНИЦА", "START PAGE")) {
-                Picker(L10n.t("Колонок в ряду", "Columns"), selection: $settings.favoriteColumns) {
-                    Text("3").tag(3)
-                    Text("4").tag(4)
-                }
-                .pickerStyle(.segmented)
-                .listRowBackground(rowBg)
-
-                Picker(L10n.t("Форма иконок", "Icon shape"), selection: $settings.favoriteIconShape) {
-                    ForEach(FavoriteIconShape.allCases) { sh in
-                        Text(sh.title).tag(sh)
+            Section(L10n.t("ГЛАВНАЯ", "START PAGE")) {
+                HStack(spacing: 11) {
+                    TelegramSquircleIcon(symbol: "square.grid.3x2.fill", colors: [Color(hex: "007AFF"), Color(hex: "38BDF8")], size: 26)
+                    Text(L10n.t("Колонок", "Columns"))
+                        .font(ThemePalette.uiFont(14.5))
+                        .foregroundStyle(primary)
+                    Spacer()
+                    Picker("", selection: $settings.favoriteColumns) {
+                        Text("3").tag(3)
+                        Text("4").tag(4)
                     }
+                    .pickerStyle(.segmented)
+                    .frame(width: 110)
                 }
-                .pickerStyle(.segmented)
                 .listRowBackground(rowBg)
 
-                compactSlider(
-                    title: L10n.t("Размер иконок", "Icon scale"),
-                    value: $settings.favoriteIconScale,
-                    range: 0.85...1.15,
-                    step: 0.05,
-                    text: "\(Int((settings.favoriteIconScale * 100).rounded()))%"
-                )
+                HStack(spacing: 11) {
+                    TelegramSquircleIcon(symbol: "app.fill", colors: [Color(hex: "7C3AED"), Color(hex: "A855F7")], size: 26)
+                    Picker(selection: $settings.favoriteIconShape) {
+                        ForEach(FavoriteIconShape.allCases) { sh in
+                            Text(sh.title).tag(sh)
+                        }
+                    } label: {
+                        Text(L10n.t("Форма иконок", "Icon shape"))
+                            .font(ThemePalette.uiFont(14.5))
+                            .foregroundStyle(primary)
+                    }
+                    .pickerStyle(.menu)
+                    .tint(secondary)
+                }
                 .listRowBackground(rowBg)
 
-                iconToggleRow("tag.fill", [Color(hex: "0EA5E9"), Color(hex: "38BDF8")],
+                iconToggleRow("tag.fill", [Color(hex: "0EA5E9"), Color(hex: "22D3EE")],
                               L10n.t("Подписи под иконками", "Icon labels"), isOn: $settings.showFavoriteLabels)
-                iconToggleRow("text.aligncenter", [Color(hex: "7C3AED"), Color(hex: "A855F7")],
-                              L10n.t("Заголовок по центру", "Centered header"), isOn: $settings.homeHeaderCentered)
                 iconToggleRow("plus.square.fill", [Color(hex: "28CD41"), Color(hex: "34C759")],
                               L10n.t("Кнопка «+ Добавить»", "Show Add tile"), isOn: $settings.showAddFavoriteTile)
             }
 
-            Section(L10n.t("ПАНЕЛЬ И ЧТЕНИЕ", "BAR & READING")) {
+            Section(L10n.t("ПАНЕЛЬ И ЖЕСТЫ", "BAR & GESTURES")) {
                 HStack(spacing: 11) {
                     TelegramSquircleIcon(symbol: "dock.rectangle", colors: [Color(hex: "2563EB"), Color(hex: "60A5FA")], size: 26)
-                    Picker(L10n.t("Размер панели", "Bottom bar size"), selection: $settings.bottomBarSize) {
+                    Picker(selection: $settings.bottomBarSize) {
                         ForEach(BottomBarSize.allCases) { sz in Text(sz.title).tag(sz) }
+                    } label: {
+                        Text(L10n.t("Размер панели", "Bottom bar size"))
+                            .font(ThemePalette.uiFont(14.5))
+                            .foregroundStyle(primary)
                     }
                     .pickerStyle(.menu)
                     .tint(secondary)
                 }
                 .listRowBackground(rowBg)
 
-                compactSlider(
-                    title: L10n.t("Затемнение OLED", "OLED dimmer"),
-                    value: $settings.comicBrightnessDimmer,
-                    range: 0...0.75,
-                    step: 0.05,
-                    text: "\(Int((settings.comicBrightnessDimmer * 100).rounded()))%"
-                )
-                .listRowBackground(rowBg)
-
-                iconToggleRow("hand.tap.fill", [Color(hex: "F97316"), Color(hex: "FB923C")],
-                              L10n.t("Листать нажатием по краю", "Tap image edge to turn"), isOn: $settings.comicTapTurnPages)
-            }
-
-            Section(L10n.t("ОТКЛИК И ЖЕСТЫ", "HAPTICS & GESTURES")) {
                 HStack(spacing: 11) {
                     TelegramSquircleIcon(symbol: "waveform", colors: [Color(hex: "EC4899"), Color(hex: "F43F5E")], size: 26)
-                    Picker(L10n.t("Тактильный отклик", "Haptics"), selection: $settings.hapticsStrength) {
+                    Picker(selection: $settings.hapticsStrength) {
                         ForEach(HapticsStrength.allCases) { hs in Text(hs.title).tag(hs) }
+                    } label: {
+                        Text(L10n.t("Тактильный отклик", "Haptics"))
+                            .font(ThemePalette.uiFont(14.5))
+                            .foregroundStyle(primary)
                     }
                     .pickerStyle(.menu)
                     .tint(secondary)
                 }
                 .listRowBackground(rowBg)
 
-                iconToggleRow("speaker.wave.2.fill", [Color(hex: "0D9488"), Color(hex: "2DD4BF")],
-                              L10n.t("Звуки интерфейса", "UI sounds"), isOn: $settings.uiSoundEnabled)
-                iconToggleRow("figure.walk", [Color(hex: "636366"), Color(hex: "8E8E93")],
-                              L10n.t("Уменьшить движение", "Reduce motion"), isOn: $settings.reducedMotionOverride)
-                iconToggleRow("arrow.left.and.right", [Color(hex: "007AFF"), Color(hex: "38BDF8")],
+                iconToggleRow("arrow.left.and.right", [Color(hex: "F97316"), Color(hex: "FB923C")],
                               L10n.t("Свайп панели меняет вкладки", "Swipe bar switches tabs"), isOn: $settings.swipeBarSwitchesTabs)
                 iconToggleRow("chevron.left.to.line", [Color(hex: "4F46E5"), Color(hex: "818CF8")],
                               L10n.t("Свайп от края Назад/Вперёд", "Edge swipe navigation"), isOn: $settings.edgeSwipeNavigation)
-                iconToggleRow("iphone.radiowaves.left.and.right", [Color(hex: "FF3B30"), Color(hex: "FF6B4A")],
-                              L10n.t("Встряхнуть — скрыть всё", "Shake to hide"), isOn: $settings.panicShakeEnabled)
-                iconToggleRow("hand.point.up.left.fill", [Color(hex: "F59E0B"), Color(hex: "FBBF24")],
-                              L10n.t("Двойной тап — действие", "Double tap action"), isOn: $settings.doubleTapPanicAction)
             }
         }
         .listStyle(.insetGrouped)

@@ -157,34 +157,26 @@ struct OnboardingView: View {
     }
 
     private func stepAccentColor(_ idx: Int) -> Color {
-        switch idx {
-        case 0: return accent
-        case 1: return Color(hex: "28CD41")
-        case 2: return Color(hex: "7C3AED")
-        case 3: return Color(hex: "0EA5E9")
-        default: return accent
-        }
+        accent
     }
 
     private func stageBackdrop(w: CGFloat, h: CGFloat) -> some View {
-        let tint = stepAccentColor(step)
-        return ZStack {
+        ZStack {
             (isLight ? Color(hex: "F3F5FA") : Color.black)
-            RadialGradient(
-                colors: [tint.opacity(isLight ? 0.14 : 0.28), .clear],
-                center: UnitPoint(x: 0.15, y: 0.10),
-                startRadius: 20,
-                endRadius: max(w, h) * 0.72
-            )
-            .animation(.easeInOut(duration: 0.35), value: step)
             Image(WallpaperOption.cobaltGlass.rawValue)
                 .resizable()
                 .scaledToFill()
                 .frame(width: w, height: h)
                 .clipped()
-                .overlay(tint.opacity(isLight ? 0.20 : 0.45).blendMode(.color))
                 .opacity(isLight ? 0.14 : 0.24)
+            RadialGradient(
+                colors: [accent.opacity(isLight ? 0.14 : 0.24), .clear],
+                center: UnitPoint(x: 0.18, y: 0.10),
+                startRadius: 20,
+                endRadius: max(w, h) * 0.68
+            )
         }
+        .drawingGroup()
         .ignoresSafeArea()
     }
 
@@ -270,18 +262,22 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: compact ? 14 : 18) {
             Spacer(minLength: 6)
 
-            stageTag("SHIELD", Color(hex: "28CD41"))
+            stageTag("SHIELD", accent)
             Text(L10n.t("Aura Block режет\nлишнее мгновенно.", "Aura Block stops\nclutter at the source."))
                 .font(ThemePalette.uiFont(compact ? 29 : 33, weight: .bold))
                 .foregroundStyle(primary)
                 .tracking(-0.7)
 
-            // Feature Pill Showcase Grid
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                featureBadge("nosign", [Color(hex: "FF3B30"), Color(hex: "FF6B4A")], L10n.t("Баннеры и реклама", "Ads & Banners"))
-                featureBadge("rectangle.on.rectangle.slash", [Color(hex: "F97316"), Color(hex: "FB923C")], L10n.t("Попап-вкладки", "Popup Tabs"))
-                featureBadge("eye.slash.fill", [Color(hex: "5856D6"), Color(hex: "8B5CF6")], L10n.t("Трекеры и куки", "Trackers"))
-                featureBadge("cpu.fill", [Color(hex: "28CD41"), Color(hex: "34C759")], L10n.t("Криптомайнеры", "Crypto Miners"))
+            // Static 2x2 Feature Pill Grid (avoids LazyVGrid first-frame hitch)
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    featureBadge("nosign", [Color(hex: "FF3B30"), Color(hex: "FF6B4A")], L10n.t("Баннеры и реклама", "Ads & Banners"))
+                    featureBadge("rectangle.on.rectangle.slash", [Color(hex: "F97316"), Color(hex: "FB923C")], L10n.t("Попап-вкладки", "Popup Tabs"))
+                }
+                HStack(spacing: 8) {
+                    featureBadge("eye.slash.fill", [Color(hex: "5856D6"), Color(hex: "8B5CF6")], L10n.t("Трекеры и куки", "Trackers"))
+                    featureBadge("cpu.fill", [Color(hex: "28CD41"), Color(hex: "34C759")], L10n.t("Криптомайнеры", "Crypto Miners"))
+                }
             }
 
             VStack(spacing: 0) {
@@ -309,7 +305,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: compact ? 14 : 18) {
             Spacer(minLength: 6)
 
-            stageTag("TOR NETWORK", Color(hex: "7C3AED"))
+            stageTag("TOR NETWORK", accent)
             Text(L10n.t("Tor работает с VPN\nи без него.", "Tor adapts to VPN\nand direct networks."))
                 .font(ThemePalette.uiFont(compact ? 29 : 33, weight: .bold))
                 .foregroundStyle(primary)
@@ -317,7 +313,7 @@ struct OnboardingView: View {
 
             // Visual Hop Chain Diagram
             HStack(spacing: 6) {
-                hopNode("iphone", L10n.t("iPhone", "iPhone"), Color(hex: "007AFF"))
+                hopNode("iphone", L10n.t("iPhone", "iPhone"), accent)
                 Image(systemName: "arrow.right").font(.system(size: 11, weight: .bold)).foregroundStyle(secondary)
                 hopNode(tor.isExternalVPNActive ? "shield.fill" : "antenna.radiowaves.left.and.right",
                         tor.isExternalVPNActive ? "VPN" : L10n.t("Мост", "Bridge"),
@@ -363,7 +359,7 @@ struct OnboardingView: View {
                                 .foregroundStyle(active ? .white : primary)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 9)
-                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(active ? Color(hex: "7C3AED") : primary.opacity(0.08)))
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(active ? accent : primary.opacity(0.08)))
                         }
                         .buttonStyle(.plain)
                     }
@@ -372,7 +368,7 @@ struct OnboardingView: View {
                 Divider().overlay(hairline)
                 Toggle(L10n.t("Автоподключение Tor при запуске", "Connect Tor on launch"), isOn: $settings.autoConnectTor)
                     .font(ThemePalette.uiFont(14, weight: .medium))
-                    .tint(Color(hex: "7C3AED"))
+                    .tint(accent)
             }
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardFill))
@@ -389,7 +385,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: compact ? 14 : 18) {
             Spacer(minLength: 6)
 
-            stageTag("FEATURES", Color(hex: "0EA5E9"))
+            stageTag("FEATURES", accent)
             Text(L10n.t("Всё нужное —\nпрямо под рукой.", "Power tools,\nbuilt right in."))
                 .font(ThemePalette.uiFont(compact ? 29 : 33, weight: .bold))
                 .foregroundStyle(primary)
@@ -537,8 +533,8 @@ struct OnboardingView: View {
     private var screenTransition: AnyTransition {
         if settings.reducedMotionOverride { return .opacity }
         return .asymmetric(
-            insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
-            removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity)
+            insertion: .opacity.combined(with: .offset(x: forward ? 24 : -24)),
+            removal: .opacity.combined(with: .offset(x: forward ? -24 : 24))
         )
     }
 
@@ -586,7 +582,7 @@ struct OnboardingView: View {
             TelegramSquircleIcon(symbol: symbol, colors: colors, size: 28, preserveOriginalColor: true)
             Toggle(title, isOn: binding)
                 .font(ThemePalette.uiFont(14, weight: .semibold))
-                .tint(Color(hex: "28CD41"))
+                .tint(accent)
         }
         .padding(.vertical, 10)
     }

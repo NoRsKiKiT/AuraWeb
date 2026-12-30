@@ -285,8 +285,8 @@ enum ImageOCRService {
         guard let baseCG = normalizedCGImage(image, maxDimension: maxDim),
               baseCG.width > 12, baseCG.height > 12 else { return [] }
         let targetLevel: VNRequestTextRecognitionLevel = useAccurate ? .accurate : .fast
-        let minConfidence: Float = useAccurate ? 0.20 : 0.16
-        let minHeight: Float = useAccurate ? 0.0065 : 0.016
+        let minConfidence: Float = useAccurate ? 0.16 : 0.14
+        let minHeight: Float = useAccurate ? 0.0050 : 0.014
 
         return await withCheckedContinuation { continuation in
             let lock = NSLock()
@@ -356,17 +356,17 @@ enum ImageOCRService {
                     }
 
                     if useAccurate {
-                        // Stage 1: Clean Latin-only pass so Cyrillic/CJK never pollute Spanish/English/French comic lettering
+                        // Stage 1: Strict Latin-only pass (autoLang: false prevents Vision from misreading English caps like "HUH" as Cyrillic "НИН")
                         let latinResult = runPass(
                             languages: ["en-US", "es-ES", "fr-FR", "de-DE", "pt-BR", "it-IT"],
                             level: .accurate,
-                            autoLang: true
+                            autoLang: false
                         )
                         let latinLetters = latinResult.0.reduce(0) { acc, blk in
                             acc + blk.text.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
                         }
                         let latinAvgConf = latinLetters > 0 ? (latinResult.1 / Double(latinLetters)) : 0
-                        if latinLetters >= 12 && latinAvgConf >= 0.58 {
+                        if latinLetters >= 8 && latinAvgConf >= 0.48 {
                             finish(latinResult.0)
                             return
                         }
@@ -374,9 +374,9 @@ enum ImageOCRService {
                         let cjkCyrResult = runPass(
                             languages: ["ja-JP", "ko-KR", "zh-Hans", "ru-RU"],
                             level: .accurate,
-                            autoLang: true
+                            autoLang: false
                         )
-                        finish(cjkCyrResult.1 > latinResult.1 * 1.08 ? cjkCyrResult.0 : latinResult.0)
+                        finish(cjkCyrResult.1 > latinResult.1 * 1.10 ? cjkCyrResult.0 : latinResult.0)
                         return
                     }
 
@@ -467,21 +467,22 @@ enum ImageOCRService {
                 let gu = groupUnions[idx]
                 let lb = last.boundingBox
                 if block.isFloatingText != last.isFloatingText { continue }
+                let isWhiteSpeech = !block.isFloatingText && lum > 0.78 && hexLuminance(last.bgHex) > 0.78
                 let heightRatio = max(bb.height, lb.height) / max(0.005, min(bb.height, lb.height))
-                if heightRatio > 2.2 { continue }
+                if heightRatio > (isWhiteSpeech ? 2.6 : 2.2) { continue }
 
                 let avgH = max(0.010, (bb.height + lb.height) * 0.5)
                 let verticalGap = min(lb.minY - bb.maxY, gu.minY - bb.maxY)
                 let xOverlap = min(bb.maxX, gu.maxX) - max(bb.minX, gu.minX)
                 let minW = max(0.01, min(bb.width, gu.width))
                 let centerDelta = abs(bb.midX - gu.midX)
-                let maxCenterDelta = max(bb.width, gu.width) * 0.44
+                let maxCenterDelta = max(bb.width, gu.width) * (isWhiteSpeech ? 0.60 : 0.44)
                 let sameTone = abs(lum - hexLuminance(last.bgHex)) < 0.26
 
                 if sameTone &&
-                    verticalGap >= -avgH * 0.45 &&
-                    verticalGap <= avgH * 1.40 &&
-                    (xOverlap / minW >= 0.22 || centerDelta <= maxCenterDelta) {
+                    verticalGap >= -avgH * 0.50 &&
+                    verticalGap <= avgH * (isWhiteSpeech ? 1.65 : 1.40) &&
+                    (xOverlap / minW >= 0.18 || centerDelta <= maxCenterDelta) {
                     groups[idx].append(block)
                     groupUnions[idx] = gu.union(bb)
                     placed = true
