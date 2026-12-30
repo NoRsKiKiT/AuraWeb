@@ -19,7 +19,7 @@ struct StartPageView: View {
         case .connected: return ThemePalette.online
         case .connecting: return ThemePalette.warning
         case .error: return ThemePalette.danger
-        case .disconnected: return tor.isExternalVPNActive ? Color(hex: "60A5FA") : (isLight ? Color.black.opacity(0.35) : Color.white.opacity(0.42))
+        case .disconnected: return tor.isExternalVPNActive ? ThemePalette.accent : (isLight ? Color.black.opacity(0.35) : Color.white.opacity(0.42))
         }
     }
 

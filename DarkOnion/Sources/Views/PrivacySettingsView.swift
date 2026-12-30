@@ -3,18 +3,23 @@ import SwiftUI
 struct PrivacySettingsView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var browser: BrowserStore
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
 
     @State private var showWipeConfirm = false
     @State private var showFullWipeConfirm = false
     @State private var cacheSizeBytes: Int64 = 0
     @State private var isClearingCache = false
+    @State private var isRefreshingRules = false
+    @State private var newBlockedDomain = ""
+    @State private var newAllowlistDomain = ""
 
     private var isLight: Bool { settings.themeMode == .light }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var rowBg: Color { ThemePalette.surface(mode: settings.themeMode) }
     private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
     private var textSecondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
-    private var accent: Color { settings.adBlockMode == .off ? Color(hex: "8E8E93") : Color(hex: "34C759") }
+    private var activeAccent: Color { wpTheme.activeAccent }
+    private var shieldColor: Color { settings.adBlockMode == .off ? Color(hex: "8E8E93") : Color(hex: "34C759") }
     private var totalBlocked: Int { settings.totalBlockedTrackers + settings.totalBlockedRedirects }
 
     var body: some View {
@@ -25,11 +30,11 @@ struct PrivacySettingsView: View {
                     HStack(spacing: 14) {
                         ZStack {
                             Circle()
-                                .fill(accent.opacity(isLight ? 0.14 : 0.18))
+                                .fill(shieldColor.opacity(isLight ? 0.14 : 0.18))
                                 .frame(width: 54, height: 54)
                             Image(systemName: settings.adBlockMode == .off ? "shield.slash.fill" : "checkmark.shield.fill")
                                 .font(.system(size: 26, weight: .semibold))
-                                .foregroundStyle(accent)
+                                .foregroundStyle(shieldColor)
                         }
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
@@ -55,8 +60,8 @@ struct PrivacySettingsView: View {
 
                     // 3 Mini Counters
                     HStack(spacing: 8) {
-                        metricBox(L10n.t("Всего", "Total"), "\(totalBlocked)", accent)
-                        metricBox(L10n.t("Трекеры", "Trackers"), "\(settings.totalBlockedTrackers)", ThemePalette.accent)
+                        metricBox(L10n.t("Всего", "Total"), "\(totalBlocked)", shieldColor)
+                        metricBox(L10n.t("Трекеры", "Trackers"), "\(settings.totalBlockedTrackers)", activeAccent)
                         metricBox(L10n.t("Редиректы", "Popups"), "\(settings.totalBlockedRedirects)", Color(hex: "FF9500"))
                     }
 
@@ -69,15 +74,53 @@ struct PrivacySettingsView: View {
                     .pickerStyle(.segmented)
 
                     BlockedStatsBarChart(settings: settings)
+
+                    Button {
+                        guard !isRefreshingRules else { return }
+                        isRefreshingRules = true
+                        Haptics.light()
+                        Task {
+                            await ContentBlockerService.shared.forceRecompileAll(customDomains: settings.customBlockedDomains)
+                            isRefreshingRules = false
+                            Haptics.success()
+                            browser.showToast(
+                                L10n.t("Фильтры Aura Block обновлены", "Aura Block rules rebuilt"),
+                                symbol: "checkmark.shield.fill",
+                                style: .success
+                            )
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isRefreshingRules {
+                                ProgressView().controlSize(.mini).tint(activeAccent)
+                            } else {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                            }
+                            Text(L10n.t(
+                                "Обновить фильтры (\(ContentBlockerService.totalBuiltInDomains + settings.customBlockedDomains.count))",
+                                "Rebuild rules (\(ContentBlockerService.totalBuiltInDomains + settings.customBlockedDomains.count))"
+                            ))
+                            .font(ThemePalette.uiFont(13, weight: .semibold))
+                        }
+                        .foregroundStyle(activeAccent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(activeAccent.opacity(isLight ? 0.10 : 0.16)))
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(.vertical, 6)
                 .listRowBackground(rowBg)
             }
 
-            // 2. Essential Shields
-            Section(L10n.t("ЩИТЫ AURA BLOCK", "AURA BLOCK SHIELDS")) {
-                iconToggle("hand.raised.fill", Color(hex: "FF3B30"), L10n.t("Блокировать всплывающие окна", "Block pop-ups"), isOn: $settings.blockPopups)
-                iconToggle("arrow.uturn.backward.circle.fill", Color(hex: "FF9500"), L10n.t("Анти-редирект", "Anti-redirect"), isOn: $settings.antiRedirectEnabled)
+            // 2. Ad, Popup & Annoyance Shields
+            Section(L10n.t("БЛОКИРОВКА РЕКЛАМЫ", "AD & POPUP BLOCKING")) {
+                iconToggle("hand.raised.fill", Color(hex: "FF3B30"), L10n.t("Всплывающие окна", "Block pop-ups"), isOn: $settings.blockPopups)
+                iconToggle("arrow.uturn.backward.circle.fill", Color(hex: "FF9500"), L10n.t("Анти-редирект и кликджекинг", "Anti-redirect & hijack"), isOn: $settings.antiRedirectEnabled)
+                iconToggle("sparkles.rectangle.stack.fill", activeAccent, L10n.t("Баннеры, пуши и «В приложение»", "Annoyances & app banners"), isOn: $settings.blockAnnoyances)
+                iconToggle("cpu.fill", Color(hex: "FF2D55"), L10n.t("Блок крипто-майнеров", "Block crypto-miners"), isOn: $settings.blockCryptoMiners)
+
                 HStack(spacing: 12) {
                     TelegramSquircleIcon(symbol: "eye.slash.fill", colors: [Color(hex: "5856D6")], size: 28)
                     Text(L10n.t("Cookie-баннеры", "Cookie banners"))
@@ -109,16 +152,48 @@ struct PrivacySettingsView: View {
                     }
                 }
                 .listRowBackground(rowBg)
-                iconToggle("link.badge.plus", Color(hex: "34C759"), L10n.t("Удалять трекинг из ссылок", "Strip tracking params"), isOn: $settings.stripTrackingParams)
-                iconToggle("network.badge.shield.half.filled", Color(hex: "0A84FF"), L10n.t("Защита WebRTC (утечка IP)", "Block WebRTC IP leak"), isOn: $settings.blockWebRTC)
-                iconToggle("lock.fill", Color(hex: "30B0C7"), L10n.t("Только HTTPS (кроме .onion)", "HTTPS-Only (except .onion)"), isOn: $settings.httpsOnlyClearnet)
             }
 
-            // 3. Key Privacy Controls
-            Section(L10n.t("ПРИВАТНОСТЬ", "PRIVACY")) {
-                iconToggle("key.fill", Color(hex: "0A84FF"), L10n.t("Сохранять пароли", "Offer to save passwords"), isOn: $settings.offerSavePasswords)
-                iconToggle("clock.badge.xmark", Color(hex: "8E8E93"), L10n.t("Не писать .onion в историю", "Skip .onion in history"), isOn: $settings.skipHistoryForOnion)
-                iconToggle("trash.circle.fill", Color(hex: "FF3B30"), L10n.t("Очищать данные при выходе", "Clear data on exit"), isOn: $settings.clearDataOnExit)
+            // 3. Anti-Tracking, Fingerprint & Network Hardening
+            Section(L10n.t("ЗАЩИТА ОТ СЛЕЖКИ", "ANTI-TRACKING & HARDENING")) {
+                iconToggle("hand.raised.fingers.spread.fill", activeAccent, L10n.t("Защита от фингерпринтинга", "Anti-fingerprinting"), isOn: $settings.blockFingerprinting)
+                iconToggle("checkmark.message.fill", Color(hex: "34C759"), L10n.t("Global Privacy Control и DNT", "Global Privacy Control & DNT"), isOn: $settings.sendGPCAndDNT)
+                iconToggle("link.badge.plus", Color(hex: "34C759"), L10n.t("Чистить трекинг в ссылках", "Strip tracking params"), isOn: $settings.stripTrackingParams)
+                iconToggle("network.badge.shield.half.filled", activeAccent, L10n.t("Защита WebRTC (утечка IP)", "Block WebRTC IP leak"), isOn: $settings.blockWebRTC)
+                iconToggle("lock.fill", activeAccent, L10n.t("Только HTTPS (кроме .onion)", "HTTPS-Only (except .onion)"), isOn: $settings.httpsOnlyClearnet)
+                iconToggle("person.crop.circle.badge.questionmark", Color(hex: "8E8E93"), L10n.t("Маскировать User-Agent", "Randomize User-Agent"), isOn: $settings.randomizeUserAgent)
+            }
+
+            // 4. Custom Blocklist, Exceptions & Site Rules
+            Section(L10n.t("СПИСКИ И ИСКЛЮЧЕНИЯ", "LISTS & EXCEPTIONS")) {
+                NavigationLink { customBlocklistView } label: {
+                    HStack(spacing: 12) {
+                        TelegramSquircleIcon(symbol: "nosign", colors: [Color(hex: "FF3B30")], size: 28)
+                        Text(L10n.t("Свой чёрный список", "Custom blocklist"))
+                            .font(ThemePalette.uiFont(15))
+                            .foregroundStyle(textPrimary)
+                        Spacer()
+                        Text("\(settings.customBlockedDomains.count)")
+                            .font(.system(size: 13.5, design: .monospaced))
+                            .foregroundStyle(textSecondary)
+                    }
+                }
+                .listRowBackground(rowBg)
+
+                NavigationLink { allowlistView } label: {
+                    HStack(spacing: 12) {
+                        TelegramSquircleIcon(symbol: "checkmark.circle.fill", colors: [Color(hex: "34C759")], size: 28)
+                        Text(L10n.t("Исключения (без блокировки)", "Allowlist (paused sites)"))
+                            .font(ThemePalette.uiFont(15))
+                            .foregroundStyle(textPrimary)
+                        Spacer()
+                        Text("\(settings.allowlistedHosts.count)")
+                            .font(.system(size: 13.5, design: .monospaced))
+                            .foregroundStyle(textSecondary)
+                    }
+                }
+                .listRowBackground(rowBg)
+
                 NavigationLink { siteRulesView } label: {
                     HStack(spacing: 12) {
                         TelegramSquircleIcon(symbol: "slider.horizontal.3", colors: [Color(hex: "636366")], size: 28)
@@ -134,7 +209,15 @@ struct PrivacySettingsView: View {
                 .listRowBackground(rowBg)
             }
 
-            // 4. Cache & Clear Browsing Data
+            // 5. Key Privacy Controls
+            Section(L10n.t("ПРИВАТНОСТЬ", "PRIVACY")) {
+                iconToggle("key.fill", activeAccent, L10n.t("Сохранять пароли", "Offer to save passwords"), isOn: $settings.offerSavePasswords)
+                iconToggle("clock.badge.xmark", Color(hex: "8E8E93"), L10n.t("Не писать .onion в историю", "Skip .onion in history"), isOn: $settings.skipHistoryForOnion)
+                iconToggle("trash.circle.fill", Color(hex: "FF3B30"), L10n.t("Очищать данные при выходе", "Clear data on exit"), isOn: $settings.clearDataOnExit)
+                iconToggle("arrow.up.forward.app.fill", Color(hex: "FF9500"), L10n.t("Спрашивать перед внеш. прил.", "Confirm external apps"), isOn: $settings.confirmExternalApps)
+            }
+
+            // 6. Cache & Clear Browsing Data
             Section(L10n.t("ОЧИСТКА ДАННЫХ", "CLEAR DATA")) {
                 Button {
                     guard !isClearingCache else { return }
@@ -148,7 +231,7 @@ struct PrivacySettingsView: View {
                     }
                 } label: {
                     HStack(spacing: 12) {
-                        TelegramSquircleIcon(symbol: "internaldrive.fill", colors: [Color(hex: "0A84FF")], size: 28)
+                        TelegramSquircleIcon(symbol: "internaldrive.fill", colors: [activeAccent], size: 28)
                         Text(L10n.t("Очистить кэш сайтов", "Clear Web Cache"))
                             .font(ThemePalette.uiFont(15))
                             .foregroundStyle(textPrimary)
@@ -164,16 +247,12 @@ struct PrivacySettingsView: View {
                 }
                 .listRowBackground(rowBg)
 
-                Button(role: .destructive) {
-                    showWipeConfirm = true
-                } label: {
+                Button(role: .destructive) { showWipeConfirm = true } label: {
                     Label(L10n.t("Очистить кэш, cookies и историю", "Clear cache, cookies & history"), systemImage: "trash")
                 }
                 .listRowBackground(rowBg)
 
-                Button(role: .destructive) {
-                    showFullWipeConfirm = true
-                } label: {
+                Button(role: .destructive) { showFullWipeConfirm = true } label: {
                     Label(L10n.t("Полный сброс (с приватной папкой)", "Full wipe (including private folder)"), systemImage: "flame")
                 }
                 .listRowBackground(rowBg)
@@ -219,8 +298,125 @@ struct PrivacySettingsView: View {
             Toggle(title, isOn: isOn)
                 .font(ThemePalette.uiFont(15))
                 .foregroundStyle(textPrimary)
+                .tint(activeAccent)
         }
         .listRowBackground(rowBg)
+    }
+
+    private var customBlocklistView: some View {
+        List {
+            Section {
+                HStack(spacing: 8) {
+                    TextField("ads.example.com", text: $newBlockedDomain)
+                        .keyboardType(.URL)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    Button {
+                        if settings.addCustomBlockedDomain(newBlockedDomain) {
+                            newBlockedDomain = ""
+                            Haptics.success()
+                            Task {
+                                _ = await ContentBlockerService.shared.reloadUserBlocklist(domains: settings.customBlockedDomains)
+                            }
+                        } else {
+                            Haptics.warning()
+                        }
+                    } label: {
+                        Text(L10n.t("Добавить", "Add"))
+                            .fontWeight(.semibold)
+                            .foregroundStyle(activeAccent)
+                    }
+                    .disabled(newBlockedDomain.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                .listRowBackground(rowBg)
+            } header: {
+                Text(L10n.t("ДОБАВИТЬ ДОМЕН", "ADD DOMAIN"))
+            } footer: {
+                Text(L10n.t("Все поддомены указанного сайта будут блокироваться через WebKit на уровне сети.", "All subdomains of the entered host are blocked directly in WebKit."))
+            }
+
+            Section(L10n.t("ЗАБЛОКИРОВАННЫЕ (\(settings.customBlockedDomains.count))", "BLOCKED (\(settings.customBlockedDomains.count))")) {
+                if settings.customBlockedDomains.isEmpty {
+                    Text(L10n.t("Список пуст.", "No custom domains yet."))
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(rowBg)
+                } else {
+                    ForEach(settings.customBlockedDomains, id: \.self) { domain in
+                        Text(domain)
+                            .font(.system(size: 14, design: .monospaced))
+                            .foregroundStyle(textPrimary)
+                            .listRowBackground(rowBg)
+                            .swipeActions {
+                                Button(L10n.t("Удалить", "Delete"), role: .destructive) {
+                                    settings.removeCustomBlockedDomain(domain)
+                                    Task {
+                                        _ = await ContentBlockerService.shared.reloadUserBlocklist(domains: settings.customBlockedDomains)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(bg.ignoresSafeArea())
+        .navigationTitle(L10n.t("Чёрный список", "Blocklist"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var allowlistView: some View {
+        List {
+            Section {
+                HStack(spacing: 8) {
+                    TextField("example.com", text: $newAllowlistDomain)
+                        .keyboardType(.URL)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    Button {
+                        if settings.addAllowlistedHost(newAllowlistDomain) {
+                            newAllowlistDomain = ""
+                            Haptics.success()
+                        } else {
+                            Haptics.warning()
+                        }
+                    } label: {
+                        Text(L10n.t("Добавить", "Add"))
+                            .fontWeight(.semibold)
+                            .foregroundStyle(activeAccent)
+                    }
+                    .disabled(newAllowlistDomain.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                .listRowBackground(rowBg)
+            } header: {
+                Text(L10n.t("ПАУЗА AURA BLOCK", "PAUSE AURA BLOCK"))
+            }
+
+            Section(L10n.t("ИСКЛЮЧЕНИЯ (\(settings.allowlistedHosts.count))", "ALLOWLIST (\(settings.allowlistedHosts.count))")) {
+                if settings.allowlistedHosts.isEmpty {
+                    Text(L10n.t("Нет исключений.", "No allowlisted sites."))
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(rowBg)
+                } else {
+                    ForEach(settings.allowlistedHosts, id: \.self) { host in
+                        Text(host)
+                            .font(.system(size: 14, design: .monospaced))
+                            .foregroundStyle(textPrimary)
+                            .listRowBackground(rowBg)
+                            .swipeActions {
+                                Button(L10n.t("Удалить", "Delete"), role: .destructive) {
+                                    settings.removeAllowlistedHost(host)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(bg.ignoresSafeArea())
+        .navigationTitle(L10n.t("Исключения", "Allowlist"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private var siteRulesView: some View {

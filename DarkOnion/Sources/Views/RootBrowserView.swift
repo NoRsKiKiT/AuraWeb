@@ -14,6 +14,7 @@ struct RootBrowserView: View {
     @State private var shieldShareURL: URL?
     @State private var shieldPDFURL: URL?
     @State private var isExportingPDF = false
+    @State private var showTranslatePicker = false
 
     var body: some View {
         GeometryReader { geo in
@@ -586,16 +587,97 @@ struct RootBrowserView: View {
                                 store.showReaderMode = true
                             }
                         }
+                        // Generic "Translate Site" button -> opens smart RU / EN picker (suggesting opposite of page language)
                         shieldMenuRow(
                             "translate",
                             store.isPageTranslated
-                                ? L10n.t("Показать оригинал", "Show Original")
-                                : settings.translationTarget.translateActionTitle,
+                                ? L10n.t("Перевести сайт • \(store.activeTranslatedLanguage.uppercased())", "Translate Site • \(store.activeTranslatedLanguage.uppercased())")
+                                : L10n.t("Перевести сайт", "Translate Site"),
                             trailingDot: store.isPageTranslated ? ThemePalette.online : nil,
+                            showChevron: !showTranslatePicker,
                             fg: fg
                         ) {
-                            closeShieldMenu()
-                            store.translatePageCommand?(settings.translationTarget.rawValue)
+                            Haptics.selection()
+                            withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
+                                showTranslatePicker.toggle()
+                            }
+                            if showTranslatePicker {
+                                store.detectPageLanguageCommand? { lang in
+                                    store.detectedPageLanguage = lang
+                                }
+                            }
+                        }
+
+                        if showTranslatePicker {
+                            let isRussianSite = store.detectedPageLanguage.hasPrefix("ru")
+                            let suggestedCode = isRussianSite ? "en" : "ru"
+                            VStack(spacing: 6) {
+                                HStack(spacing: 6) {
+                                    translateChoicePill(
+                                        code: "ru",
+                                        label: "Русский",
+                                        isSuggested: suggestedCode == "ru",
+                                        isActive: store.isPageTranslated && store.activeTranslatedLanguage == "ru",
+                                        fg: fg
+                                    )
+                                    translateChoicePill(
+                                        code: "en",
+                                        label: "English",
+                                        isSuggested: suggestedCode == "en",
+                                        isActive: store.isPageTranslated && store.activeTranslatedLanguage == "en",
+                                        fg: fg
+                                    )
+                                }
+                                HStack(spacing: 6) {
+                                    if store.isPageTranslated {
+                                        Button {
+                                            let currentLang = store.activeTranslatedLanguage.isEmpty ? settings.translationTarget.rawValue : store.activeTranslatedLanguage
+                                            showTranslatePicker = false
+                                            closeShieldMenu()
+                                            store.translatePageCommand?(currentLang)
+                                        } label: {
+                                            Label(L10n.t("Оригинал", "Original"), systemImage: "arrow.uturn.backward")
+                                                .font(ThemePalette.uiFont(11.5, weight: .semibold))
+                                                .foregroundStyle(fg.opacity(0.85))
+                                                .frame(maxWidth: .infinity)
+                                                .padding(.vertical, 6)
+                                                .background(Capsule().fill(fg.opacity(0.08)))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    Menu {
+                                        ForEach(TranslationLanguage.allCases.filter { $0 != .ru && $0 != .en }) { extra in
+                                            Button(extra.title) {
+                                                settings.translationTarget = extra
+                                                showTranslatePicker = false
+                                                closeShieldMenu()
+                                                if store.isPageTranslated {
+                                                    store.translatePageCommand?(store.activeTranslatedLanguage)
+                                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                                                        store.translatePageCommand?(extra.rawValue)
+                                                    }
+                                                } else {
+                                                    store.translatePageCommand?(extra.rawValue)
+                                                }
+                                            }
+                                        }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text(L10n.t("Ещё языки", "More"))
+                                                .font(ThemePalette.uiFont(11.5, weight: .medium))
+                                            Image(systemName: "chevron.up.chevron.down")
+                                                .font(.system(size: 9.5))
+                                        }
+                                        .foregroundStyle(subFg)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
+                                        .background(Capsule().fill(fg.opacity(0.06)))
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 6)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                         // Q7: Compact Translation Quality Toggle (Fast vs Accurate for comics)
                         HStack(spacing: 6) {
@@ -747,7 +829,7 @@ struct RootBrowserView: View {
                                     .foregroundStyle(subFg)
                             }
                             Slider(value: $settings.comicBrightnessDimmer, in: 0...0.75)
-                                .tint(settings.accentPalette.color)
+                                .tint(wpTheme.activeAccent)
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 6)
@@ -1014,7 +1096,44 @@ struct RootBrowserView: View {
         .buttonStyle(.plain)
     }
 
+    private func translateChoicePill(code: String, label: String, isSuggested: Bool, isActive: Bool, fg: Color) -> some View {
+        let filled = isActive || (isSuggested && !store.isPageTranslated)
+        return Button {
+            Haptics.selection()
+            if let langEnum = TranslationLanguage(rawValue: code) {
+                settings.translationTarget = langEnum
+            }
+            showTranslatePicker = false
+            closeShieldMenu()
+            if store.isPageTranslated && store.activeTranslatedLanguage == code {
+                return
+            }
+            store.translatePageCommand?(code)
+        } label: {
+            HStack(spacing: 4) {
+                Text(label)
+                    .font(ThemePalette.uiFont(12.5, weight: filled ? .bold : .medium))
+                if isActive {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .bold))
+                } else if isSuggested && !store.isPageTranslated {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 9.5, weight: .bold))
+                }
+            }
+            .foregroundStyle(filled ? .white : fg.opacity(0.9))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .background(
+                Capsule()
+                    .fill(filled ? wpTheme.activeAccent : fg.opacity(0.09))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
     private func closeShieldMenu() {
+        showTranslatePicker = false
         withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.18)) {
             store.showShieldMenu = false
         }

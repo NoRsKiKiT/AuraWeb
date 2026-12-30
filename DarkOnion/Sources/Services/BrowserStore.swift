@@ -98,6 +98,9 @@ final class BrowserStore: ObservableObject {
     var mediaSeekToCommand: ((Double) -> Void)?
     var autoEnterPiPIfPlayingCommand: (() -> Void)?
     var translatePageCommand: ((String) -> Void)?
+    var detectPageLanguageCommand: ((@escaping (String) -> Void) -> Void)?
+    @Published var detectedPageLanguage: String = "en"
+    @Published var activeTranslatedLanguage: String = ""
     var setMobileAdaptCommand: ((Bool) -> Void)?
     var clearSiteDataCommand: ((String) -> Void)?
     var applyPageZoomCommand: ((Double) -> Void)?
@@ -236,6 +239,19 @@ final class BrowserStore: ObservableObject {
         favorites.removeAll { $0.id == item.id }
         saveFavorites()
         showToast("Удалено из Избранного", symbol: "trash.fill", style: .info)
+    }
+
+    func moveFavorite(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var reordered = favorites
+        let moving = source.sorted().map { reordered[$0] }
+        for index in source.sorted(by: >) {
+            reordered.remove(at: index)
+        }
+        let adjustedDest = destination - source.filter { $0 < destination }.count
+        let clampedDest = max(0, min(reordered.count, adjustedDest))
+        reordered.insert(contentsOf: moving, at: clampedDest)
+        favorites = reordered
+        saveFavorites()
     }
 
     func resetDefaultFavorites() {

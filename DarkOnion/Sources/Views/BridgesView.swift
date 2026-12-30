@@ -27,7 +27,7 @@ struct BridgesView: View {
     private var textSecondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
     private var blueAccent: Color { wpTheme.activeAccent }
     private var greenOnline: Color { Color(hex: "34C759") }
-    private var cyanAccent: Color { Color(hex: "30B0C7") }
+    private var cyanAccent: Color { wpTheme.activeAccent }
     private var amberWarn: Color { Color(hex: "FF9500") }
     private var redOff: Color { Color(hex: "FF3B30") }
 
@@ -607,7 +607,7 @@ struct BridgesView: View {
         switch t {
         case .obfs4: return blueAccent
         case .webtunnel: return cyanAccent
-        case .snowflake: return Color(hex: "5AC8FA")
+        case .snowflake: return blueAccent.opacity(0.88)
         default: return Color(hex: "8E8E93")
         }
     }

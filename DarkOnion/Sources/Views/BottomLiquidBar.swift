@@ -194,7 +194,7 @@ struct BottomLiquidBar: View {
                 if !isOnHomePage && settings.showLoadingBarOnCapsule && store.isLoading && store.loadProgress > 0.02 && store.loadProgress < 0.99 {
                     GeometryReader { geo in
                         Capsule()
-                            .fill(settings.accentPalette.color.opacity(0.9))
+                            .fill(wpTheme.activeAccent.opacity(0.92))
                             .frame(width: max(8, geo.size.width * store.loadProgress), height: 2.2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }

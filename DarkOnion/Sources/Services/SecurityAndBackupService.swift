@@ -8,10 +8,11 @@ import UIKit
 enum URLSanitizer {
     private static let exactTrackingKeys: Set<String> = [
         "fbclid", "gclid", "dclid", "yclid", "msclkid", "twclid", "ttclid",
-        "igshid", "mc_cid", "mc_eid", "ref_src", "ref_url", "spm",
+        "igshid", "igsh", "si", "srsltid", "mc_cid", "mc_eid", "ref_src", "ref_url", "spm",
         "_hsenc", "_hsmi", "mkt_tok", "vero_id", "oly_anon_id", "oly_enc_id",
         "rb_clickid", "s_kwcid", "wickedid", "ns_mchannel", "ns_source",
-        "ns_campaign", "ns_linkname", "ns_fee"
+        "ns_campaign", "ns_linkname", "ns_fee", "_ga", "_gl", "ved", "ei",
+        "fb_action_ids", "fb_action_types", "fb_ref", "fb_source", "wbraid", "gbraid"
     ]
 
     static func stripTrackingParameters(from url: URL) -> URL {

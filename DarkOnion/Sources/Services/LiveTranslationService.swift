@@ -163,11 +163,16 @@ actor LiveTranslationService {
             out.reserveCapacity(chunk.texts.count)
             var missed: [String] = []
             for i in 0..<chunk.texts.count {
+                let orig = chunk.texts[i]
                 let clean = arr[i].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !clean.isEmpty {
-                    out.append((chunk.texts[i], clean))
+                let unchanged = clean.lowercased() == orig.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let looksIncompleteToRu = (target == "ru" || target == "uk") && clean.count > 4 && unchanged
+                if !clean.isEmpty && !looksIncompleteToRu {
+                    out.append((orig, clean))
                 } else if accurate {
-                    missed.append(chunk.texts[i])
+                    missed.append(orig)
+                } else if !clean.isEmpty {
+                    out.append((orig, clean))
                 }
             }
             if accurate && !missed.isEmpty {
@@ -177,7 +182,6 @@ actor LiveTranslationService {
             return out
         }
 
-        // Fast mode only retries Google gtx (skipping slower MyMemory); Accurate mode uses full multi-engine fallback
         return await fallbackTranslateItems(chunk.texts, target: target, session: session, allowMyMemory: accurate)
     }
 

@@ -115,7 +115,7 @@ struct TorControlSheet: View {
                         showBridgesSheetLocal = true
                     } label: {
                         HStack(spacing: 12) {
-                            TelegramSquircleIcon(symbol: "antenna.radiowaves.left.and.right", colors: [Color(hex: "30B0C7")], size: 28)
+                            TelegramSquircleIcon(symbol: "antenna.radiowaves.left.and.right", colors: [wpTheme.activeAccent], size: 28)
                             Text(L10n.t("Мосты и пинг", "Bridges & Ping"))
                                 .font(ThemePalette.uiFont(15.5))
                                 .foregroundStyle(textPrimary)
@@ -131,7 +131,7 @@ struct TorControlSheet: View {
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
-                        TelegramSquircleIcon(symbol: "globe", colors: [Color(hex: "5856D6")], size: 28)
+                        TelegramSquircleIcon(symbol: "globe", colors: [wpTheme.activeAccent], size: 28)
                         Picker(L10n.t("Страна выхода", "Exit Country"), selection: $settings.exitCountryCode) {
                             ForEach(TorCountryOption.presets) { opt in
                                 Text("\(opt.flag) \(opt.code.isEmpty ? L10n.t("Авто", "Auto") : opt.name)").tag(opt.code)
@@ -145,6 +145,7 @@ struct TorControlSheet: View {
                         TelegramSquircleIcon(symbol: "lock.shield.fill", colors: [Color(hex: "34C759")], size: 28)
                         Toggle("Kill-Switch", isOn: $settings.failClosedKillSwitch)
                             .font(ThemePalette.uiFont(15.5))
+                            .tint(wpTheme.activeAccent)
                     }
                     .listRowBackground(rowBg)
 
@@ -152,6 +153,7 @@ struct TorControlSheet: View {
                         TelegramSquircleIcon(symbol: "capsule.fill", colors: [wpTheme.activeAccent], size: 28)
                         Toggle("Dynamic Island", isOn: $settings.liveActivityEnabled)
                             .font(ThemePalette.uiFont(15.5))
+                            .tint(wpTheme.activeAccent)
                     }
                     .listRowBackground(rowBg)
 
@@ -199,10 +201,10 @@ struct TorControlSheet: View {
                                 systemImage: tor.torExitCheckStatus.hasPrefix("OK") ? "checkmark.shield.fill" : "network"
                             )
                             .font(ThemePalette.uiFont(13.5, weight: .semibold))
-                            .foregroundStyle(tor.torExitCheckStatus.hasPrefix("OK") ? Color(hex: "34C759") : Color(hex: "007AFF"))
+                            .foregroundStyle(tor.torExitCheckStatus.hasPrefix("OK") ? Color(hex: "34C759") : wpTheme.activeAccent)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 9)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill((tor.torExitCheckStatus.hasPrefix("OK") ? Color(hex: "34C759") : Color(hex: "007AFF")).opacity(isLight ? 0.11 : 0.16)))
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill((tor.torExitCheckStatus.hasPrefix("OK") ? Color(hex: "34C759") : wpTheme.activeAccent).opacity(isLight ? 0.11 : 0.16)))
                         }
                         .buttonStyle(.plain)
 
@@ -220,10 +222,10 @@ struct TorControlSheet: View {
                                 systemImage: "speedometer"
                             )
                             .font(ThemePalette.uiFont(13.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: "30B0C7"))
+                            .foregroundStyle(wpTheme.activeAccent)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 9)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(hex: "30B0C7").opacity(isLight ? 0.11 : 0.16)))
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(wpTheme.activeAccent.opacity(isLight ? 0.11 : 0.16)))
                         }
                         .buttonStyle(.plain)
                     }
@@ -259,7 +261,7 @@ struct TorControlSheet: View {
                             } label: {
                                 Label(L10n.t("Копировать лог", "Copy log"), systemImage: "doc.on.doc")
                                     .font(ThemePalette.uiFont(13.5, weight: .medium))
-                                    .foregroundStyle(Color(hex: "007AFF"))
+                                    .foregroundStyle(wpTheme.activeAccent)
                             }
                         }
                     } label: {
@@ -300,7 +302,7 @@ struct TorControlSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }
                         .fontWeight(.semibold)
-                        .foregroundStyle(Color(hex: "007AFF"))
+                        .foregroundStyle(wpTheme.activeAccent)
                 }
             }
             .onAppear {
@@ -456,11 +458,11 @@ struct TorControlSheet: View {
                 } label: {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color(hex: "007AFF"))
+                        .foregroundStyle(wpTheme.activeAccent)
                         .rotationEffect(.degrees(isRotatingCircuit ? 360 : 0))
                         .animation(isRotatingCircuit ? .linear(duration: 0.75).repeatForever(autoreverses: false) : .default, value: isRotatingCircuit)
                         .frame(width: 32, height: 32)
-                        .background(Circle().fill(Color(hex: "007AFF").opacity(isLight ? 0.10 : 0.16)))
+                        .background(Circle().fill(wpTheme.activeAccent.opacity(isLight ? 0.10 : 0.16)))
                 }
                 .buttonStyle(.plain)
             }
@@ -513,7 +515,7 @@ struct TorControlSheet: View {
                 .padding(.vertical, 8)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(active ? Color(hex: "007AFF") : (isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.08)))
+                        .fill(active ? wpTheme.activeAccent : (isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.08)))
                 )
         }
         .buttonStyle(.plain)
@@ -552,7 +554,7 @@ struct TorControlSheet: View {
                 tor.connect()
             }
             .font(ThemePalette.uiFont(14, weight: .semibold))
-            .foregroundStyle(Color(hex: "007AFF"))
+            .foregroundStyle(wpTheme.activeAccent)
             .frame(maxWidth: .infinity)
             .padding(.top, 2)
         }

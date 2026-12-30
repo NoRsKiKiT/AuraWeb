@@ -4,23 +4,27 @@ struct OnboardingView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var tor: TorManager
     @ObservedObject var browser: BrowserStore
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
 
-    private let totalSteps = 3
+    private let totalSteps = 4
     @State private var step: Int = 0
+    @State private var goingForward: Bool = true
     @State private var haloPulse: Bool = false
     @Namespace private var langPillNS
 
     private var isLight: Bool { settings.themeMode == .light }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var cardBg: Color { ThemePalette.surface(mode: settings.themeMode) }
+    private var borderCol: Color { ThemePalette.cardBorder(mode: settings.themeMode) }
     private var primary: Color { ThemePalette.primaryText(highContrast: true) }
     private var secondary: Color { ThemePalette.secondaryText(highContrast: true) }
-    private var accent: Color { settings.accentPalette.color }
+    private var accent: Color { wpTheme.activeAccent }
 
     private var stepGlowColor: Color {
         switch step {
-        case 0: return ThemePalette.accent
-        case 1: return Color(hex: "34C759")
+        case 0: return accent
+        case 1: return wpTheme.hasWallpaperTint ? accent : Color(hex: "34C759")
+        case 2: return accent
         default: return accent
         }
     }
@@ -28,34 +32,42 @@ struct OnboardingView: View {
     private var stepAnimation: Animation {
         settings.reducedMotionOverride
             ? .easeOut(duration: 0.16)
-            : .spring(response: 0.42, dampingFraction: 0.86)
+            : .spring(response: 0.44, dampingFraction: 0.88)
+    }
+
+    private var slideTransition: AnyTransition {
+        if settings.reducedMotionOverride { return .opacity }
+        let insertionEdge: Edge = goingForward ? .trailing : .leading
+        let removalEdge: Edge = goingForward ? .leading : .trailing
+        return .asymmetric(
+            insertion: .move(edge: insertionEdge).combined(with: .opacity).combined(with: .scale(scale: 0.96)),
+            removal: .move(edge: removalEdge).combined(with: .opacity).combined(with: .scale(scale: 0.96))
+        )
     }
 
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
             let h = geo.size.height
-            let isShort = h < 700
-            let contentMaxW: CGFloat = w >= 700 ? 480 : w
+            let isShort = h < 720
+            let contentMaxW: CGFloat = w >= 700 ? 500 : w
 
             VStack(spacing: 0) {
-                // Top Progress Strip
-                HStack(spacing: 10) {
+                // Top Progress Bar (tap-free display + skip button; strictly no horizontal swipes!)
+                HStack(spacing: 12) {
                     HStack(spacing: 6) {
                         ForEach(0..<totalSteps, id: \.self) { idx in
                             Capsule()
-                                .fill(idx == step ? primary : primary.opacity(idx < step ? 0.45 : 0.16))
-                                .frame(width: idx == step ? 30 : 8, height: 6)
-                                .shadow(color: idx == step ? stepGlowColor.opacity(0.45) : .clear, radius: 5)
-                                .contentShape(Rectangle().inset(by: -8))
-                                .onTapGesture {
-                                    guard idx != step else { return }
-                                    Haptics.selection()
-                                    go(to: idx)
-                                }
+                                .fill(idx == step ? accent : primary.opacity(idx < step ? 0.50 : 0.16))
+                                .frame(width: idx == step ? 32 : 9, height: 6)
+                                .shadow(color: idx == step ? accent.opacity(0.45) : .clear, radius: 5)
                         }
                     }
                     .animation(stepAnimation, value: step)
+
+                    Text("\(step + 1) / \(totalSteps)")
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(secondary)
 
                     Spacer()
 
@@ -65,42 +77,46 @@ struct OnboardingView: View {
                             finish()
                         } label: {
                             Text(L10n.t("Пропустить", "Skip"))
-                                .font(ThemePalette.uiFont(13.5, weight: .medium))
+                                .font(ThemePalette.uiFont(13, weight: .medium))
                                 .foregroundStyle(secondary)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(cardBg.opacity(0.8)))
-                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(cardBg.opacity(0.85)))
+                                .overlay(Capsule().strokeBorder(borderCol, lineWidth: 0.6))
                         }
                         .buttonStyle(LiquidPressStyle())
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, isShort ? 10 : 14)
+                .padding(.top, isShort ? 10 : 16)
                 .frame(maxWidth: contentMaxW)
 
-                // Native UIPageViewController-backed TabView: true 120Hz swipe left/right anywhere!
-                TabView(selection: $step) {
-                    welcomeSlide(isShort: isShort)
-                        .frame(maxWidth: contentMaxW)
-                        .tag(0)
-
-                    shieldAndTorSlide(isShort: isShort)
-                        .frame(maxWidth: contentMaxW)
-                        .tag(1)
-
-                    appearanceSlide(isShort: isShort)
-                        .frame(maxWidth: contentMaxW)
-                        .tag(2)
+                // Pure button-driven slide stage: NO TabView page gestures, NO swipes, NO scrolling!
+                ZStack {
+                    switch step {
+                    case 0:
+                        welcomeSlide(isShort: isShort)
+                            .id("step-0")
+                            .transition(slideTransition)
+                    case 1:
+                        privacySlide(isShort: isShort)
+                            .id("step-1")
+                            .transition(slideTransition)
+                    case 2:
+                        torSlide(isShort: isShort)
+                            .id("step-2")
+                            .transition(slideTransition)
+                    default:
+                        appearanceSlide(isShort: isShort)
+                            .id("step-3")
+                            .transition(slideTransition)
+                    }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onChange(of: step) { _, _ in
-                    Haptics.selection()
-                }
+                .frame(maxWidth: contentMaxW, maxHeight: .infinity)
+                .clipped()
 
-                // Bottom Action Dock
-                HStack(spacing: 11) {
+                // Bottom Navigation Dock (only buttons move between steps)
+                HStack(spacing: 12) {
                     if step > 0 {
                         Button {
                             Haptics.light()
@@ -109,12 +125,12 @@ struct OnboardingView: View {
                             Image(systemName: "chevron.left")
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(primary)
-                                .frame(width: isShort ? 48 : 52, height: isShort ? 48 : 52)
+                                .frame(width: isShort ? 48 : 54, height: isShort ? 48 : 54)
                                 .background(Circle().fill(cardBg))
-                                .overlay(Circle().strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
+                                .overlay(Circle().strokeBorder(borderCol, lineWidth: 0.8))
                         }
                         .buttonStyle(LiquidPressStyle())
-                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                        .transition(.scale(scale: 0.82).combined(with: .opacity))
                     }
 
                     Button {
@@ -128,38 +144,61 @@ struct OnboardingView: View {
                         HStack(spacing: 8) {
                             Text(step < totalSteps - 1
                                  ? L10n.t("Продолжить", "Continue")
-                                 : L10n.t("Открыть Aura Web", "Start Aura Web"))
-                                .font(ThemePalette.uiFont(isShort ? 15.5 : 16, weight: .bold))
+                                 : L10n.t("Начать работу", "Get Started"))
+                                .font(ThemePalette.uiFont(isShort ? 15.5 : 16.5, weight: .bold))
                                 .lineLimit(1)
                                 .contentTransition(.opacity)
                             Image(systemName: step < totalSteps - 1 ? "arrow.right" : "checkmark")
-                                .font(.system(size: 14, weight: .bold))
+                                .font(.system(size: 14.5, weight: .bold))
                                 .contentTransition(.symbolEffect(.replace))
                         }
-                        .foregroundStyle(isLight ? .white : .black)
+                        .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
-                        .frame(height: isShort ? 48 : 52)
-                        .background(Capsule().fill(isLight ? Color.black : Color.white))
+                        .frame(height: isShort ? 48 : 54)
+                        .background(
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            settings.accentPalette == .titanium ? (isLight ? Color(hex: "1C1C1E") : Color(hex: "3A3A44")) : accent,
+                                            settings.accentPalette == .titanium ? (isLight ? Color(hex: "3A3A3C") : Color(hex: "24242A")) : accent.opacity(0.82)
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .shadow(color: (settings.accentPalette == .titanium ? Color.black : accent).opacity(0.32), radius: 12, y: 6)
+                        )
                     }
                     .buttonStyle(LiquidPressStyle())
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
-                .padding(.bottom, isShort ? 14 : 20)
+                .padding(.bottom, isShort ? 14 : 22)
                 .frame(maxWidth: contentMaxW)
                 .animation(stepAnimation, value: step)
             }
             .frame(width: w, height: h)
+            .contentShape(Rectangle())
             .background {
                 ZStack {
                     bg
                     RadialGradient(
-                        colors: [stepGlowColor.opacity(isLight ? 0.16 : 0.28), .clear],
-                        center: UnitPoint(x: 0.5, y: 0.20),
-                        startRadius: 10,
-                        endRadius: min(w, h) * 0.74
+                        colors: [stepGlowColor.opacity(isLight ? 0.16 : 0.30), .clear],
+                        center: UnitPoint(x: 0.5, y: 0.16),
+                        startRadius: 12,
+                        endRadius: min(w, h) * 0.78
                     )
-                    .animation(.easeInOut(duration: 0.42), value: stepGlowColor)
+                    .animation(.easeInOut(duration: 0.45), value: stepGlowColor)
+
+                    if !settings.reducedMotionOverride {
+                        RadialGradient(
+                            colors: [accent.opacity(isLight ? 0.08 : 0.14), .clear],
+                            center: UnitPoint(x: 0.85, y: 0.82),
+                            startRadius: 10,
+                            endRadius: min(w, h) * 0.52
+                        )
+                    }
                 }
                 .frame(width: w, height: h)
                 .clipped()
@@ -177,90 +216,93 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - Slide 1: Welcome & Language
+    // MARK: - Step 1: Flagship Welcome & Language
 
     private func welcomeSlide(isShort: Bool) -> some View {
-        let iconSize: CGFloat = isShort ? 74 : 92
+        let iconSize: CGFloat = isShort ? 82 : 104
         return VStack(spacing: isShort ? 14 : 20) {
-            Spacer(minLength: 2)
+            Spacer(minLength: 4)
 
             ZStack {
                 if !settings.reducedMotionOverride {
                     Circle()
-                        .fill(ThemePalette.accent.opacity(isLight ? 0.12 : 0.20))
-                        .frame(width: iconSize + 42, height: iconSize + 42)
+                        .fill(accent.opacity(isLight ? 0.14 : 0.24))
+                        .frame(width: iconSize + 52, height: iconSize + 52)
                         .scaleEffect(haloPulse ? 1.12 : 0.90)
-                        .opacity(haloPulse ? 0.30 : 0.72)
+                        .opacity(haloPulse ? 0.28 : 0.72)
                     Circle()
                         .strokeBorder(
                             AngularGradient(
-                                colors: [ThemePalette.accent, Color(hex: "34C759"), Color(hex: "A78BFA"), ThemePalette.accent],
+                                colors: [accent, accent.opacity(0.35), Color.white.opacity(isLight ? 0.2 : 0.5), accent],
                                 center: .center
                             ),
-                            lineWidth: 1.5
+                            lineWidth: 1.8
                         )
-                        .frame(width: iconSize + 18, height: iconSize + 18)
-                        .scaleEffect(haloPulse ? 1.04 : 0.96)
-                        .opacity(haloPulse ? 0.85 : 0.42)
+                        .frame(width: iconSize + 24, height: iconSize + 24)
+                        .scaleEffect(haloPulse ? 1.05 : 0.96)
+                        .opacity(haloPulse ? 0.9 : 0.45)
                 }
                 Image(settings.selectedAppIcon.previewAsset)
                     .resizable()
                     .interpolation(.high)
                     .scaledToFill()
                     .frame(width: iconSize, height: iconSize)
-                    .clipShape(RoundedRectangle(cornerRadius: isShort ? 18 : 22, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: isShort ? 20 : 25, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: isShort ? 18 : 22, style: .continuous)
-                            .strokeBorder(Color.white.opacity(isLight ? 0.35 : 0.22), lineWidth: 1.0)
+                        RoundedRectangle(cornerRadius: isShort ? 20 : 25, style: .continuous)
+                            .strokeBorder(Color.white.opacity(isLight ? 0.40 : 0.26), lineWidth: 1.0)
                     )
-                    .shadow(color: ThemePalette.accent.opacity(isLight ? 0.20 : 0.38), radius: 16, y: 8)
+                    .shadow(color: accent.opacity(isLight ? 0.22 : 0.40), radius: 20, y: 10)
             }
 
-            VStack(spacing: 6) {
+            VStack(spacing: 7) {
                 HStack(spacing: 8) {
                     Text("Aura Web")
-                        .font(ThemePalette.uiFont(isShort ? 28 : 34, weight: .bold))
+                        .font(ThemePalette.uiFont(isShort ? 31 : 38, weight: .bold))
                         .foregroundStyle(primary)
-                        .tracking(-0.6)
+                        .tracking(-0.8)
                     Text("V 1.0")
-                        .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(primary.opacity(0.85))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(Capsule().fill(cardBg))
-                        .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
+                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(accent.opacity(isLight ? 0.12 : 0.18)))
+                        .overlay(Capsule().strokeBorder(accent.opacity(0.28), lineWidth: 0.7))
                 }
                 Text(L10n.t(
-                    "Быстрый приватный браузер для iPhone с Tor, Aura Block и шифрованием.",
-                    "Fast private iPhone browser with Tor, Aura Block, and encryption."
+                    "Быстрый личный браузер для iPhone: встроенный Tor, мощная блокировка рекламы Aura Block, живой перевод страниц и шифрование данных.",
+                    "Fast private iPhone browser with built-in Tor, Aura Block ad protection, live translation, and AES-256 encryption."
                 ))
                 .font(ThemePalette.uiFont(isShort ? 13.5 : 14.5))
                 .foregroundStyle(secondary)
                 .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .minimumScaleFactor(0.88)
-                .padding(.horizontal, 16)
+                .lineSpacing(2)
+                .padding(.horizontal, 22)
             }
 
             VStack(spacing: 0) {
-                featureRow("checkmark.shield.fill", Color(hex: "34C759"),
+                featureRow("checkmark.shield.fill", accent,
                            "Aura Block",
-                           L10n.t("Режет рекламу, баннеры и трекеры", "Blocks ads, popups & trackers"))
-                Divider().overlay(ThemePalette.hairline()).padding(.leading, 52)
-                featureRow("network", ThemePalette.accent,
-                           L10n.t("Tor и быстрые мосты", "Tor & smart bridges"),
-                           L10n.t("Работает напрямую и поверх VPN", "Works direct or over VPN"))
-                Divider().overlay(ThemePalette.hairline()).padding(.leading, 52)
-                featureRow("faceid", Color(hex: "5856D6"),
-                           L10n.t("Face ID хранилище", "Face ID protection"),
-                           L10n.t("Пароли, частный доступ и 18+", "Passwords, private tabs & vault"))
+                           L10n.t("Режет рекламу, попапы, баннеры и трекеры", "Blocks ads, popups, banners & trackers"))
+                Divider().overlay(ThemePalette.hairline()).padding(.leading, 56)
+                featureRow("network", accent,
+                           L10n.t("Tor и мосты РФ", "Tor & smart bridges"),
+                           L10n.t("Прямое подключение, мосты obfs4 и работа через VPN", "Direct, obfs4 bridges, or seamless over VPN"))
+                Divider().overlay(ThemePalette.hairline()).padding(.leading, 56)
+                featureRow("translate", accent,
+                           L10n.t("Перевод сайтов и фото", "Page & image translation"),
+                           L10n.t("Русский и английский с авто-определением языка", "Russian & English with auto language detection"))
+                Divider().overlay(ThemePalette.hairline()).padding(.leading, 56)
+                featureRow("faceid", accent,
+                           L10n.t("Face ID и AES-256", "Face ID & AES-256"),
+                           L10n.t("Защищённые пароли, вкладки и приватная папка", "Encrypted passwords, tabs & private media vault"))
             }
-            .padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(borderCol, lineWidth: 0.8))
             .padding(.horizontal, 20)
 
-            // Smooth Language Pill Switcher
+            // Language Switcher (Tap-only, silky matched-geometry capsule)
             HStack(spacing: 4) {
                 ForEach(AppLanguage.allCases) { lang in
                     let active = settings.language == lang
@@ -280,7 +322,6 @@ struct OnboardingView: View {
                             Text(lang.title)
                                 .font(ThemePalette.uiFont(14, weight: .semibold))
                                 .foregroundStyle(active ? (isLight ? .white : .black) : secondary)
-                                .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
@@ -292,251 +333,340 @@ struct OnboardingView: View {
             .padding(4)
             .frame(height: 44)
             .background(Capsule().fill(cardBg))
-            .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+            .overlay(Capsule().strokeBorder(borderCol, lineWidth: 0.8))
             .padding(.horizontal, 20)
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 4)
         }
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Slide 2: Aura Block & Tor Mode
+    // MARK: - Step 2: Privacy & Aura Block
 
-    private func shieldAndTorSlide(isShort: Bool) -> some View {
+    private func privacySlide(isShort: Bool) -> some View {
         VStack(spacing: isShort ? 13 : 17) {
-            Spacer(minLength: 2)
+            Spacer(minLength: 4)
 
             ZStack {
-                if !settings.reducedMotionOverride {
-                    Circle()
-                        .fill(Color(hex: "34C759").opacity(0.14))
-                        .frame(width: isShort ? 78 : 90, height: isShort ? 78 : 90)
-                        .scaleEffect(haloPulse ? 1.12 : 0.90)
-                        .opacity(haloPulse ? 0.30 : 0.72)
-                }
                 Circle()
-                    .fill(Color(hex: "34C759").opacity(0.18))
-                    .frame(width: isShort ? 58 : 66, height: isShort ? 58 : 66)
-                Image(systemName: "shield.lefthalf.filled")
-                    .font(.system(size: isShort ? 26 : 30, weight: .semibold))
-                    .foregroundStyle(Color(hex: "34C759"))
-                    .symbolEffect(.pulse.byLayer, options: .repeating, isActive: !settings.reducedMotionOverride)
+                    .fill(accent.opacity(isLight ? 0.12 : 0.20))
+                    .frame(width: isShort ? 78 : 96, height: isShort ? 78 : 96)
+                Image(systemName: "shield.checkered")
+                    .font(.system(size: isShort ? 36 : 44, weight: .semibold))
+                    .foregroundStyle(accent)
             }
 
-            VStack(spacing: 5) {
-                Text(L10n.t("Защита и Tor", "Shield & Tor"))
-                    .font(ThemePalette.uiFont(isShort ? 24 : 28, weight: .bold))
+            VStack(spacing: 6) {
+                Text(L10n.t("Максимум защиты сразу", "Built-in Protection"))
+                    .font(ThemePalette.uiFont(isShort ? 25 : 29, weight: .bold))
                     .foregroundStyle(primary)
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(tor.isExternalVPNActive ? ThemePalette.accent : Color(hex: "34C759"))
-                        .frame(width: 6.5, height: 6.5)
-                    Text(tor.isExternalVPNActive
-                         ? L10n.t("VPN обнаружен • готов к запуску", "VPN detected • ready to route")
-                         : L10n.t("Tor OFF • меняется в щите на сайте", "Tor OFF • switch anytime in shield"))
-                        .font(ThemePalette.uiFont(12.5, weight: .medium))
-                        .foregroundStyle(secondary)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(cardBg))
-                .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+                    .multilineTextAlignment(.center)
+                Text(L10n.t(
+                    "Aura Block останавливает рекламные вкладки, скрытые редиректы, cookie-баннеры и сбор цифрового отпечатка.",
+                    "Aura Block stops ad tabs, hidden redirects, cookie popups, and browser fingerprinting."
+                ))
+                .font(ThemePalette.uiFont(isShort ? 13 : 14))
+                .foregroundStyle(secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 22)
             }
 
             VStack(spacing: 0) {
-                Toggle(isOn: Binding(
-                    get: { settings.adBlockMode != .off },
-                    set: { settings.adBlockMode = $0 ? .premium : .off; Haptics.selection() }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Aura Block")
-                            .font(ThemePalette.uiFont(15, weight: .semibold))
-                            .foregroundStyle(primary)
-                        Text(L10n.t("Реклама, баннеры и трекеры", "Ads, popups & trackers"))
-                            .font(ThemePalette.uiFont(12))
-                            .foregroundStyle(secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .tint(Color(hex: "34C759"))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-
-                Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
-
-                Toggle(isOn: Binding(
-                    get: { settings.autoConnectTor },
-                    set: { settings.autoConnectTor = $0; Haptics.selection() }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.t("Запускать Tor при старте", "Connect Tor on launch"))
-                            .font(ThemePalette.uiFont(15, weight: .semibold))
-                            .foregroundStyle(primary)
-                            .lineLimit(1)
-                        Text(L10n.t("Можно включать вручную когда нужно", "Or connect manually anytime"))
-                            .font(ThemePalette.uiFont(12))
-                            .foregroundStyle(secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .tint(Color(hex: "34C759"))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
+                onbToggleRow(
+                    symbol: "checkmark.shield.fill",
+                    title: "Aura Block",
+                    sub: L10n.t("Реклама, баннеры, майнеры и трекеры", "Ads, banners, miners & trackers"),
+                    isOn: Binding(
+                        get: { settings.adBlockMode != .off },
+                        set: { settings.adBlockMode = $0 ? .premium : .off; Haptics.selection() }
+                    )
+                )
+                Divider().overlay(ThemePalette.hairline()).padding(.leading, 56)
+                onbToggleRow(
+                    symbol: "arrow.uturn.backward.circle.fill",
+                    title: L10n.t("Анти-редирект и попапы", "Anti-redirect & popups"),
+                    sub: L10n.t("Блокирует открытие рекламных вкладок", "Prevents forced ad tabs from opening"),
+                    isOn: $settings.antiRedirectEnabled
+                )
+                Divider().overlay(ThemePalette.hairline()).padding(.leading, 56)
+                onbToggleRow(
+                    symbol: "eye.slash.fill",
+                    title: L10n.t("Скрытие баннеров и cookie", "Hide cookie & promo banners"),
+                    sub: L10n.t("Убирает окна согласий и «Открыть в приложении»", "Removes consent & app promo overlays"),
+                    isOn: $settings.blockAnnoyances
+                )
+                Divider().overlay(ThemePalette.hairline()).padding(.leading, 56)
+                onbToggleRow(
+                    symbol: "hand.raised.fingers.spread.fill",
+                    title: L10n.t("Анти-отпечаток и WebRTC", "Anti-fingerprint & WebRTC"),
+                    sub: L10n.t("Скрывает реальный IP и параметры устройства", "Protects IP and device signature"),
+                    isOn: $settings.blockFingerprinting
+                )
             }
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(borderCol, lineWidth: 0.8))
             .padding(.horizontal, 20)
 
-            // 2x2 Compact Tor Mode Selector
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach([TorMode.auto, .vpnDirect, .bridges, .snowflake]) { mode in
+            HStack(spacing: 8) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(accent)
+                Text(L10n.t("Все параметры всегда доступны в Настройках", "All options can be changed anytime in Settings"))
+                    .font(ThemePalette.uiFont(12, weight: .medium))
+                    .foregroundStyle(secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Capsule().fill(cardBg))
+            .overlay(Capsule().strokeBorder(borderCol, lineWidth: 0.6))
+
+            Spacer(minLength: 4)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Step 3: Tor & VPN Routing
+
+    private func torSlide(isShort: Bool) -> some View {
+        let modes: [(TorMode, String)] = [
+            (.auto, L10n.t("Сам выбирает лучший маршрут", "Picks best route automatically")),
+            (.vpnDirect, L10n.t("Быстро поверх вашего VPN", "Fast routing over your VPN")),
+            (.bridges, L10n.t("Обход блокировок (obfs4)", "Circumvention bridges (obfs4)")),
+            (.snowflake, L10n.t("Резерв через WebRTC", "WebRTC fallback relay"))
+        ]
+
+        return VStack(spacing: isShort ? 13 : 16) {
+            Spacer(minLength: 4)
+
+            ZStack {
+                Circle()
+                    .fill(accent.opacity(isLight ? 0.12 : 0.20))
+                    .frame(width: isShort ? 78 : 94, height: isShort ? 78 : 94)
+                Image(systemName: "point.3.connected.trianglepath.dotted")
+                    .font(.system(size: isShort ? 34 : 40, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+
+            VStack(spacing: 6) {
+                Text(L10n.t("Настройка сети Tor", "Tor Network Mode"))
+                    .font(ThemePalette.uiFont(isShort ? 25 : 29, weight: .bold))
+                    .foregroundStyle(primary)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(tor.isExternalVPNActive ? Color(hex: "34C759") : accent)
+                        .frame(width: 7, height: 7)
+                    Text(tor.isExternalVPNActive
+                         ? L10n.t("VPN обнаружен — готов к работе в связке", "VPN detected — ready to route together")
+                         : L10n.t("Сейчас прямой интернет • VPN не найден", "Direct internet • no active VPN detected"))
+                        .font(ThemePalette.uiFont(12.2, weight: .medium))
+                        .foregroundStyle(secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(cardBg))
+                .overlay(Capsule().strokeBorder(borderCol, lineWidth: 0.7))
+            }
+
+            VStack(spacing: 9) {
+                ForEach(modes, id: \.0.id) { mode, desc in
                     let active = settings.torMode == mode
                     Button {
-                        Haptics.medium()
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                        Haptics.selection()
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
                             settings.torMode = mode
                         }
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: mode.systemImage)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(active ? .white : ThemePalette.accent)
-                            Text(mode.shortLabel)
-                                .font(ThemePalette.uiFont(14, weight: .semibold))
-                                .foregroundStyle(active ? .white : primary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                            Spacer(minLength: 0)
-                            if active {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(.white.opacity(0.92))
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(active ? Color.white.opacity(0.22) : accent.opacity(isLight ? 0.12 : 0.18))
+                                    .frame(width: 38, height: 38)
+                                Image(systemName: mode.systemImage)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(active ? .white : accent)
                             }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(mode.title)
+                                    .font(ThemePalette.uiFont(14.5, weight: .semibold))
+                                    .foregroundStyle(active ? .white : primary)
+                                    .lineLimit(1)
+                                Text(desc)
+                                    .font(ThemePalette.uiFont(11.8))
+                                    .foregroundStyle(active ? .white.opacity(0.85) : secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 19))
+                                .foregroundStyle(active ? .white : secondary.opacity(0.35))
                         }
                         .padding(.horizontal, 13)
-                        .padding(.vertical, isShort ? 12 : 14)
-                        .frame(maxWidth: .infinity)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(active ? ThemePalette.accent : cardBg))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(active ? .clear : ThemePalette.hairline(), lineWidth: 0.6))
-                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .padding(.vertical, isShort ? 9 : 11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(active ? (settings.accentPalette == .titanium ? Color(hex: "3A3A44") : accent) : cardBg)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(active ? Color.clear : borderCol, lineWidth: 0.7)
+                        )
                     }
                     .buttonStyle(LiquidPressStyle())
                 }
             }
             .padding(.horizontal, 20)
 
-            Spacer(minLength: 2)
+            HStack(spacing: 12) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(accent)
+                Toggle(L10n.t("Запускать Tor при открытии браузера", "Auto-connect Tor on launch"), isOn: $settings.autoConnectTor)
+                    .font(ThemePalette.uiFont(14, weight: .medium))
+                    .foregroundStyle(primary)
+                    .tint(accent)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
+            .padding(.horizontal, 20)
+
+            Spacer(minLength: 4)
         }
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Slide 3: Live Preview, Theme, Accent & Tactile Haptics
+    // MARK: - Step 4: Theme, Color Accent & Haptics
 
     private func appearanceSlide(isShort: Bool) -> some View {
-        VStack(spacing: isShort ? 11 : 15) {
-            Spacer(minLength: 2)
+        VStack(spacing: isShort ? 11 : 14) {
+            Spacer(minLength: 4)
 
             VStack(spacing: 4) {
-                Text(L10n.t("Оформление и отклик", "Style & Haptics"))
-                    .font(ThemePalette.uiFont(isShort ? 23 : 27, weight: .bold))
+                Text(L10n.t("Ваш стиль", "Personalize Style"))
+                    .font(ThemePalette.uiFont(isShort ? 25 : 29, weight: .bold))
                     .foregroundStyle(primary)
-                Text(L10n.t("Обои и иконки — в Персонализации", "More wallpapers & icons in Settings"))
+                Text(L10n.t("Цвет применяется сразу ко всем меню, иконкам и Tor", "Accent applies everywhere: menus, icons, and Tor"))
                     .font(ThemePalette.uiFont(12.5))
                     .foregroundStyle(secondary)
-                    .lineLimit(1)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 20)
             }
 
-            // Live Mini Browser Preview reacting smoothly
-            VStack(spacing: 8) {
-                HStack {
-                    Text("Aura Web")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(primary)
-                    Spacer()
-                    Circle().fill(accent).frame(width: 8, height: 8)
-                }
-                HStack(spacing: 8) {
-                    ForEach([("FF5E3A", "flame.fill"), ("3B82F6", "circle.circle"), ("22C55E", "square.stack.3d.up.fill"), ("E11D48", "play.fill")], id: \.0) { hex, sym in
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(Color(hex: hex))
-                            .frame(height: isShort ? 34 : 40)
-                            .overlay(Image(systemName: sym).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white))
+            // Live Mini Preview (Home + Tor Capsule + Wallpaper Harmony)
+            ZStack {
+                if settings.wallpaper != .pureBlack {
+                    Image(settings.wallpaper.rawValue)
+                        .resizable()
+                        .scaledToFill()
+                        .opacity(0.85)
+                    if settings.harmonizeWallpaperTint && wpTheme.hasWallpaperTint {
+                        accent.opacity(0.32).blendMode(.color)
                     }
+                } else {
+                    bg
                 }
-                HStack(spacing: 6) {
-                    Circle().fill(Color(hex: "34C759")).frame(width: 6, height: 6)
-                    Text("google.com")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(secondary)
-                    Spacer()
-                    Image(systemName: "square.on.square")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(secondary)
+                LinearGradient(
+                    colors: isLight ? [Color.white.opacity(0.38), Color.white.opacity(0.20)] : [Color.black.opacity(0.25), Color.black.opacity(0.55)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                VStack(spacing: 10) {
+                    HStack {
+                        Text("Aura Web")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(isLight ? .black : .white)
+                        Spacer()
+                        HStack(spacing: 4) {
+                            Circle().fill(accent).frame(width: 6, height: 6)
+                            Text("Tor")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(accent)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill((isLight ? Color.white : Color.black).opacity(0.65)))
+                    }
+                    HStack(spacing: 9) {
+                        ForEach(["flame.fill", "circle.circle", "square.stack.3d.up.fill", "play.fill"], id: \.self) { sym in
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(accent.opacity(isLight ? 0.88 : 0.84))
+                                .frame(height: isShort ? 36 : 42)
+                                .overlay(Image(systemName: sym).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white))
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        Image(systemName: "shield.lefthalf.filled").font(.system(size: 11)).foregroundStyle(accent)
+                        Text("auraweb.onion")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(isLight ? Color.black.opacity(0.7) : Color.white.opacity(0.8))
+                        Spacer()
+                        Image(systemName: "square.on.square").font(.system(size: 10.5)).foregroundStyle(isLight ? .black : .white)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill((isLight ? Color.white : Color.black).opacity(0.62)))
+                    .overlay(Capsule().strokeBorder(accent.opacity(0.45), lineWidth: 0.9))
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.09)))
+                .padding(14)
             }
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(accent.opacity(0.45), lineWidth: 1.2))
+            .frame(height: isShort ? 124 : 144)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(accent.opacity(0.45), lineWidth: 1.2))
             .padding(.horizontal, 20)
-            .animation(.easeInOut(duration: 0.25), value: settings.themeMode)
-            .animation(.easeInOut(duration: 0.25), value: settings.accentPalette)
 
-            // 3 Visual Theme Cards
+            // 3 Theme Mode Cards
             HStack(spacing: 9) {
                 ForEach(AppThemeMode.allCases) { mode in
                     let active = settings.themeMode == mode
-                    let fillCol: Color = mode == .oled ? .black : (mode == .dark ? Color(hex: "1C1C1E") : Color(hex: "F5F5F7"))
+                    let fillCol: Color = mode == .oled ? .black : (mode == .dark ? Color(hex: "1C1C22") : Color(hex: "F5F5F7"))
                     let fgCol: Color = mode == .light ? .black : .white
                     Button {
                         Haptics.selection()
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
                             settings.themeMode = mode
                         }
                     } label: {
                         VStack(spacing: 5) {
                             ZStack {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                RoundedRectangle(cornerRadius: 13, style: .continuous)
                                     .fill(fillCol)
-                                    .frame(height: isShort ? 44 : 52)
+                                    .frame(height: isShort ? 44 : 50)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .strokeBorder(active ? accent : Color.primary.opacity(0.14), lineWidth: active ? 2 : 0.7)
+                                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                            .strokeBorder(active ? accent : Color.primary.opacity(0.14), lineWidth: active ? 2.2 : 0.7)
                                     )
                                 Image(systemName: mode.systemImage)
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .font(.system(size: 14.5, weight: .semibold))
                                     .foregroundStyle(active ? accent : fgCol.opacity(0.65))
                             }
                             Text(mode.title)
                                 .font(ThemePalette.uiFont(12, weight: active ? .bold : .medium))
                                 .foregroundStyle(active ? primary : secondary)
-                                .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
                     }
                     .buttonStyle(LiquidPressStyle())
                 }
             }
             .padding(.horizontal, 20)
 
-            // Accent Color Dots
-            HStack(spacing: 10) {
+            // 5x2 Accent Palette Grid (Includes true Red!)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 10) {
                 ForEach(AppAccentPalette.allCases) { pal in
-                    let active = settings.accentPalette == pal
+                    let active = !settings.autoAccentFromWallpaper && settings.accentPalette == pal
                     Button {
                         Haptics.selection()
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
-                            settings.accentPalette = pal
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            settings.selectAccentPalette(pal)
                         }
                     } label: {
                         ZStack {
                             Circle()
                                 .fill(pal.color)
-                                .frame(width: isShort ? 25 : 27, height: isShort ? 25 : 27)
+                                .frame(width: isShort ? 28 : 32, height: isShort ? 28 : 32)
                                 .overlay(
                                     Circle()
                                         .strokeBorder(primary, lineWidth: active ? 2.2 : 0)
@@ -544,23 +674,22 @@ struct OnboardingView: View {
                                 )
                             if active {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 9.5, weight: .black))
+                                    .font(.system(size: 10.5, weight: .black))
                                     .foregroundStyle((pal == .titanium || pal == .amber) ? .black : .white)
                             }
                         }
-                        .scaleEffect(active ? 1.08 : 1.0)
-                        .contentShape(Circle().inset(by: -5))
                     }
                     .buttonStyle(LiquidPressStyle())
                 }
             }
-            .padding(.vertical, 9)
+            .padding(.vertical, 12)
             .padding(.horizontal, 14)
-            .background(Capsule().fill(cardBg))
-            .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
+            .padding(.horizontal, 20)
 
-            // Tactile Haptic Strength Selector
-            VStack(spacing: 6) {
+            // Haptics Strength
+            VStack(spacing: 7) {
                 HStack {
                     Image(systemName: "iphone.radiowaves.left.and.right")
                         .font(.system(size: 13, weight: .semibold))
@@ -576,42 +705,63 @@ struct OnboardingView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: settings.hapticsStrength) { _, _ in
-                    Haptics.medium()
-                }
+                .onChange(of: settings.hapticsStrength) { _, _ in Haptics.medium() }
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(cardBg))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.6))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(borderCol, lineWidth: 0.7))
             .padding(.horizontal, 20)
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 4)
         }
         .frame(maxWidth: .infinity)
     }
 
     private func featureRow(_ symbol: String, _ color: Color, _ title: String, _ subtitle: String) -> some View {
         HStack(spacing: 12) {
-            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 29)
+            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 30)
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(title)
                     .font(ThemePalette.uiFont(14.5, weight: .semibold))
                     .foregroundStyle(primary)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(ThemePalette.uiFont(12))
+                    .font(ThemePalette.uiFont(11.8))
                     .foregroundStyle(secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.84)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 9.5)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private func onbToggleRow(symbol: String, title: String, sub: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            TelegramSquircleIcon(symbol: symbol, colors: [accent], size: 29)
+            Toggle(isOn: isOn) {
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(title)
+                        .font(ThemePalette.uiFont(14.2, weight: .semibold))
+                        .foregroundStyle(primary)
+                        .lineLimit(1)
+                    Text(sub)
+                        .font(ThemePalette.uiFont(11.5))
+                        .foregroundStyle(secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
+                }
+            }
+            .tint(accent)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
     private func go(to next: Int) {
         let clamped = max(0, min(totalSteps - 1, next))
+        goingForward = clamped > step
         withAnimation(stepAnimation) {
             step = clamped
         }

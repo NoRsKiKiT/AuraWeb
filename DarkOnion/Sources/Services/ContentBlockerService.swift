@@ -8,15 +8,30 @@ final class ContentBlockerService {
 
     private init() {}
 
+    private var userBlocklist: WKContentRuleList?
+    private var minerRuleList: WKContentRuleList?
+
     func cachedRuleList(mode: AdBlockMode) -> WKContentRuleList? {
         cachedLists[mode]
+    }
+
+    func cachedUserBlocklist() -> WKContentRuleList? {
+        userBlocklist
+    }
+
+    func cachedMinerRuleList() -> WKContentRuleList? {
+        minerRuleList
+    }
+
+    static var totalBuiltInDomains: Int {
+        standardTrackerDomains.count + premiumAdAndAdultPopupDomains.count + cryptoMinerDomains.count
     }
 
     func loadRuleList(mode: AdBlockMode) async -> WKContentRuleList? {
         guard mode != .off else { return nil }
         if let existing = cachedLists[mode] { return existing }
         guard let store = WKContentRuleListStore.default() else { return nil }
-        let identifier = "DarkOnionBlocker_\(mode.rawValue)_v3"
+        let identifier = "DarkOnionBlocker_\(mode.rawValue)_v4"
         if let compiled = try? await store.contentRuleList(forIdentifier: identifier) {
             cachedLists[mode] = compiled
             return compiled
@@ -31,6 +46,73 @@ final class ContentBlockerService {
         }
     }
 
+    func loadMinerRuleList() async -> WKContentRuleList? {
+        if let existing = minerRuleList { return existing }
+        guard let store = WKContentRuleListStore.default() else { return nil }
+        let identifier = "DarkOnionCryptoMiners_v1"
+        if let compiled = try? await store.contentRuleList(forIdentifier: identifier) {
+            minerRuleList = compiled
+            return compiled
+        }
+        let rules: [[String: Any]] = Self.cryptoMinerDomains.map { domain in
+            let escaped = NSRegularExpression.escapedPattern(for: domain)
+            return [
+                "trigger": ["url-filter": "^https?://([^/]+\\.)?\(escaped)(:|/|$)"],
+                "action": ["type": "block"]
+            ]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: rules, options: []),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        do {
+            let compiled = try await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
+            minerRuleList = compiled
+            return compiled
+        } catch {
+            return nil
+        }
+    }
+
+    func reloadUserBlocklist(domains: [String]) async -> WKContentRuleList? {
+        guard let store = WKContentRuleListStore.default() else { return nil }
+        let identifier = "DarkOnionUserBlocklist_v1"
+        let clean = domains.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }
+        guard !clean.isEmpty else {
+            userBlocklist = nil
+            try? await store.removeContentRuleList(forIdentifier: identifier)
+            return nil
+        }
+        let rules: [[String: Any]] = clean.map { domain in
+            let escaped = NSRegularExpression.escapedPattern(for: domain)
+            return [
+                "trigger": ["url-filter": "^https?://([^/]+\\.)?\(escaped)(:|/|$)"],
+                "action": ["type": "block"]
+            ]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: rules, options: []),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        do {
+            let compiled = try await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
+            userBlocklist = compiled
+            return compiled
+        } catch {
+            return nil
+        }
+    }
+
+    func forceRecompileAll(customDomains: [String]) async {
+        cachedLists.removeAll()
+        minerRuleList = nil
+        if let store = WKContentRuleListStore.default() {
+            try? await store.removeContentRuleList(forIdentifier: "DarkOnionBlocker_standard_v4")
+            try? await store.removeContentRuleList(forIdentifier: "DarkOnionBlocker_premium_v4")
+            try? await store.removeContentRuleList(forIdentifier: "DarkOnionCryptoMiners_v1")
+        }
+        _ = await loadRuleList(mode: .standard)
+        _ = await loadRuleList(mode: .premium)
+        _ = await loadMinerRuleList()
+        _ = await reloadUserBlocklist(domains: customDomains)
+    }
+
     static let standardTrackerDomains: [String] = [
         "doubleclick.net", "googlesyndication.com", "google-analytics.com", "googletagmanager.com",
         "googleadservices.com", "facebook.net", "connect.facebook.net", "scorecardresearch.com",
@@ -40,14 +122,21 @@ final class ContentBlockerService {
         "openx.net", "casalemedia.com", "hotjar.com", "mixpanel.com",
         "amplitude.com", "segment.io", "sentry.io", "bugsnag.com",
         "fullstory.com", "clarity.ms", "tiktokv.com", "ads-twitter.com",
-        "quantserve.com", "chartbeat.com", "newrelic.com", "nr-data.net"
+        "quantserve.com", "chartbeat.com", "newrelic.com", "nr-data.net",
+        "adsrvr.org", "demdex.net", "krxd.net", "bluekai.com", "appsflyer.com", "adjust.com", "branch.io"
+    ]
+
+    static let cryptoMinerDomains: [String] = [
+        "coinhive.com", "cryptoloot.pro", "coin-hive.com", "jsecoin.com", "minero.cc",
+        "webminepool.com", "authedmine.com", "crypto-loot.com", "ppoi.org", "coinnebula.com",
+        "minr.pw", "coinblind.com", "monerominer.rocks", "browsermine.com"
     ]
 
     static let premiumAdAndAdultPopupDomains: [String] = [
         "popads.net", "popcash.net", "propellerads.com", "propellerclick.com", "propu.sh",
         "exoclick.com", "exosrv.com", "syndication.exosrv.com", "syndication.realsrv.com",
         "juicyads.com", "poweredby.jads.co", "jads.co", "trafficjunky.net", "trafficjunky.com",
-        "trafficstars.com", "ero-advertising.com", "coinhive.com", "cryptoloot.pro",
+        "trafficstars.com", "ero-advertising.com",
         "adsterra.com", "highrevenuegate.com", "highperformanceformat.com", "effectivegatecpm.com",
         "profitabledisplaynetwork.com", "profitableratecpm.com", "pl23143809.effectivegatecpm.com",
         "clickadu.com", "clickaine.com", "hilltopads.net", "hilltopads.com", "adcash.com",
@@ -66,7 +155,9 @@ final class ContentBlockerService {
         "clksite.com", "clkmon.com", "shorte.st", "ouo.io", "adf.ly", "adspyglass.com",
         "adtrue.com", "bidvertiser.com", "infolinks.com", "zeropark.com", "voluumtrk.com",
         "bemobtracks.com", "redtrack.io", "trackwill.com", "track.rutarget.ru", "betweendigital.com",
-        "adfox.ru", "direct.yandex.ru", "yabs.yandex.ru", "adv.ru", "popunder.org", "vlitag.com"
+        "adfox.ru", "direct.yandex.ru", "yabs.yandex.ru", "adv.ru", "popunder.org", "vlitag.com",
+        "doubleverify.com", "moatads.com", "amazon-adsystem.com", "media.net", "smartadserver.com",
+        "yieldmo.com", "sharethrough.com", "teads.tv", "adform.net", "adcolony.com"
     ]
 
     static let suspiciousAdPathPatterns: [String] = [
@@ -82,7 +173,6 @@ final class ContentBlockerService {
             return true
         }
         let full = url.absoluteString.lowercased()
-        // Never flag common media/image files
         if full.hasSuffix(".jpg") || full.hasSuffix(".jpeg") || full.hasSuffix(".png") || full.hasSuffix(".webp") || full.hasSuffix(".gif") || full.hasSuffix(".mp4") || full.hasSuffix(".m3u8") {
             return false
         }
@@ -106,7 +196,6 @@ final class ContentBlockerService {
         }
 
         if mode == .premium {
-            // Scope keyword rules away from "image" / "style-sheet" so site photos & lightboxes never break!
             rules.append([
                 "trigger": [
                     "url-filter": ".*(popunder|clickunder|adserver|coin-hive|cryptonight|preroll[-_]?ad|vast[-_]?ad|vpaid|smartlink|directlink|afu\\.php|click\\.php\\?zone).*",
@@ -114,7 +203,6 @@ final class ContentBlockerService {
                 ],
                 "action": ["type": "block"]
             ])
-            // Expanded cosmetic hiding (AdGuard / uBlock / AdBlock Premium grade)
             rules.append([
                 "trigger": ["url-filter": ".*"],
                 "action": [
@@ -792,10 +880,12 @@ final class ContentBlockerService {
           var jpegQuality = \#(jpegQuality);
           var maxDataLen = \#(maxDataLen);
           if (window.__doTranslateActive) {
-            window.__doRestoreOriginal && window.__doRestoreOriginal(true);
-            return 'restored';
+            var prevLang = window.__doTranslateLang || '';
+            window.__doRestoreOriginal && window.__doRestoreOriginal(prevLang === targetLang);
+            if (prevLang === targetLang) return 'restored';
           }
           window.__doTranslateActive = true;
+          window.__doTranslateLang = targetLang;
           window.__doOrigTextNodes = [];
           window.__doSeenNodes = new WeakSet();
           window.__doTranslatedImgs = new Set();
@@ -954,53 +1044,60 @@ final class ContentBlockerService {
                   var iy = Math.max(0, Math.min(cand.y + cand.h, prev.y + prev.h) - Math.max(cand.y, prev.y));
                   var inter = ix * iy;
                   var minArea = Math.max(0.0001, Math.min(cand.w * cand.h, prev.w * prev.h));
-                  if (inter / minArea > 0.50) { overlaps = true; break; }
+                  if (inter / minArea > 0.38) { overlaps = true; break; }
                 }
                 if (!overlaps) cleanBlocks.push(cand);
               }
-              var fontFloor = isAccurate ? 7.0 : 6.5;
+              var fontFloor = 6.0;
               for (var j = 0; j < cleanBlocks.length; j++) {
                 var b = cleanBlocks[j];
-                var padX = Math.max(0.008, b.w * 0.06);
-                var padY = Math.max(0.006, b.h * 0.07);
-                var maskX = Math.max(0, (b.x - padX) * w);
-                var maskY = Math.max(0, (b.y - padY) * h);
-                var maskW = Math.min(w - maskX, (b.w + padX * 2) * w);
-                var maskH = Math.min(h - maskY, (b.h + padY * 2) * h);
-                var bgCol = b.bg || '#FFFFFF';
-                var fgCol = b.fg || '#111111';
-
-                var mask = document.createElement('div');
-                mask.style.cssText = 'position:absolute;left:' + maskX.toFixed(1) + 'px;top:' + maskY.toFixed(1) + 'px;width:' + maskW.toFixed(1) + 'px;height:' + maskH.toFixed(1) + 'px;background:' + bgCol + ';border-radius:8px;pointer-events:none;';
-                layer.appendChild(mask);
+                var isFloating = !!b.fl;
+                var padX = isFloating ? 0.008 : Math.max(0.006, b.w * 0.045);
+                var padY = isFloating ? 0.006 : Math.max(0.005, b.h * 0.05);
+                var maskX = Math.max(1, (b.x - padX) * w);
+                var maskY = Math.max(1, (b.y - padY) * h);
+                var maskW = Math.min(w - maskX - 1, (b.w + padX * 2) * w);
+                var maskH = Math.min(h - maskY - 1, (b.h + padY * 2) * h);
+                var bgCol = isFloating ? 'rgba(14,14,18,0.78)' : (b.bg || '#FFFFFF');
+                var fgCol = isFloating ? '#FFFFFF' : (b.fg || '#111111');
 
                 var boxW = maskW;
                 var boxH = maskH;
                 var boxX = maskX;
-                if (boxH > boxW * 1.15 && b.t.length >= 6) {
+                if (!isFloating && boxH > boxW * 1.35 && b.t.length >= 10) {
                   var cx = maskX + maskW / 2;
-                  var desiredW = Math.min(w * 0.34, Math.max(boxW * 1.55, Math.min(126, boxH * 0.88)));
+                  var desiredW = Math.min(w * 0.34, Math.max(boxW * 1.28, boxH * 0.72));
                   boxW = Math.max(boxW, desiredW);
                   boxX = Math.max(2, Math.min(w - boxW - 2, cx - boxW / 2));
                 }
+                var isTallOval = !isFloating && boxH >= boxW * 0.85 && boxW < w * 0.36;
+                var radius = isFloating ? '10px' : (isTallOval ? '38%' : '9px');
+
                 var box = document.createElement('div');
                 box.setAttribute('lang', targetLang);
                 box.textContent = b.t;
-                var startFont = Math.max(fontFloor, Math.min(15.0, Math.sqrt((boxW * boxH) / Math.max(7, b.t.length * 1.05)) * 1.08));
-                box.style.cssText = 'position:absolute;left:' + boxX.toFixed(1) + 'px;top:' + maskY.toFixed(1) + 'px;width:' + boxW.toFixed(1) + 'px;min-height:' + boxH.toFixed(1) + 'px;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:8px;padding:2px 4px;box-sizing:border-box;font:600 ' + startFont.toFixed(1) + 'px/1.12 -apple-system,BlinkMacSystemFont,sans-serif;overflow:hidden;word-break:normal;overflow-wrap:normal;hyphens:auto;letter-spacing:-0.01em;border:0.5px solid rgba(0,0,0,0.06);';
+                var estLineH = (b.lh && b.lh > 0.005) ? (b.lh * h * 0.90) : 13.0;
+                var areaFont = Math.sqrt((boxW * boxH) / Math.max(6, b.t.length * 0.95)) * 0.96;
+                var startFont = Math.max(fontFloor, Math.min(isFloating ? 16.0 : 14.0, Math.min(areaFont, estLineH * 1.15)));
+                var extraShadow = isFloating
+                  ? 'backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);text-shadow:0 1px 2px rgba(0,0,0,0.65);box-shadow:0 2px 10px rgba(0,0,0,0.30);'
+                  : ('box-shadow:0 0 6px 2px ' + bgCol + ';');
+                var padPx = isFloating ? '4px 7px' : (isTallOval ? '4px 7px' : '2px 5px');
+                box.style.cssText = 'position:absolute;left:' + boxX.toFixed(1) + 'px;top:' + maskY.toFixed(1) + 'px;width:' + boxW.toFixed(1) + 'px;height:' + boxH.toFixed(1) + 'px;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:' + radius + ';padding:' + padPx + ';box-sizing:border-box;font:600 ' + startFont.toFixed(1) + 'px/1.06 -apple-system,BlinkMacSystemFont,sans-serif;overflow:hidden;word-break:normal;overflow-wrap:break-word;hyphens:none;-webkit-hyphens:none;letter-spacing:-0.015em;' + extraShadow;
                 layer.appendChild(box);
+
                 var curF = startFont;
                 var guard = 0;
-                while ((box.scrollHeight > boxH + 1 || box.scrollWidth > boxW + 1) && curF > fontFloor && guard < 22) {
-                  curF -= 0.5;
+                while ((box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1) && curF > fontFloor && guard < 28) {
+                  curF -= 0.45;
                   box.style.fontSize = curF.toFixed(1) + 'px';
                   guard++;
                 }
-                if (box.scrollWidth > boxW + 2) {
-                  box.style.overflowWrap = 'break-word';
-                }
-                if (box.scrollHeight > boxH + 2) {
-                  box.style.top = Math.max(2, Math.min(h - box.scrollHeight - 2, maskY - (box.scrollHeight - boxH) / 2)).toFixed(1) + 'px';
+                if (box.scrollHeight > box.clientHeight + 2) {
+                  var neededH = Math.min(h - 4, box.scrollHeight + 4);
+                  var newTop = Math.max(2, Math.min(h - neededH - 2, maskY - (neededH - boxH) / 2));
+                  box.style.height = neededH.toFixed(1) + 'px';
+                  box.style.top = newTop.toFixed(1) + 'px';
                 }
               }
               host.appendChild(layer);
@@ -1014,6 +1111,7 @@ final class ContentBlockerService {
 
           window.__doRestoreOriginal = function(userToggled) {
             window.__doTranslateActive = false;
+            window.__doTranslateLang = '';
             var saved = window.__doOrigTextNodes || [];
             for (var i = 0; i < saved.length; i++) {
               try { saved[i].node.nodeValue = saved[i].orig; } catch(e) {}
@@ -1655,19 +1753,96 @@ final class ContentBlockerService {
         """#
     }
 
-    // Safari Distraction Control style Hide Elements picker ("start" | "commit" | "cancel")
-    static func hideElementPickerScriptSource(action: String, hideLabel: String = "Скрыть") -> String {
+    // Cosmetic annoyance blocker: hides "open in app" banners, push prompts, sticky promo overlays & newsletter popups
+    static let annoyanceBlockerScriptSource: String = #"""
+    (function() {
+      if (window.__doAnnoyanceHide) return;
+      window.__doAnnoyanceHide = true;
+      var style = document.createElement('style');
+      style.textContent = `
+        [class*="smartbanner"], [id*="smartbanner"], .apple-app-banner, [class*="app-banner"],
+        [class*="open-in-app"], [id*="open-in-app"], [class*="push-prompt"], [id*="onesignal-slidedown"],
+        .onesignal-bell-container, [class*="newsletter-popup"], [class*="newsletter-modal"],
+        [class*="subscribe-overlay"], [class*="exit-intent"], [class*="sticky-footer-ad"],
+        [class*="promo-banner-fixed"], [id*="interstitial-ad"], [class*="interstitial-overlay"],
+        iframe[src*="recaptcha/api2/anchor"] + div {
+          display: none !important;
+          visibility: hidden !important;
+          pointer-events: none !important;
+        }
+      `;
+      (document.head || document.documentElement).appendChild(style);
+    })();
+    """#
+
+    // Lightweight anti-fingerprinting shield (preserves site usability while obscuring identifying entropy)
+    static let antiFingerprintingScriptSource: String = #"""
+    (function() {
+      if (window.__doAntiFP) return;
+      window.__doAntiFP = true;
+      try {
+        Object.defineProperty(navigator, 'webdriver', { get: function() { return false; }, configurable: true });
+        if (navigator.hardwareConcurrency && navigator.hardwareConcurrency > 4) {
+          Object.defineProperty(navigator, 'hardwareConcurrency', { get: function() { return 4; }, configurable: true });
+        }
+        if (navigator.deviceMemory && navigator.deviceMemory > 4) {
+          Object.defineProperty(navigator, 'deviceMemory', { get: function() { return 4; }, configurable: true });
+        }
+        if (navigator.plugins) {
+          Object.defineProperty(navigator, 'plugins', { get: function() { return []; }, configurable: true });
+        }
+        var origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+        HTMLCanvasElement.prototype.toDataURL = function() {
+          try {
+            if (this.width > 0 && this.width <= 300 && this.height > 0 && this.height <= 120) {
+              var ctx = this.getContext('2d');
+              if (ctx) {
+                var img = ctx.getImageData(0, 0, Math.min(2, this.width), 1);
+                img.data[0] = (img.data[0] ^ 1);
+                ctx.putImageData(img, 0, 0);
+              }
+            }
+          } catch(e) {}
+          return origToDataURL.apply(this, arguments);
+        };
+      } catch(e) {}
+    })();
+    """#
+
+    // Global Privacy Control (GPC) & Do Not Track signal
+    static let gpcAndDNTScriptSource: String = #"""
+    (function() {
+      if (window.__doGPCDNT) return;
+      window.__doGPCDNT = true;
+      try {
+        Object.defineProperty(navigator, 'globalPrivacyControl', { get: function() { return true; }, configurable: true });
+        Object.defineProperty(navigator, 'doNotTrack', { get: function() { return '1'; }, configurable: true });
+      } catch(e) {}
+    })();
+    """#
+
+    // Distraction Control style Hide Elements picker ("start" | "commit" | "cancel")
+    static func hideElementPickerScriptSource(action: String, hideLabel: String = "Скрыть", accentHex: String = "0A84FF") -> String {
         let safeAction: String
         switch action {
         case "start", "commit", "cancel": safeAction = action
         default: safeAction = "commit"
         }
         let safeLabel = hideLabel == "Hide" ? "Hide" : "Скрыть"
+        let cleanHex = accentHex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        let validHex = (cleanHex.count == 6 && cleanHex.range(of: "^[0-9A-Fa-f]{6}$", options: .regularExpression) != nil) ? cleanHex : "0A84FF"
+        var rgbVal: UInt64 = 0
+        Scanner(string: validHex).scanHexInt64(&rgbVal)
+        let ar = Int((rgbVal >> 16) & 0xFF)
+        let ag = Int((rgbVal >> 8) & 0xFF)
+        let ab = Int(rgbVal & 0xFF)
         return #"""
         (function() {
           var STYLE_ID = '__darkonion-hide-picker-style';
           var ACTION = "\#(safeAction)";
           var HIDE_LABEL = "\#(safeLabel)";
+          var ACCENT = "#\#(validHex)";
+          var ACCENT_RGBA = "\#(ar),\#(ag),\#(ab)";
           if (!window.__doHidePickerState) {
             window.__doHidePickerState = {
               active: false,
@@ -1789,13 +1964,13 @@ final class ContentBlockerService {
 
             var frame = document.createElement('div');
             frame.setAttribute('data-do-picker', '1');
-            frame.style.cssText = 'position:fixed;z-index:2147483645;pointer-events:none;border:2.5px solid #0A84FF;background:rgba(10,132,255,0.14);border-radius:10px;box-shadow:0 0 0 1px rgba(255,255,255,0.35) inset,0 8px 24px rgba(10,132,255,0.28);transition:all 0.16s cubic-bezier(0.22,1,0.36,1);box-sizing:border-box;';
+            frame.style.cssText = 'position:fixed;z-index:2147483645;pointer-events:none;border:2.5px solid ' + ACCENT + ';background:rgba(' + ACCENT_RGBA + ',0.15);border-radius:10px;box-shadow:0 0 0 1px rgba(255,255,255,0.35) inset,0 8px 24px rgba(' + ACCENT_RGBA + ',0.30);transition:all 0.16s cubic-bezier(0.22,1,0.36,1);box-sizing:border-box;';
 
             var btn = document.createElement('button');
             btn.type = 'button';
             btn.setAttribute('data-do-picker', '1');
             btn.textContent = HIDE_LABEL;
-            btn.style.cssText = 'position:fixed;z-index:2147483646;min-width:104px;height:38px;padding:0 18px;border:none;border-radius:999px;background:linear-gradient(180deg,#2E9CFF 0%,#0A84FF 100%);color:#FFFFFF;font:600 15px/1 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:-0.01em;box-shadow:0 8px 22px rgba(10,132,255,0.48),0 0 0 1px rgba(255,255,255,0.28) inset;cursor:pointer;-webkit-tap-highlight-color:transparent;display:flex;align-items:center;justify-content:center;';
+            btn.style.cssText = 'position:fixed;z-index:2147483646;min-width:104px;height:38px;padding:0 18px;border:none;border-radius:999px;background:' + ACCENT + ';color:#FFFFFF;font:600 15px/1 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:-0.01em;box-shadow:0 8px 22px rgba(' + ACCENT_RGBA + ',0.48),0 0 0 1px rgba(255,255,255,0.28) inset;cursor:pointer;-webkit-tap-highlight-color:transparent;display:flex;align-items:center;justify-content:center;';
             btn.addEventListener('click', function(ev) {
               ev.preventDefault();
               ev.stopPropagation();

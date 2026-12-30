@@ -859,7 +859,7 @@ struct VaultMediaTagEditorSheet: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 7)
                                 .frame(maxWidth: .infinity)
-                                .background(Capsule().fill(selected ? Color(hex: "0A84FF") : surface))
+                                .background(Capsule().fill(selected ? ThemePalette.accent : surface))
                                 .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: selected ? 0 : 0.7))
                             }
                             .buttonStyle(.plain)

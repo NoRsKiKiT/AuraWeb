@@ -70,6 +70,20 @@ final class AppSettings: ObservableObject {
     @Published var blockPopups: Bool { didSet { save(blockPopups, "blockPopups") } }
     @Published var blockWebRTC: Bool { didSet { save(blockWebRTC, "blockWebRTC") } }
     @Published var httpsOnlyClearnet: Bool { didSet { save(httpsOnlyClearnet, "httpsOnlyClearnet") } }
+    @Published var blockAnnoyances: Bool { didSet { save(blockAnnoyances, "blockAnnoyances") } }
+    @Published var blockFingerprinting: Bool { didSet { save(blockFingerprinting, "blockFingerprinting") } }
+    @Published var sendGPCAndDNT: Bool { didSet { save(sendGPCAndDNT, "sendGPCAndDNT") } }
+    @Published var blockCryptoMiners: Bool { didSet { save(blockCryptoMiners, "blockCryptoMiners") } }
+    @Published var customBlockedDomains: [String] {
+        didSet {
+            SecureCryptoBox.saveEncrypted(customBlockedDomains, forKey: "customBlockedDomains")
+        }
+    }
+    @Published var allowlistedHosts: [String] {
+        didSet {
+            SecureCryptoBox.saveEncrypted(allowlistedHosts, forKey: "allowlistedHosts")
+        }
+    }
     @Published var clearDataOnExit: Bool { didSet { save(clearDataOnExit, "clearDataOnExit") } }
     @Published var translationTarget: TranslationLanguage { didSet { save(translationTarget.rawValue, "translationTarget") } }
     @Published var randomizeUserAgent: Bool { didSet { save(randomizeUserAgent, "randomizeUserAgent") } }
@@ -95,6 +109,10 @@ final class AppSettings: ObservableObject {
     @Published var uiFontWeightLevel: Int { didSet { save(uiFontWeightLevel, "uiFontWeightLevel") } }
     @Published var uiFontScale: Double { didSet { save(uiFontScale, "uiFontScale") } }
     @Published var accentPalette: AppAccentPalette { didSet { save(accentPalette.rawValue, "accentPalette") } }
+    @Published var autoAccentFromWallpaper: Bool { didSet { save(autoAccentFromWallpaper, "autoAccentFromWallpaper") } }
+    @Published var harmonizeWallpaperTint: Bool { didSet { save(harmonizeWallpaperTint, "harmonizeWallpaperTint") } }
+    @Published var wallpaperTintStrength: Double { didSet { save(wallpaperTintStrength, "wallpaperTintStrength") } }
+    @Published var tintedSettingsIcons: Bool { didSet { save(tintedSettingsIcons, "tintedSettingsIcons") } }
     @Published var wallpaper: WallpaperOption { didSet { save(wallpaper.rawValue, "wallpaper") } }
     @Published var customWallpaperPath: String { didSet { save(customWallpaperPath, "customWallpaperPath") } }
     @Published var wallpaperOpacity: Double { didSet { save(wallpaperOpacity, "wallpaperOpacity") } }
@@ -188,6 +206,10 @@ final class AppSettings: ObservableObject {
             "blockPopups": true,
             "blockWebRTC": true,
             "httpsOnlyClearnet": false,
+            "blockAnnoyances": true,
+            "blockFingerprinting": true,
+            "sendGPCAndDNT": true,
+            "blockCryptoMiners": true,
             "clearDataOnExit": false,
             "translationTarget": TranslationLanguage.ru.rawValue,
             "ocrSourceLanguage": OCRSourceLanguage.auto.rawValue,
@@ -201,6 +223,10 @@ final class AppSettings: ObservableObject {
             "uiFontWeightLevel": 1,
             "uiFontScale": 1.0,
             "accentPalette": AppAccentPalette.titanium.rawValue,
+            "autoAccentFromWallpaper": false,
+            "harmonizeWallpaperTint": true,
+            "wallpaperTintStrength": 0.24,
+            "tintedSettingsIcons": false,
             "wallpaper": WallpaperOption.titanium.rawValue,
             "customWallpaperPath": "",
             "wallpaperOpacity": 0.92,
@@ -295,6 +321,12 @@ final class AppSettings: ObservableObject {
         blockPopups = defaults.bool(forKey: "blockPopups")
         blockWebRTC = defaults.bool(forKey: "blockWebRTC")
         httpsOnlyClearnet = defaults.bool(forKey: "httpsOnlyClearnet")
+        blockAnnoyances = defaults.bool(forKey: "blockAnnoyances")
+        blockFingerprinting = defaults.bool(forKey: "blockFingerprinting")
+        sendGPCAndDNT = defaults.bool(forKey: "sendGPCAndDNT")
+        blockCryptoMiners = defaults.bool(forKey: "blockCryptoMiners")
+        customBlockedDomains = SecureCryptoBox.loadEncrypted([String].self, forKey: "customBlockedDomains") ?? []
+        allowlistedHosts = SecureCryptoBox.loadEncrypted([String].self, forKey: "allowlistedHosts") ?? []
         clearDataOnExit = defaults.bool(forKey: "clearDataOnExit")
         translationTarget = TranslationLanguage(rawValue: defaults.string(forKey: "translationTarget") ?? "") ?? .ru
         ocrSourceLanguage = OCRSourceLanguage(rawValue: defaults.string(forKey: "ocrSourceLanguage") ?? "") ?? .auto
@@ -316,6 +348,11 @@ final class AppSettings: ObservableObject {
         let storedScale = defaults.double(forKey: "uiFontScale")
         uiFontScale = storedScale >= 0.85 && storedScale <= 1.25 ? storedScale : 1.0
         accentPalette = AppAccentPalette(rawValue: defaults.string(forKey: "accentPalette") ?? "") ?? .titanium
+        autoAccentFromWallpaper = defaults.bool(forKey: "autoAccentFromWallpaper")
+        harmonizeWallpaperTint = defaults.bool(forKey: "harmonizeWallpaperTint")
+        let storedTintStr = defaults.double(forKey: "wallpaperTintStrength")
+        wallpaperTintStrength = (storedTintStr >= 0.0 && storedTintStr <= 0.65) ? storedTintStr : 0.24
+        tintedSettingsIcons = defaults.bool(forKey: "tintedSettingsIcons")
         wallpaper = WallpaperOption(rawValue: defaults.string(forKey: "wallpaper") ?? "") ?? .titanium
         customWallpaperPath = defaults.string(forKey: "customWallpaperPath") ?? ""
         wallpaperOpacity = defaults.double(forKey: "wallpaperOpacity")
@@ -431,7 +468,62 @@ final class AppSettings: ObservableObject {
     }
 
     func effectiveAdBlockMode(for host: String?) -> AdBlockMode {
-        preference(for: host).adBlockOverride ?? adBlockMode
+        if let override = preference(for: host).adBlockOverride {
+            return override
+        }
+        if isHostAllowlisted(host) {
+            return .off
+        }
+        return adBlockMode
+    }
+
+    func selectAccentPalette(_ palette: AppAccentPalette) {
+        autoAccentFromWallpaper = false
+        accentPalette = palette
+    }
+
+    func isHostAllowlisted(_ host: String?) -> Bool {
+        guard let key = normalizedHost(host) else { return false }
+        return allowlistedHosts.contains { allowed in
+            key == allowed || key.hasSuffix("." + allowed)
+        }
+    }
+
+    func addAllowlistedHost(_ raw: String) -> Bool {
+        guard let clean = Self.cleanDomainInput(raw), !allowlistedHosts.contains(clean) else { return false }
+        allowlistedHosts.insert(clean, at: 0)
+        return true
+    }
+
+    func removeAllowlistedHost(_ host: String) {
+        allowlistedHosts.removeAll { $0 == host }
+    }
+
+    func addCustomBlockedDomain(_ raw: String) -> Bool {
+        guard let clean = Self.cleanDomainInput(raw), !customBlockedDomains.contains(clean) else { return false }
+        customBlockedDomains.insert(clean, at: 0)
+        return true
+    }
+
+    func removeCustomBlockedDomain(_ domain: String) {
+        customBlockedDomains.removeAll { $0 == domain }
+    }
+
+    private static func cleanDomainInput(_ raw: String) -> String? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !s.isEmpty else { return nil }
+        if s.contains("://"), let host = URL(string: s)?.host {
+            s = host.lowercased()
+        }
+        s = s.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+        if let slash = s.firstIndex(of: "/") {
+            s = String(s[..<slash])
+        }
+        if let colon = s.firstIndex(of: ":") {
+            s = String(s[..<colon])
+        }
+        let valid = s.range(of: "^[a-z0-9][a-z0-9.-]*\\.[a-z0-9-]{2,}$", options: .regularExpression) != nil
+        return valid ? s : nil
     }
 
     func effectiveCookieMode(for host: String?) -> CookieBannerMode {

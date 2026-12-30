@@ -46,21 +46,26 @@ struct DarkOnionApp: App {
             )
             .tint(wpTheme.activeAccent)
             .onAppear {
-                wpTheme.refresh(for: settings.wallpaper, customPath: settings.customWallpaperPath, fallbackAccent: settings.accentPalette)
+                wpTheme.refresh(for: settings.wallpaper, customPath: settings.customWallpaperPath, fallbackAccent: settings.accentPalette, useWallpaperHue: settings.autoAccentFromWallpaper)
             }
             .onChange(of: settings.wallpaper) { _, wp in
-                wpTheme.refresh(for: wp, customPath: settings.customWallpaperPath, fallbackAccent: settings.accentPalette)
+                wpTheme.refresh(for: wp, customPath: settings.customWallpaperPath, fallbackAccent: settings.accentPalette, useWallpaperHue: settings.autoAccentFromWallpaper)
             }
             .onChange(of: settings.customWallpaperPath) { _, p in
-                wpTheme.refresh(for: settings.wallpaper, customPath: p, fallbackAccent: settings.accentPalette)
+                wpTheme.refresh(for: settings.wallpaper, customPath: p, fallbackAccent: settings.accentPalette, useWallpaperHue: settings.autoAccentFromWallpaper)
             }
             .onChange(of: settings.accentPalette) { _, acc in
-                wpTheme.refresh(for: settings.wallpaper, customPath: settings.customWallpaperPath, fallbackAccent: acc)
+                wpTheme.refresh(for: settings.wallpaper, customPath: settings.customWallpaperPath, fallbackAccent: acc, useWallpaperHue: settings.autoAccentFromWallpaper)
+            }
+            .onChange(of: settings.autoAccentFromWallpaper) { _, autoHue in
+                wpTheme.refresh(for: settings.wallpaper, customPath: settings.customWallpaperPath, fallbackAccent: settings.accentPalette, useWallpaperHue: autoHue)
             }
             .task {
                 // Pre-compile both AdBlock Standard & Premium lists once on launch
                 _ = await ContentBlockerService.shared.loadRuleList(mode: .standard)
                 _ = await ContentBlockerService.shared.loadRuleList(mode: .premium)
+                _ = await ContentBlockerService.shared.loadMinerRuleList()
+                _ = await ContentBlockerService.shared.reloadUserBlocklist(domains: settings.customBlockedDomains)
 
                 // Refresh RU bridges in background if stale
                 if settings.autoUpdateBridges {
@@ -82,14 +87,15 @@ struct DarkOnionApp: App {
                 }
             }
             .onOpenURL { url in
+                guard settings.hasCompletedOnboarding else { return }
                 handleIncomingURL(url)
             }
             .onReceive(NotificationCenter.default.publisher(for: .darkOnionDeviceDidShake)) { _ in
-                if settings.panicShakeEnabled {
-                    browser.triggerPanicAction()
-                }
+                guard settings.hasCompletedOnboarding, settings.panicShakeEnabled else { return }
+                browser.triggerPanicAction()
             }
             .onChange(of: scenePhase) { _, newPhase in
+                guard settings.hasCompletedOnboarding else { return }
                 vaultAuth.handleScenePhaseChange(
                     isActive: newPhase == .active,
                     isBackground: newPhase == .background
@@ -117,6 +123,7 @@ struct DarkOnionApp: App {
     }
 
     private func handleIncomingURL(_ url: URL) {
+        guard settings.hasCompletedOnboarding else { return }
         if url.scheme?.lowercased() == "darkonion" {
             switch url.host?.lowercased() {
             case "search":

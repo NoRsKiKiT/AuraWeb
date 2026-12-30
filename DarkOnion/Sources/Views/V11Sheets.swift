@@ -179,7 +179,7 @@ struct PerSiteSettingsSheet: View {
                         store.showToast(L10n.t("Данные сайта очищены", "Site data cleared"), symbol: "sparkles", style: .success)
                     } label: {
                         Text(L10n.t("Очистить кэш и cookies этого сайта", "Clear cache & cookies for this site"))
-                            .foregroundStyle(settings.accentPalette.color)
+                            .foregroundStyle(ThemePalette.accent)
                     }.listRowBackground(rowBg)
 
                     Button(L10n.t("Сбросить настройки сайта", "Reset site overrides"), role: .destructive) {
@@ -365,7 +365,7 @@ struct VideoDownloaderSheet: View {
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
-                                    .background(Capsule().fill(settings.accentPalette.color))
+                                    .background(Capsule().fill(ThemePalette.accent))
                             }
                             .buttonStyle(LiquidPressStyle())
                         }
@@ -390,7 +390,7 @@ struct VideoDownloaderSheet: View {
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "magnifyingglass")
-                                    .foregroundStyle(settings.accentPalette.color)
+                                    .foregroundStyle(ThemePalette.accent)
                                 Text(L10n.t("Не то видео? Найти все потоки страницы", "Wrong video? Scan all page streams"))
                                     .font(ThemePalette.uiFont(13.5, weight: .medium))
                                     .foregroundStyle(ThemePalette.primaryText(highContrast: true))
@@ -418,7 +418,7 @@ struct VideoDownloaderSheet: View {
                                 manualURL = ""
                             }
                             .fontWeight(.semibold)
-                            .foregroundStyle(settings.accentPalette.color)
+                            .foregroundStyle(ThemePalette.accent)
                             .disabled(manualURL.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
                         .padding(.top, 4)

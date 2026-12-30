@@ -24,13 +24,14 @@ extension Color {
 final class WallpaperThemeEngine: ObservableObject {
     static let shared = WallpaperThemeEngine()
 
-    @Published private(set) var adaptiveAccentDark: Color = Color(hex: "0A84FF")
-    @Published private(set) var adaptiveAccentLight: Color = Color(hex: "0A84FF")
-    @Published private(set) var adaptiveDarkBg: Color = Color(hex: "0A0F18")
-    @Published private(set) var adaptiveDarkSurface: Color = Color(hex: "111A29")
-    @Published private(set) var adaptiveDarkElevated: Color = Color(hex: "1A2538")
-    @Published private(set) var adaptiveOLEDSurface: Color = Color(hex: "0C131E")
-    @Published private(set) var adaptiveOLEDElevated: Color = Color(hex: "141D2D")
+    @Published private(set) var adaptiveAccentDark: Color = Color(hex: "D1D5DB")
+    @Published private(set) var adaptiveAccentLight: Color = Color(hex: "6B7280")
+    @Published private(set) var adaptiveAccentHexDark: String = "8E8E93"
+    @Published private(set) var adaptiveDarkBg: Color = Color(hex: "0D0E12")
+    @Published private(set) var adaptiveDarkSurface: Color = Color(hex: "16181F")
+    @Published private(set) var adaptiveDarkElevated: Color = Color(hex: "20232C")
+    @Published private(set) var adaptiveOLEDSurface: Color = Color(hex: "0F1014")
+    @Published private(set) var adaptiveOLEDElevated: Color = Color(hex: "181A20")
     @Published private(set) var hasWallpaperTint: Bool = false
 
     private var lastKey: String = ""
@@ -40,6 +41,7 @@ final class WallpaperThemeEngine: ObservableObject {
         let hasTint: Bool
         let accentDark: Color
         let accentLight: Color
+        let accentHexDark: String
         let darkBg: Color
         let darkSurface: Color
         let darkElevated: Color
@@ -51,48 +53,62 @@ final class WallpaperThemeEngine: ObservableObject {
 
     var activeAccent: Color {
         if AppSettings.shared.themeMode == .light {
-            return hasWallpaperTint ? adaptiveAccentLight : AppSettings.shared.accentPalette.color
+            return adaptiveAccentLight
         }
-        return hasWallpaperTint ? adaptiveAccentDark : AppSettings.shared.accentPalette.color
+        return adaptiveAccentDark
     }
 
-    func refresh(for wallpaper: WallpaperOption, customPath: String, fallbackAccent: AppAccentPalette) {
+    var activeAccentHex: String {
+        adaptiveAccentHexDark
+    }
+
+    func refresh(
+        for wallpaper: WallpaperOption,
+        customPath: String,
+        fallbackAccent: AppAccentPalette,
+        useWallpaperHue: Bool? = nil
+    ) {
+        let sampleWallpaper = useWallpaperHue ?? AppSettings.shared.autoAccentFromWallpaper
         let key: String
-        if wallpaper == .customPhoto {
-            key = "custom:\(customPath)|fb:\(fallbackAccent.rawValue)"
+        if sampleWallpaper {
+            key = wallpaper == .customPhoto
+                ? "auto:custom:\(customPath)|fb:\(fallbackAccent.rawValue)"
+                : "auto:wp:\(wallpaper.rawValue)|fb:\(fallbackAccent.rawValue)"
         } else {
-            key = "wp:\(wallpaper.rawValue)|fb:\(fallbackAccent.rawValue)"
+            key = "manual:\(fallbackAccent.rawValue)"
         }
         guard key != lastKey else { return }
         lastKey = key
 
+        if !sampleWallpaper {
+            let derived = Self.derivePalette(from: fallbackAccent)
+            withAnimation(.easeInOut(duration: 0.28)) {
+                self.apply(derived)
+            }
+            return
+        }
+
         if wallpaper == .pureBlack {
-            applyDefault(fallback: fallbackAccent)
+            let derived = Self.derivePalette(from: fallbackAccent)
+            withAnimation(.easeInOut(duration: 0.28)) {
+                self.apply(derived)
+            }
             return
         }
         if let hit = cachedTokens[key] {
-            apply(hit)
+            withAnimation(.easeInOut(duration: 0.30)) {
+                apply(hit)
+            }
             return
         }
 
         let path = (wallpaper == .customPhoto) ? customPath : ""
         let asset = (wallpaper == .customPhoto) ? "" : wallpaper.rawValue
-        let fbHex: String = {
-            switch fallbackAccent {
-            case .titanium: return "D1D5DB"
-            case .emerald: return "34D399"
-            case .amethyst: return "A78BFA"
-            case .iceBlue: return "60A5FA"
-            case .iosBlue: return "0A84FF"
-            case .cyan: return "32ADE6"
-            case .rose: return "FF375F"
-            case .amber: return "FBBF24"
-            }
-        }()
+        let fbPalette = fallbackAccent
 
         DispatchQueue.global(qos: .userInitiated).async {
             let img: UIImage? = !path.isEmpty ? UIImage(contentsOfFile: path) : UIImage(named: asset)
-            let extracted = Self.extractPalette(from: img, fallbackHex: fbHex)
+            let extracted = Self.extractPalette(from: img, fallback: fbPalette)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.cachedTokens[key] = extracted
@@ -105,23 +121,11 @@ final class WallpaperThemeEngine: ObservableObject {
         }
     }
 
-    private func applyDefault(fallback: AppAccentPalette) {
-        withAnimation(.easeInOut(duration: 0.3)) {
-            hasWallpaperTint = false
-            adaptiveAccentDark = fallback.color
-            adaptiveAccentLight = fallback.color
-            adaptiveDarkBg = Color(hex: "0A0F18")
-            adaptiveDarkSurface = Color(hex: "111A29")
-            adaptiveDarkElevated = Color(hex: "1A2538")
-            adaptiveOLEDSurface = Color(hex: "0C131E")
-            adaptiveOLEDElevated = Color(hex: "141D2D")
-        }
-    }
-
     private func apply(_ p: ExtractedPalette) {
         hasWallpaperTint = p.hasTint
         adaptiveAccentDark = p.accentDark
         adaptiveAccentLight = p.accentLight
+        adaptiveAccentHexDark = p.accentHexDark
         adaptiveDarkBg = p.darkBg
         adaptiveDarkSurface = p.darkSurface
         adaptiveDarkElevated = p.darkElevated
@@ -129,24 +133,80 @@ final class WallpaperThemeEngine: ObservableObject {
         adaptiveOLEDElevated = p.oledElevated
     }
 
-    private nonisolated static func extractPalette(from image: UIImage?, fallbackHex: String) -> ExtractedPalette {
-        let baseDarkBg = (10.0 / 255.0, 15.0 / 255.0, 24.0 / 255.0)
-        let baseDarkSurf = (17.0 / 255.0, 26.0 / 255.0, 41.0 / 255.0)
-        let baseDarkElev = (26.0 / 255.0, 37.0 / 255.0, 56.0 / 255.0)
-        let baseOledSurf = (12.0 / 255.0, 19.0 / 255.0, 30.0 / 255.0)
-        let baseOledElev = (20.0 / 255.0, 29.0 / 255.0, 45.0 / 255.0)
+    private nonisolated static func uiColorHex(_ uic: UIColor) -> String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        uic.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "%02X%02X%02X", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
+    }
 
-        let neutral = ExtractedPalette(
-            hasTint: false,
-            accentDark: Color(hex: fallbackHex),
-            accentLight: Color(hex: fallbackHex),
-            darkBg: Color(.sRGB, red: baseDarkBg.0, green: baseDarkBg.1, blue: baseDarkBg.2, opacity: 1),
-            darkSurface: Color(.sRGB, red: baseDarkSurf.0, green: baseDarkSurf.1, blue: baseDarkSurf.2, opacity: 1),
-            darkElevated: Color(.sRGB, red: baseDarkElev.0, green: baseDarkElev.1, blue: baseDarkElev.2, opacity: 1),
-            oledSurface: Color(.sRGB, red: baseOledSurf.0, green: baseOledSurf.1, blue: baseOledSurf.2, opacity: 1),
-            oledElevated: Color(.sRGB, red: baseOledElev.0, green: baseOledElev.1, blue: baseOledElev.2, opacity: 1)
+    private nonisolated static func derivePalette(from palette: AppAccentPalette) -> ExtractedPalette {
+        let baseDarkBg = (12.0 / 255.0, 13.0 / 255.0, 16.0 / 255.0)
+        let baseDarkSurf = (21.0 / 255.0, 22.0 / 255.0, 28.0 / 255.0)
+        let baseDarkElev = (31.0 / 255.0, 33.0 / 255.0, 41.0 / 255.0)
+        let baseOledSurf = (15.0 / 255.0, 16.0 / 255.0, 20.0 / 255.0)
+        let baseOledElev = (24.0 / 255.0, 25.0 / 255.0, 31.0 / 255.0)
+
+        if palette == .titanium {
+            return ExtractedPalette(
+                hasTint: false,
+                accentDark: Color(hex: "D1D5DB"),
+                accentLight: Color(hex: "3A3A3C"),
+                accentHexDark: "8E8E93",
+                darkBg: Color(.sRGB, red: baseDarkBg.0, green: baseDarkBg.1, blue: baseDarkBg.2, opacity: 1),
+                darkSurface: Color(.sRGB, red: baseDarkSurf.0, green: baseDarkSurf.1, blue: baseDarkSurf.2, opacity: 1),
+                darkElevated: Color(.sRGB, red: baseDarkElev.0, green: baseDarkElev.1, blue: baseDarkElev.2, opacity: 1),
+                oledSurface: Color(.sRGB, red: baseOledSurf.0, green: baseOledSurf.1, blue: baseOledSurf.2, opacity: 1),
+                oledElevated: Color(.sRGB, red: baseOledElev.0, green: baseOledElev.1, blue: baseOledElev.2, opacity: 1)
+            )
+        }
+
+        let hexStr = palette.hex
+        var int: UInt64 = 0
+        Scanner(string: hexStr).scanHexInt64(&int)
+        let r = CGFloat((int >> 16) & 0xFF) / 255.0
+        let g = CGFloat((int >> 8) & 0xFF) / 255.0
+        let b = CGFloat(int & 0xFF) / 255.0
+        let baseUIC = UIColor(red: r, green: g, blue: b, alpha: 1.0)
+        var hue: CGFloat = 0, sat: CGFloat = 0, bri: CGFloat = 0, alpha: CGFloat = 0
+        baseUIC.getHue(&hue, saturation: &sat, brightness: &bri, alpha: &alpha)
+
+        let darkAccentUIC = baseUIC
+        let lightAccentUIC = UIColor(hue: hue, saturation: min(0.95, max(0.65, sat)), brightness: min(0.76, bri * 0.85), alpha: 1.0)
+        let tintUIC = UIColor(hue: hue, saturation: min(0.62, max(0.32, sat * 0.75)), brightness: 0.22, alpha: 1.0)
+        var tr: CGFloat = 0, tg: CGFloat = 0, tb: CGFloat = 0
+        tintUIC.getRed(&tr, green: &tg, blue: &tb, alpha: &alpha)
+
+        func blend(_ base: (Double, Double, Double), _ amount: Double) -> Color {
+            Color(
+                .sRGB,
+                red: min(1, base.0 * (1 - amount) + Double(tr) * amount),
+                green: min(1, base.1 * (1 - amount) + Double(tg) * amount),
+                blue: min(1, base.2 * (1 - amount) + Double(tb) * amount),
+                opacity: 1
+            )
+        }
+
+        return ExtractedPalette(
+            hasTint: true,
+            accentDark: Color(uiColor: darkAccentUIC),
+            accentLight: Color(uiColor: lightAccentUIC),
+            accentHexDark: hexStr,
+            darkBg: blend(baseDarkBg, 0.26),
+            darkSurface: blend(baseDarkSurf, 0.22),
+            darkElevated: blend(baseDarkElev, 0.20),
+            oledSurface: blend(baseOledSurf, 0.18),
+            oledElevated: blend(baseOledElev, 0.18)
         )
+    }
 
+    private nonisolated static func extractPalette(from image: UIImage?, fallback: AppAccentPalette) -> ExtractedPalette {
+        let baseDarkBg = (12.0 / 255.0, 13.0 / 255.0, 16.0 / 255.0)
+        let baseDarkSurf = (21.0 / 255.0, 22.0 / 255.0, 28.0 / 255.0)
+        let baseDarkElev = (31.0 / 255.0, 33.0 / 255.0, 41.0 / 255.0)
+        let baseOledSurf = (15.0 / 255.0, 16.0 / 255.0, 20.0 / 255.0)
+        let baseOledElev = (24.0 / 255.0, 25.0 / 255.0, 31.0 / 255.0)
+
+        let neutral = derivePalette(from: fallback)
         guard let cg = image?.cgImage else { return neutral }
         let side = 24
         var raw = [UInt8](repeating: 0, count: side * side * 4)
@@ -175,7 +235,6 @@ final class WallpaperThemeEngine: ObservableObject {
             let minC = min(r, g, b)
             let delta = maxC - minC
             let sat = maxC > 0 ? delta / maxC : 0
-            // Ignore grays, pure blacks, and blown-out highlights
             guard sat > 0.16, maxC > 0.14, maxC < 0.96 else { continue }
             var hue = 0.0
             if maxC == r { hue = ((g - b) / delta).truncatingRemainder(dividingBy: 6) }
@@ -193,7 +252,6 @@ final class WallpaperThemeEngine: ObservableObject {
         let totalPixels = Double(side * side)
         guard weight > totalPixels * 0.025 else { return neutral }
         let vectorLen = hypot(sumCos, sumSin) / weight
-        // Must have a coherent dominant color direction
         guard vectorLen >= 0.30 else { return neutral }
 
         var avgHue = atan2(sumSin, sumCos) / (2.0 * Double.pi)
@@ -202,7 +260,7 @@ final class WallpaperThemeEngine: ObservableObject {
 
         let darkAccentUIC = UIColor(hue: avgHue, saturation: min(0.84, max(0.56, avgSat * 1.15)), brightness: 0.95, alpha: 1.0)
         let lightAccentUIC = UIColor(hue: avgHue, saturation: min(0.88, max(0.64, avgSat * 1.25)), brightness: 0.72, alpha: 1.0)
-        let tintUIC = UIColor(hue: avgHue, saturation: min(0.70, max(0.38, avgSat)), brightness: 0.24, alpha: 1.0)
+        let tintUIC = UIColor(hue: avgHue, saturation: min(0.68, max(0.36, avgSat)), brightness: 0.24, alpha: 1.0)
 
         var tr: CGFloat = 0, tg: CGFloat = 0, tb: CGFloat = 0, ta: CGFloat = 0
         tintUIC.getRed(&tr, green: &tg, blue: &tb, alpha: &ta)
@@ -221,6 +279,7 @@ final class WallpaperThemeEngine: ObservableObject {
             hasTint: true,
             accentDark: Color(uiColor: darkAccentUIC),
             accentLight: Color(uiColor: lightAccentUIC),
+            accentHexDark: uiColorHex(darkAccentUIC),
             darkBg: blend(baseDarkBg, 0.28),
             darkSurface: blend(baseDarkSurf, 0.24),
             darkElevated: blend(baseDarkElev, 0.22),
@@ -510,14 +569,14 @@ struct LiquidGlassBackground<S: InsettableShape>: View {
 
     var body: some View {
         let light = colorScheme == .light
-        let tintAccent = wpTheme.hasWallpaperTint ? (light ? wpTheme.adaptiveAccentLight : wpTheme.adaptiveAccentDark) : .white
+        let tintAccent = wpTheme.hasWallpaperTint ? (light ? wpTheme.adaptiveAccentLight : wpTheme.adaptiveAccentDark) : (light ? Color(hex: "1C1C1E") : .white)
         if #available(iOS 26.0, *) {
             let fillColor: Color = light
                 ? Color.white.opacity(max(0.30, tintOpacity * 0.60))
                 : wpTheme.adaptiveOLEDSurface.opacity(max(0.28, tintOpacity * 0.62))
             let tintColor: Color = light
-                ? tintAccent.opacity(interactive ? 0.12 : 0.06)
-                : tintAccent.opacity(interactive ? 0.10 : 0.05)
+                ? tintAccent.opacity(interactive ? 0.14 : 0.07)
+                : tintAccent.opacity(interactive ? 0.12 : 0.06)
             let baseGlass: Glass = interactive ? .regular.tint(tintColor).interactive() : .regular.tint(tintColor)
             shape
                 .fill(fillColor)
@@ -538,8 +597,8 @@ struct LiquidGlassBackground<S: InsettableShape>: View {
 
     private func specularBorder(light: Bool, accent: Color) -> some View {
         let colors: [Color] = light
-            ? [Color.white.opacity(0.88), accent.opacity(0.14), Color.white.opacity(0.45)]
-            : [accent.opacity(0.34 * specularStrength), Color.white.opacity(0.06), accent.opacity(0.18 * specularStrength)]
+            ? [Color.white.opacity(0.88), accent.opacity(wpTheme.hasWallpaperTint ? 0.24 : 0.14), Color.white.opacity(0.45)]
+            : [accent.opacity((wpTheme.hasWallpaperTint ? 0.44 : 0.30) * specularStrength), Color.white.opacity(0.06), accent.opacity((wpTheme.hasWallpaperTint ? 0.24 : 0.16) * specularStrength)]
         return shape.strokeBorder(
             LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
             lineWidth: 0.78
@@ -553,16 +612,20 @@ struct TelegramSquircleIcon: View {
     let symbol: String
     let colors: [Color]
     var size: CGFloat = 29
+    var preserveOriginalColor: Bool = false
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
 
     var body: some View {
         let corner = size * 0.23
-        let base = colors.first ?? Color(hex: "007AFF")
-        let end = colors.count > 1 ? colors[1] : base
+        let useAccentTint = settings.tintedSettingsIcons && !preserveOriginalColor && wpTheme.hasWallpaperTint
+        let base = useAccentTint ? wpTheme.activeAccent : (colors.first ?? wpTheme.activeAccent)
+        let end = useAccentTint ? wpTheme.activeAccent.opacity(0.76) : (colors.count > 1 ? colors[1] : base)
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
 
         ZStack {
-            if colors.count > 1 {
+            if useAccentTint || colors.count > 1 {
                 shape.fill(
                     LinearGradient(
                         colors: [base, end],
@@ -580,7 +643,7 @@ struct TelegramSquircleIcon: View {
         .frame(width: size, height: size)
         .clipShape(shape)
         .overlay(
-            shape.strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.10 : 0.0), lineWidth: 0.5)
+            shape.strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.12 : 0.0), lineWidth: 0.5)
         )
     }
 }
@@ -905,9 +968,11 @@ struct LatencySparkline: View {
 struct WallpaperBackdrop: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject private var wpCache = WallpaperImageCache.shared
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
 
     var body: some View {
         let isLight = settings.themeMode == .light
+        let harmonyStrength = settings.harmonizeWallpaperTint && wpTheme.hasWallpaperTint ? settings.wallpaperTintStrength : 0.0
         GeometryReader { proxy in
             ZStack {
                 ThemePalette.background(mode: settings.themeMode)
@@ -920,7 +985,18 @@ struct WallpaperBackdrop: View {
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .opacity(settings.wallpaperOpacity)
                         .clipped()
-                    Color(isLight ? .white : .black).opacity(isLight ? 0.25 : 0.42)
+                    if harmonyStrength > 0.01 {
+                        wpTheme.activeAccent
+                            .opacity(harmonyStrength * (isLight ? 0.42 : 0.65))
+                            .blendMode(.color)
+                        RadialGradient(
+                            colors: [wpTheme.activeAccent.opacity(harmonyStrength * (isLight ? 0.25 : 0.45)), .clear],
+                            center: .top,
+                            startRadius: 20,
+                            endRadius: max(proxy.size.width, proxy.size.height) * 0.85
+                        )
+                    }
+                    Color(isLight ? .white : .black).opacity(isLight ? 0.24 : 0.42)
                 } else if settings.wallpaper != .pureBlack {
                     Group {
                         if settings.wallpaperBlur >= 0.5,
@@ -934,12 +1010,30 @@ struct WallpaperBackdrop: View {
                     .frame(width: proxy.size.width, height: proxy.size.height)
                     .opacity(settings.wallpaperOpacity)
                     .clipped()
+                    if harmonyStrength > 0.01 {
+                        wpTheme.activeAccent
+                            .opacity(harmonyStrength * (isLight ? 0.40 : 0.72))
+                            .blendMode(.color)
+                        RadialGradient(
+                            colors: [wpTheme.activeAccent.opacity(harmonyStrength * (isLight ? 0.24 : 0.48)), .clear],
+                            center: UnitPoint(x: 0.5, y: 0.18),
+                            startRadius: 16,
+                            endRadius: max(proxy.size.width, proxy.size.height) * 0.88
+                        )
+                    }
                     LinearGradient(
                         colors: isLight
-                            ? [Color.white.opacity(0.25), Color.clear, Color.white.opacity(0.32)]
-                            : [Color.black.opacity(0.34), Color.black.opacity(0.16), Color.black.opacity(0.45)],
+                            ? [Color.white.opacity(0.24), Color.clear, Color.white.opacity(0.30)]
+                            : [Color.black.opacity(0.32), Color.black.opacity(0.14), Color.black.opacity(0.46)],
                         startPoint: .top,
                         endPoint: .bottom
+                    )
+                } else if harmonyStrength > 0.01 {
+                    RadialGradient(
+                        colors: [wpTheme.activeAccent.opacity(harmonyStrength * (isLight ? 0.22 : 0.40)), .clear],
+                        center: UnitPoint(x: 0.5, y: 0.14),
+                        startRadius: 10,
+                        endRadius: max(proxy.size.width, proxy.size.height) * 0.8
                     )
                 }
             }

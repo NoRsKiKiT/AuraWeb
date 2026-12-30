@@ -47,7 +47,7 @@ struct SettingsView: View {
     }
 
     private enum SettingsRoute: Hashable {
-        case general, privacy, passwords, mediaVault, personalization, downloads, history, archive, about
+        case general, favorites, privacy, passwords, mediaVault, personalization, downloads, history, archive, about
     }
 
     var body: some View {
@@ -69,8 +69,15 @@ struct SettingsView: View {
                     }
                     .listRowBackground(rowBg)
 
+                    NavigationLink(value: SettingsRoute.favorites) {
+                        compactRow("star.fill", Color(hex: "FF9500"),
+                                   L10n.t("Избранные", "Favorites"),
+                                   "\(browser.favorites.count)", showChevron: false)
+                    }
+                    .listRowBackground(rowBg)
+
                     HStack(spacing: 12) {
-                        iosIcon("magnifyingglass", Color(hex: "007AFF"))
+                        iosIcon("magnifyingglass", accent)
                         Text(L10n.t("Поисковик", "Search"))
                             .font(ThemePalette.uiFont(15.5, weight: .regular))
                             .foregroundStyle(textPrimary)
@@ -139,6 +146,7 @@ struct SettingsView: View {
                         iosIcon("bolt.fill", Color(hex: "34C759"))
                         Toggle(L10n.t("Автоподключение Tor", "Auto-connect Tor"), isOn: $settings.autoConnectTor)
                             .font(ThemePalette.uiFont(15.5))
+                            .tint(accent)
                     }
                     .listRowBackground(rowBg)
                 }
@@ -146,7 +154,7 @@ struct SettingsView: View {
                 // 2. Privacy & Security (Private Folder goes DIRECTLY to Face ID -> Local Media Storage!)
                 Section {
                     NavigationLink(value: SettingsRoute.privacy) {
-                        compactRow("hand.raised.fill", Color(hex: "007AFF"),
+                        compactRow("hand.raised.fill", accent,
                                    L10n.t("Конфиденциальность", "Privacy & Security"),
                                    settings.adBlockMode == .off ? L10n.t("Выкл", "Off") : settings.adBlockMode.title, showChevron: false)
                     }
@@ -174,7 +182,7 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
 
                     NavigationLink(value: SettingsRoute.downloads) {
-                        compactRow("arrow.down.circle.fill", Color(hex: "007AFF"),
+                        compactRow("arrow.down.circle.fill", accent,
                                    L10n.t("Загрузки", "Downloads"), nil, showChevron: false)
                     }
                     .listRowBackground(rowBg)
@@ -226,6 +234,7 @@ struct SettingsView: View {
             .navigationDestination(for: SettingsRoute.self) { route in
                 switch route {
                 case .general: generalSettingsSubmenu
+                case .favorites: FavoritesSettingsView(store: browser, settings: settings)
                 case .privacy: PrivacySettingsView(settings: settings, browser: browser)
                 case .passwords: PasswordManagerView(settings: settings, isEmbedded: true)
                 case .mediaVault: VaultMediaStorageView(mediaStore: VaultMediaStore.shared, settings: settings)
@@ -283,7 +292,7 @@ struct SettingsView: View {
         let totalBlocked = settings.totalBlockedTrackers + settings.totalBlockedRedirects
         let selectedBridges = bridgeStore.bridges.filter(\.isSelected).count
         let bestPing = bridgeStore.bridges.compactMap { $0.lastStatus == .online ? $0.latencyMs : nil }.min()
-        let glowColor = tor.phase.isConnected ? Color(hex: "34C759") : (tor.isExternalVPNActive ? accent : settings.accentPalette.color)
+        let glowColor = tor.phase.isConnected ? Color(hex: "34C759") : accent
 
         return VStack(spacing: 14) {
             // Top Identity Row
@@ -349,7 +358,7 @@ struct SettingsView: View {
                     symbol: tor.phase.isConnected ? "checkmark.shield.fill" : "shield.lefthalf.filled",
                     title: "Tor",
                     subtitle: torStatusBadgeText,
-                    accent: tor.phase.isConnected ? Color(hex: "34C759") : (tor.isExternalVPNActive ? accent : Color(hex: "8E8E93"))
+                    accent: tor.phase.isConnected ? Color(hex: "34C759") : accent
                 ) {
                     Haptics.light()
                     showTorModal = true
@@ -358,7 +367,7 @@ struct SettingsView: View {
                     symbol: "antenna.radiowaves.left.and.right",
                     title: L10n.t("Мосты", "Bridges"),
                     subtitle: bestPing != nil ? "\(selectedBridges)/\(bridgeStore.bridges.count) • \(bestPing!)мс" : "\(selectedBridges)/\(bridgeStore.bridges.count)",
-                    accent: Color(hex: "30B0C7")
+                    accent: accent
                 ) {
                     Haptics.light()
                     showBridgesModal = true
@@ -664,8 +673,8 @@ struct SettingsView: View {
 
             Section(L10n.t("О ПРОЕКТЕ", "ABOUT")) {
                 Text(L10n.t(
-                    "Личный браузер для iPhone с Tor, блокировкой рекламы и удобными вкладками. Сделал Костя.",
-                    "Personal iPhone browser with built-in Tor, ad blocking, and clean tabs. Made by Kostya."
+                    "Личный браузер для iPhone с Tor, блокировкой рекламы Aura Block и удобными вкладками.",
+                    "Personal iPhone browser with built-in Tor, Aura Block ad protection, and clean tabs."
                 ))
                 .font(ThemePalette.uiFont(14.5))
                 .foregroundStyle(textPrimary)
@@ -675,7 +684,6 @@ struct SettingsView: View {
             }
 
             Section(L10n.t("СБОРКА И ДВИЖОК", "BUILD & ENGINE")) {
-                aboutInfoRow(L10n.t("Разработчик", "Developer"), L10n.t("Костя (студент)", "Kostya (student)"))
                 aboutInfoRow(L10n.t("Версия", "Version"), "V 1.0")
                 aboutInfoRow(L10n.t("Сборка", "Commit"), shortCommit)
                 aboutInfoRow(L10n.t("Движок", "Engine"), "WKWebView (WebKit)")
@@ -849,35 +857,41 @@ private struct DiagnosticsView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 12) {
-                // 2x2 Live Telemetry Grid
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    diagTile(
+                // 4 Wide Rectangular Live Telemetry Cards
+                VStack(spacing: 10) {
+                    diagRectCard(
                         symbol: tor.phase.isConnected ? "checkmark.shield.fill" : "shield.lefthalf.filled",
                         title: "Tor",
+                        sub: tor.phase.isConnected ? tor.activeTransportLabel : L10n.t("Сеть не подключена", "Disconnected"),
                         value: tor.phase.isConnected ? (tor.currentLatencyMs > 0 ? TorManager.formatLatency(tor.currentLatencyMs) : L10n.t("Онлайн", "Online")) : "OFF",
-                        sub: tor.activeTransportLabel,
+                        badge: tor.phase.isConnected ? L10n.t("АКТИВЕН", "ON") : "OFF",
                         tint: tor.phase.isConnected ? Color(hex: "34C759") : accent
                     )
-                    diagTile(
+                    diagRectCard(
                         symbol: tor.isExternalVPNActive ? "network.badge.shield.half.filled" : "wifi",
-                        title: L10n.t("Сеть / VPN", "Network / VPN"),
+                        title: L10n.t("Сеть и VPN", "Network & VPN"),
+                        sub: tor.isExternalVPNActive
+                            ? (tor.detectedVPNInterface.isEmpty ? L10n.t("Туннель активен", "Tunnel active") : tor.detectedVPNInterface)
+                            : L10n.t("Прямое подключение", "Direct connection"),
                         value: tor.isExternalVPNActive ? "VPN" : tor.currentNetworkKind.title,
-                        sub: tor.isExternalVPNActive ? (tor.detectedVPNInterface.isEmpty ? L10n.t("Активен", "Active") : tor.detectedVPNInterface) : L10n.t("Прямое", "Direct"),
-                        tint: tor.isExternalVPNActive ? accent : Color(hex: "30B0C7")
+                        badge: tor.isExternalVPNActive ? L10n.t("VPN", "VPN") : L10n.t("ПРЯМОЕ", "DIRECT"),
+                        tint: tor.isExternalVPNActive ? Color(hex: "34C759") : accent
                     )
-                    diagTile(
+                    diagRectCard(
                         symbol: "hand.raised.shield.fill",
                         title: "Aura Block",
+                        sub: L10n.t("Режим: \(settings.adBlockMode.title) • Правил: \(ContentBlockerService.totalBuiltInDomains + settings.customBlockedDomains.count)", "Mode: \(settings.adBlockMode.title) • Rules: \(ContentBlockerService.totalBuiltInDomains + settings.customBlockedDomains.count)"),
                         value: "\(totalBlocked)",
-                        sub: settings.adBlockMode.title,
+                        badge: settings.adBlockMode == .off ? "OFF" : "PRO",
                         tint: settings.adBlockMode == .off ? Color(hex: "8E8E93") : Color(hex: "34C759")
                     )
-                    diagTile(
+                    diagRectCard(
                         symbol: "antenna.radiowaves.left.and.right",
-                        title: L10n.t("Мосты", "Bridges"),
+                        title: L10n.t("Мосты Tor", "Tor Bridges"),
+                        sub: L10n.t("Онлайн: \(bridgeStore.bridges.filter { $0.lastStatus == .online }.count) • Своих: \(bridgeStore.bridges.filter(\.isCustom).count)", "Online: \(bridgeStore.bridges.filter { $0.lastStatus == .online }.count) • Custom: \(bridgeStore.bridges.filter(\.isCustom).count)"),
                         value: "\(selectedBridges)/\(bridgeStore.bridges.count)",
-                        sub: L10n.t("Онлайн: \(bridgeStore.bridges.filter { $0.lastStatus == .online }.count)", "Online: \(bridgeStore.bridges.filter { $0.lastStatus == .online }.count)"),
-                        tint: Color(hex: "30B0C7")
+                        badge: L10n.t("ВЫБРАНО", "ACTIVE"),
+                        tint: accent
                     )
                 }
 
@@ -994,40 +1008,52 @@ private struct DiagnosticsView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func diagTile(symbol: String, title: String, value: String, sub: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(tint.opacity(isLight ? 0.14 : 0.22))
-                        .frame(width: 30, height: 30)
-                    Image(systemName: symbol)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(tint)
-                }
-                Spacer()
+    private func diagRectCard(symbol: String, title: String, sub: String, value: String, badge: String, tint: Color) -> some View {
+        HStack(spacing: 13) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(tint.opacity(isLight ? 0.14 : 0.22))
+                    .frame(width: 42, height: 42)
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(tint)
             }
-            Text(value)
-                .font(.system(size: 20, weight: .bold, design: .rounded))
-                .foregroundStyle(textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(ThemePalette.uiFont(12, weight: .semibold))
-                    .foregroundStyle(textPrimary.opacity(0.86))
+
+            VStack(alignment: .leading, spacing: 2.5) {
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(ThemePalette.uiFont(15, weight: .semibold))
+                        .foregroundStyle(textPrimary)
+                        .lineLimit(1)
+                    Text(badge)
+                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(tint.opacity(isLight ? 0.12 : 0.18)))
+                }
                 Text(sub)
-                    .font(ThemePalette.uiFont(10.5))
+                    .font(ThemePalette.uiFont(12))
                     .foregroundStyle(textSecondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.84)
             }
+
+            Spacer(minLength: 8)
+
+            Text(value)
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundStyle(textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
-        .padding(12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(cardBg)
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(tint.opacity(0.24), lineWidth: 0.8))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(tint.opacity(0.24), lineWidth: 0.85))
         )
     }
 
@@ -1359,7 +1385,7 @@ private struct ArchiveSettingsRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            TelegramSquircleIcon(symbol: "tray.full.fill", colors: [Color(hex: "30B0C7")], size: 28)
+            TelegramSquircleIcon(symbol: "tray.full.fill", colors: [ThemePalette.accent], size: 28)
             Text(L10n.t("Оффлайн-архив", "Offline Archive"))
                 .font(ThemePalette.uiFont(15.5, weight: .regular))
                 .foregroundStyle(textPrimary)
@@ -1418,7 +1444,7 @@ private struct UpdatesHeroActionCard: View {
 
     var body: some View {
         let badge = updateChecker.hasUpdateBadge
-        let accent = badge ? Color(hex: "34C759") : Color(hex: "5856D6")
+        let accent = badge ? Color(hex: "34C759") : ThemePalette.accent
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
@@ -1487,6 +1513,136 @@ private struct OfflineTranslationPackRow: View {
         .listRowBackground(rowBg)
         .task {
             await appleTranslation.refreshPackStatus(source: "en", target: targetLangCode)
+        }
+    }
+}
+
+// MARK: - Favorites Settings Manager (Add, Edit, Reorder, Delete, Grid)
+
+private struct FavoritesSettingsView: View {
+    @ObservedObject var store: BrowserStore
+    @ObservedObject var settings: AppSettings
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
+    @State private var showResetConfirm = false
+
+    private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
+    private var rowBg: Color { ThemePalette.surface(mode: settings.themeMode) }
+    private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
+    private var textSecondary: Color { ThemePalette.secondaryText(highContrast: settings.highContrastText) }
+    private var accent: Color { wpTheme.activeAccent }
+
+    var body: some View {
+        List {
+            Section(L10n.t("ВИД НА ГЛАВНОЙ", "HOME LAYOUT")) {
+                Picker(L10n.t("Колонок в ряд", "Columns"), selection: $settings.favoriteColumns) {
+                    Text("3").tag(3)
+                    Text("4").tag(4)
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(rowBg)
+
+                Toggle(L10n.t("Подписи под иконками", "Show icon labels"), isOn: $settings.showFavoriteLabels)
+                    .font(ThemePalette.uiFont(15))
+                    .tint(accent)
+                    .listRowBackground(rowBg)
+
+                Toggle(L10n.t("Кнопка «+ Добавить»", "Show Add button"), isOn: $settings.showAddFavoriteTile)
+                    .font(ThemePalette.uiFont(15))
+                    .tint(accent)
+                    .listRowBackground(rowBg)
+            }
+
+            Section {
+                if store.favorites.isEmpty {
+                    Text(L10n.t("Список избранного пуст.", "No favorites yet."))
+                        .foregroundStyle(textSecondary)
+                        .listRowBackground(rowBg)
+                } else {
+                    ForEach(store.favorites) { fav in
+                        Button {
+                            Haptics.selection()
+                            store.editingFavorite = fav
+                            store.showAddFavoriteSheet = true
+                        } label: {
+                            HStack(spacing: 12) {
+                                FavoriteBrandIcon(item: fav, size: 34, iconShape: settings.favoriteIconShape)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(fav.title)
+                                        .font(ThemePalette.uiFont(15, weight: .semibold))
+                                        .foregroundStyle(textPrimary)
+                                        .lineLimit(1)
+                                    Text(fav.urlString)
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(textSecondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                Spacer()
+                                Image(systemName: "pencil")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(textSecondary.opacity(0.65))
+                            }
+                        }
+                        .listRowBackground(rowBg)
+                        .swipeActions(edge: .trailing) {
+                            Button(L10n.t("Удалить", "Delete"), role: .destructive) {
+                                store.deleteFavorite(fav)
+                            }
+                        }
+                    }
+                    .onMove { offsets, destination in
+                        store.moveFavorite(fromOffsets: offsets, toOffset: destination)
+                        Haptics.selection()
+                    }
+                }
+            } header: {
+                Text(L10n.t("САЙТЫ (\(store.favorites.count))", "SITES (\(store.favorites.count))"))
+            } footer: {
+                Text(L10n.t("Нажмите «Править» сверху, чтобы менять порядок перетаскиванием.", "Tap Edit to drag and reorder favorites."))
+            }
+
+            Section {
+                Button {
+                    Haptics.light()
+                    store.editingFavorite = nil
+                    store.showAddFavoriteSheet = true
+                } label: {
+                    Label(L10n.t("Добавить сайт", "Add Site"), systemImage: "plus.circle.fill")
+                        .font(ThemePalette.uiFont(15, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
+                .listRowBackground(rowBg)
+
+                Button(role: .destructive) {
+                    showResetConfirm = true
+                } label: {
+                    Label(L10n.t("Сбросить к стандартным", "Restore Defaults"), systemImage: "arrow.counterclockwise")
+                }
+                .listRowBackground(rowBg)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(.compact)
+        .scrollContentBackground(.hidden)
+        .background(bg.ignoresSafeArea())
+        .navigationTitle(L10n.t("Избранные", "Favorites"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                EditButton()
+                    .foregroundStyle(accent)
+            }
+        }
+        .confirmationDialog(
+            L10n.t("Сбросить список избранного?", "Restore default favorites?"),
+            isPresented: $showResetConfirm,
+            titleVisibility: .visible
+        ) {
+            Button(L10n.t("Сбросить", "Restore"), role: .destructive) {
+                store.resetDefaultFavorites()
+                Haptics.success()
+            }
+            Button(L10n.t("Отмена", "Cancel"), role: .cancel) {}
         }
     }
 }

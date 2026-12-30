@@ -126,6 +126,15 @@ struct WebViewContainer: UIViewRepresentable {
         if effectiveCookie != .off {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.cookieBannerScriptSource(mode: effectiveCookie), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+        if settings.blockAnnoyances && effectiveAdBlock != .off {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.annoyanceBlockerScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        if settings.blockFingerprinting {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.antiFingerprintingScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
+        if settings.sendGPCAndDNT {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.gpcAndDNTScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
         if settings.videoHUDEnabled {
             ucc.addUserScript(WKUserScript(source: ContentBlockerService.videoEnhancerScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
@@ -138,6 +147,29 @@ struct WebViewContainer: UIViewRepresentable {
             } else {
                 Task { @MainActor in
                     if let list = await ContentBlockerService.shared.loadRuleList(mode: effectiveAdBlock) {
+                        ucc.add(list)
+                    }
+                }
+            }
+            if !settings.customBlockedDomains.isEmpty {
+                if let userList = ContentBlockerService.shared.cachedUserBlocklist() {
+                    ucc.add(userList)
+                } else {
+                    let domains = settings.customBlockedDomains
+                    Task { @MainActor in
+                        if let list = await ContentBlockerService.shared.reloadUserBlocklist(domains: domains) {
+                            ucc.add(list)
+                        }
+                    }
+                }
+            }
+        }
+        if settings.blockCryptoMiners {
+            if let miners = ContentBlockerService.shared.cachedMinerRuleList() {
+                ucc.add(miners)
+            } else {
+                Task { @MainActor in
+                    if let list = await ContentBlockerService.shared.loadMinerRuleList() {
                         ucc.add(list)
                     }
                 }
@@ -359,17 +391,42 @@ struct WebViewContainer: UIViewRepresentable {
             store.translatePageCommand = { [weak webView, weak self] lang in
                 guard let webView else { return }
                 let useAcc = self?.parent.settings.ocrQualityAccurate ?? AppSettings.shared.ocrQualityAccurate
+                self?.parent.store.activeTranslatedLanguage = lang
                 webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: useAcc), completionHandler: nil)
+            }
+            store.detectPageLanguageCommand = { [weak webView] completion in
+                guard let webView else { completion("en"); return }
+                let probeJS = "(function(){ var h=(document.documentElement.lang||'').toLowerCase(); var t=((document.body&&document.body.innerText)||'').replace(/\\s+/g,' ').slice(0,420); return JSON.stringify({h:h,t:t}); })();"
+                webView.evaluateJavaScript(probeJS) { res, _ in
+                    var detected = "en"
+                    if let raw = res as? String,
+                       let data = raw.data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String] {
+                        let htmlLang = (obj["h"] ?? "").prefix(2).lowercased()
+                        let sample = obj["t"] ?? ""
+                        if sample.count >= 16 {
+                            let nl = AppleTranslationBridge.detectDominantLanguage(in: [sample])
+                            detected = nl.isEmpty ? (htmlLang.isEmpty ? "en" : String(htmlLang)) : nl
+                        } else if !htmlLang.isEmpty {
+                            detected = String(htmlLang)
+                        }
+                    }
+                    Task { @MainActor in
+                        completion(detected)
+                    }
+                }
             }
             store.setHideElementModeCommand = { [weak webView] enabled in
                 let action = enabled ? "start" : "commit"
                 let label = L10n.t("Скрыть", "Hide")
-                webView?.evaluateJavaScript(ContentBlockerService.hideElementPickerScriptSource(action: action, hideLabel: label), completionHandler: nil)
+                let hex = WallpaperThemeEngine.shared.activeAccentHex
+                webView?.evaluateJavaScript(ContentBlockerService.hideElementPickerScriptSource(action: action, hideLabel: label, accentHex: hex), completionHandler: nil)
             }
             store.finishHideElementsCommand = { [weak webView] commit in
                 let action = commit ? "commit" : "cancel"
                 let label = L10n.t("Скрыть", "Hide")
-                webView?.evaluateJavaScript(ContentBlockerService.hideElementPickerScriptSource(action: action, hideLabel: label), completionHandler: nil)
+                let hex = WallpaperThemeEngine.shared.activeAccentHex
+                webView?.evaluateJavaScript(ContentBlockerService.hideElementPickerScriptSource(action: action, hideLabel: label, accentHex: hex), completionHandler: nil)
             }
             store.fillLoginCommand = { [weak webView] user, pass in
                 guard let webView,
@@ -804,7 +861,8 @@ struct WebViewContainer: UIViewRepresentable {
                                 "lc": b.lineCount,
                                 "t": t,
                                 "bg": b.bgHex,
-                                "fg": b.fgHex
+                                "fg": b.fgHex,
+                                "fl": b.isFloatingText
                             ])
                         }
                         guard !payload.isEmpty,
@@ -1097,7 +1155,7 @@ struct WebViewContainer: UIViewRepresentable {
             let fg = isLight ? "#111114" : "#F5F5F7"
             let muted = isLight ? "#6E6E73" : "#98989D"
             let border = isLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.10)"
-            let accent = parent.tor.phase.isConnected ? "#7C5CFF" : "#0A84FF"
+            let accent = "#\(WallpaperThemeEngine.shared.activeAccentHex)"
 
             let esc: (String) -> String = { s in
                 s.replacingOccurrences(of: "&", with: "&amp;")

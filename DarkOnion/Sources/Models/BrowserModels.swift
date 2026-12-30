@@ -780,41 +780,71 @@ enum WallpaperOption: String, CaseIterable, Codable, Identifiable {
         case .pureBlack: return "#000000 / #F5F5F7"
         }
     }
+    var category: WallpaperCategory {
+        switch self {
+        case .silverMist: return .light
+        case .abyss, .prismDark, .deepEmerald, .cyberAurora, .velvetAmethyst, .cobaltGlass: return .color
+        case .titanium, .obsidian, .carbon, .graphiteDune, .pureBlack: return .dark
+        case .customPhoto: return .all
+        }
+    }
+}
+
+enum WallpaperCategory: String, CaseIterable, Identifiable {
+    case all, dark, color, light
+    var id: String { rawValue }
+    @MainActor var title: String {
+        switch self {
+        case .all: return L10n.t("Все", "All")
+        case .dark: return L10n.t("Тёмные", "Dark")
+        case .color: return L10n.t("Цветные", "Color")
+        case .light: return L10n.t("Светлые", "Light")
+        }
+    }
 }
 
 enum AppAccentPalette: String, CaseIterable, Codable, Identifiable {
-    case titanium = "titanium"
-    case emerald = "emerald"
-    case amethyst = "amethyst"
-    case iceBlue = "ice_blue"
-    case iosBlue = "ios_blue"
-    case cyan = "cyan"
+    case crimson = "crimson"
     case rose = "rose"
+    case orange = "orange"
     case amber = "amber"
+    case emerald = "emerald"
+    case cyan = "cyan"
+    case iosBlue = "ios_blue"
+    case iceBlue = "ice_blue"
+    case amethyst = "amethyst"
+    case titanium = "titanium"
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .titanium: return "Титан"
-        case .emerald: return "Изумруд"
-        case .amethyst: return "Аметист"
-        case .iceBlue: return "Ледяной"
-        case .iosBlue: return "Синий"
-        case .cyan: return "Бирюза"
-        case .rose: return "Роза"
+        case .crimson: return "Красный"
+        case .rose: return "Рубин"
+        case .orange: return "Оранж"
         case .amber: return "Янтарь"
+        case .emerald: return "Изумруд"
+        case .cyan: return "Бирюза"
+        case .iosBlue: return "Синий"
+        case .iceBlue: return "Ледяной"
+        case .amethyst: return "Аметист"
+        case .titanium: return "Титан"
+        }
+    }
+    var hex: String {
+        switch self {
+        case .crimson: return "FF3B30"
+        case .rose: return "FF2D55"
+        case .orange: return "FF9500"
+        case .amber: return "FBBF24"
+        case .emerald: return "34C759"
+        case .cyan: return "32ADE6"
+        case .iosBlue: return "0A84FF"
+        case .iceBlue: return "60A5FA"
+        case .amethyst: return "A78BFA"
+        case .titanium: return "D1D5DB"
         }
     }
     var color: Color {
-        switch self {
-        case .titanium: return Color(hex: "D1D5DB")
-        case .emerald: return Color(hex: "34D399")
-        case .amethyst: return Color(hex: "A78BFA")
-        case .iceBlue: return Color(hex: "60A5FA")
-        case .iosBlue: return Color(hex: "0A84FF")
-        case .cyan: return Color(hex: "32ADE6")
-        case .rose: return Color(hex: "FF375F")
-        case .amber: return Color(hex: "FBBF24")
-        }
+        Color(hex: hex)
     }
 }
 
@@ -928,13 +958,7 @@ enum TranslationLanguage: String, CaseIterable, Codable, Identifiable {
         }
     }
     var translateActionTitle: String {
-        switch self {
-        case .ru: return "Перевести на русский"
-        case .en: return "Translate to English"
-        case .uk: return "Перекласти українською"
-        case .de: return "Auf Deutsch übersetzen"
-        case .es: return "Traducir al español"
-        }
+        L10n.t("Перевести сайт", "Translate Site")
     }
 }
 
@@ -1026,6 +1050,9 @@ enum HapticsStrength: String, Codable, CaseIterable, Identifiable {
 enum OCRSourceLanguage: String, Codable, CaseIterable, Identifiable {
     case auto = "auto"
     case en = "en-US"
+    case es = "es-ES"
+    case fr = "fr-FR"
+    case de = "de-DE"
     case ja = "ja-JP"
     case ko = "ko-KR"
     case zh = "zh-Hans"
@@ -1036,8 +1063,11 @@ enum OCRSourceLanguage: String, Codable, CaseIterable, Identifiable {
     @MainActor
     var title: String {
         switch self {
-        case .auto: return L10n.t("Авто (EN → CJK)", "Auto (EN → CJK)")
+        case .auto: return L10n.t("Авто (EN/ES/CJK/RU)", "Auto (EN/ES/CJK/RU)")
         case .en: return "English"
+        case .es: return "Español"
+        case .fr: return "Français"
+        case .de: return "Deutsch"
         case .ja: return "日本語"
         case .ko: return "한국어"
         case .zh: return "中文"
