@@ -1210,7 +1210,7 @@ final class BrowserStore: ObservableObject {
         SecureCryptoBox.saveEncrypted(vaultTags, forKey: tagsKey)
     }
 
-    private func saveTabs() {
+    func saveTabs() {
         debouncedTabsSaveTask?.cancel()
         debouncedTabsSaveTask = nil
         let persistable = tabs.filter { $0.scope != .incognito }
