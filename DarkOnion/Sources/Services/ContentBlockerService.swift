@@ -1044,61 +1044,90 @@ final class ContentBlockerService {
                   var iy = Math.max(0, Math.min(cand.y + cand.h, prev.y + prev.h) - Math.max(cand.y, prev.y));
                   var inter = ix * iy;
                   var minArea = Math.max(0.0001, Math.min(cand.w * cand.h, prev.w * prev.h));
-                  if (inter / minArea > 0.28) { overlaps = true; break; }
+                  if (inter / minArea > 0.62) { overlaps = true; break; }
                 }
                 if (!overlaps) cleanBlocks.push(cand);
               }
-              var fontFloor = 7.0;
+              var fontFloor = 5.8;
               for (var j = 0; j < cleanBlocks.length; j++) {
                 var b = cleanBlocks[j];
                 var isFloating = !!b.fl;
-                var padX = isFloating ? 0.008 : Math.max(0.008, b.w * 0.06);
-                var padY = isFloating ? 0.006 : Math.max(0.006, b.h * 0.06);
+                var padX = isFloating ? 0.008 : Math.max(0.010, b.w * 0.08);
+                var padY = isFloating ? 0.006 : Math.max(0.008, b.h * 0.08);
                 var maskX = Math.max(1, (b.x - padX) * w);
                 var maskY = Math.max(1, (b.y - padY) * h);
                 var maskW = Math.min(w - maskX - 1, (b.w + padX * 2) * w);
                 var maskH = Math.min(h - maskY - 1, (b.h + padY * 2) * h);
                 var isWhiteBubble = !isFloating && ((b.bg || '#FFFFFF').toUpperCase() === '#FFFFFF');
-                var bgCol = isFloating ? 'rgba(12,12,16,0.80)' : (isWhiteBubble ? 'rgba(255,255,255,0.97)' : (b.bg || '#FFFFFF'));
+                var bgCol = isFloating ? 'rgba(12,12,16,0.82)' : (isWhiteBubble ? 'rgba(255,255,255,0.98)' : (b.bg || '#FFFFFF'));
                 var fgCol = isFloating ? '#FFFFFF' : (isWhiteBubble ? '#111111' : (b.fg || '#111111'));
 
+                // Widen skinny vertical manga boxes early so Russian words fit cleanly without breaking or clipping
                 var boxW = maskW;
                 var boxH = maskH;
                 var boxX = maskX;
-                if (!isFloating && boxH > boxW * 1.18 && b.t.length >= 8) {
-                  var cx = maskX + maskW / 2;
-                  var desiredW = Math.min(w * 0.42, Math.max(boxW * 1.40, boxH * 0.80));
-                  boxW = Math.max(boxW, desiredW);
-                  boxX = Math.max(2, Math.min(w - boxW - 2, cx - boxW / 2));
+                var boxY = maskY;
+                var centerX = maskX + maskW / 2;
+                var centerY = maskY + maskH / 2;
+                if (!isFloating && b.t.length >= 6 && boxW < w * 0.24) {
+                  var targetMinW = Math.min(w * 0.36, Math.max(boxW * 1.45, Math.sqrt(b.t.length) * 14.5));
+                  boxW = Math.max(boxW, targetMinW);
+                  boxX = Math.max(2, Math.min(w - boxW - 2, centerX - boxW / 2));
                 }
-                var isTallOval = !isFloating && boxH >= boxW * 0.82 && boxW < w * 0.40;
-                var radius = isFloating ? '10px' : (isTallOval ? '34%' : '10px');
+                // Crisp rounded rect (never 34% oval clipping corners of text!)
+                var radius = isFloating ? '8px' : '9px';
+                var padV = isFloating ? 3 : 3;
+                var padH = isFloating ? 6 : 4;
 
                 var box = document.createElement('div');
                 box.setAttribute('lang', targetLang);
-                box.textContent = b.t;
-                var estLineH = (b.lh && b.lh > 0.005) ? (b.lh * h * 0.92) : 13.5;
-                var areaFont = Math.sqrt((boxW * boxH) / Math.max(5, b.t.length * 0.90)) * 0.98;
-                var startFont = Math.max(fontFloor, Math.min(isFloating ? 16.0 : 14.5, Math.min(areaFont, estLineH * 1.18)));
                 var extraShadow = isFloating
-                  ? 'backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);text-shadow:0 1px 2px rgba(0,0,0,0.65);box-shadow:0 2px 10px rgba(0,0,0,0.32);'
-                  : ('box-shadow:0 0 6px 3px ' + bgCol + ';');
-                var padPx = isFloating ? '4px 8px' : (isTallOval ? '4px 7px' : '3px 6px');
-                box.style.cssText = 'position:absolute;left:' + boxX.toFixed(1) + 'px;top:' + maskY.toFixed(1) + 'px;width:' + boxW.toFixed(1) + 'px;height:' + boxH.toFixed(1) + 'px;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:' + radius + ';padding:' + padPx + ';box-sizing:border-box;font:600 ' + startFont.toFixed(1) + 'px/1.12 -apple-system,BlinkMacSystemFont,sans-serif;overflow:hidden;word-break:normal;overflow-wrap:break-word;hyphens:none;-webkit-hyphens:none;letter-spacing:-0.01em;' + extraShadow;
+                  ? 'backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);text-shadow:0 1px 2px rgba(0,0,0,0.65);box-shadow:0 2px 8px rgba(0,0,0,0.28);'
+                  : ('box-shadow:0 0 5px 3px ' + bgCol + ';');
+                var estLineH = (b.lh && b.lh > 0.005) ? (b.lh * h * 0.90) : 13.0;
+                var areaFont = Math.sqrt((boxW * boxH) / Math.max(5, b.t.length * 0.92)) * 0.96;
+                var startFont = Math.max(fontFloor, Math.min(isFloating ? 15.5 : 13.8, Math.min(areaFont, estLineH * 1.15)));
+                box.style.cssText = 'position:absolute;left:' + boxX.toFixed(1) + 'px;top:' + boxY.toFixed(1) + 'px;width:' + boxW.toFixed(1) + 'px;min-height:' + boxH.toFixed(1) + 'px;display:flex;align-items:center;justify-content:center;text-align:center;background:' + bgCol + ';color:' + fgCol + ';border-radius:' + radius + ';padding:' + padV + 'px ' + padH + 'px;box-sizing:border-box;overflow:visible;' + extraShadow;
+
+                var span = document.createElement('span');
+                span.textContent = b.t;
+                span.style.cssText = 'display:block;width:100%;font:600 ' + startFont.toFixed(1) + 'px/1.10 -apple-system,BlinkMacSystemFont,sans-serif;text-align:center;word-break:normal;overflow-wrap:break-word;hyphens:none;-webkit-hyphens:none;letter-spacing:-0.015em;';
+                box.appendChild(span);
                 layer.appendChild(box);
 
+                // Measure real rendered span dimensions (including overflowing single words via scrollWidth) — ZERO clipped letters!
                 var curF = startFont;
                 var guard = 0;
-                while ((box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1) && curF > fontFloor && guard < 28) {
-                  curF -= 0.4;
-                  box.style.fontSize = curF.toFixed(1) + 'px';
+                var maxInnerW = Math.max(12, boxW - padH * 2);
+                var maxInnerH = Math.max(12, boxH - padV * 2);
+                while (guard < 56 && curF > fontFloor) {
+                  var sr = span.getBoundingClientRect();
+                  var sw = Math.max(span.scrollWidth || 0, sr.width);
+                  var sh = Math.max(span.scrollHeight || 0, sr.height);
+                  if (sw <= maxInnerW + 0.5 && sh <= maxInnerH + 0.5) break;
+                  curF = Math.max(fontFloor, curF - 0.3);
+                  span.style.fontSize = curF.toFixed(1) + 'px';
                   guard++;
                 }
-                if (box.scrollHeight > box.clientHeight + 2) {
-                  var neededH = Math.min(h - 4, box.scrollHeight + 5);
-                  var newTop = Math.max(2, Math.min(h - neededH - 2, maskY - (neededH - boxH) / 2));
-                  box.style.height = neededH.toFixed(1) + 'px';
-                  box.style.top = newTop.toFixed(1) + 'px';
+
+                // If a long Russian word or phrase still needs room, expand bubble cleanly inside image bounds
+                var finalRect = span.getBoundingClientRect();
+                var finalW = Math.max(span.scrollWidth || 0, finalRect.width);
+                if (finalW + padH * 2 > boxW) {
+                  boxW = Math.min(w - 4, finalW + padH * 2 + 6);
+                  boxX = Math.max(2, Math.min(w - boxW - 2, centerX - boxW / 2));
+                  box.style.width = boxW.toFixed(1) + 'px';
+                  box.style.left = boxX.toFixed(1) + 'px';
+                  finalRect = span.getBoundingClientRect();
+                }
+                var finalH = Math.max(span.scrollHeight || 0, finalRect.height);
+                if (finalH + padV * 2 > boxH) {
+                  boxH = Math.min(h - 4, finalH + padV * 2 + 4);
+                  boxY = Math.max(2, Math.min(h - boxH - 2, centerY - boxH / 2));
+                  box.style.height = boxH.toFixed(1) + 'px';
+                  box.style.top = boxY.toFixed(1) + 'px';
+                } else {
+                  box.style.height = boxH.toFixed(1) + 'px';
                 }
               }
               host.appendChild(layer);

@@ -60,7 +60,7 @@ struct SettingsView: View {
                         .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 6, trailing: 0))
                 }
 
-                // 1. Browser Core (Telegram grouped rows, lazy navigation)
+                // 1. Browser Core (native Menu Pickers prevent Liquid Glass row shifting)
                 Section {
                     NavigationLink(value: SettingsRoute.general) {
                         compactRow("gear", Color(hex: "8E8E93"),
@@ -70,114 +70,55 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
-                        iosIcon("globe", accent)
-                        Text(L10n.t("Язык браузера", "Browser Language"))
-                            .font(ThemePalette.uiFont(15.5, weight: .regular))
-                            .foregroundStyle(textPrimary)
-                        Spacer(minLength: 8)
-                        Menu {
-                            ForEach(AppLanguage.allCases) { lang in
-                                Button {
-                                    Haptics.selection()
-                                    settings.language = lang
-                                } label: {
-                                    if settings.language == lang {
-                                        Label(lang.title, systemImage: "checkmark")
-                                    } else {
-                                        Text(lang.title)
-                                    }
-                                }
+                        iosIcon("magnifyingglass", accent)
+                        Picker(selection: $settings.defaultSearchEngine) {
+                            ForEach(SearchEngine.selectableSearchEngines) { eng in
+                                Text(eng.isOnion ? "\(eng.title) (.onion)" : eng.title).tag(eng)
                             }
                         } label: {
-                            HStack(spacing: 4) {
-                                Text(settings.language.title)
-                                    .font(ThemePalette.uiFont(14.5))
-                                    .foregroundStyle(textSecondary)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(textSecondary.opacity(0.75))
-                            }
+                            Text(L10n.t("Поисковик", "Search"))
+                                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                                .foregroundStyle(textPrimary)
                         }
+                        .pickerStyle(.menu)
+                        .tint(textSecondary)
                     }
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
-                        iosIcon("magnifyingglass", accent)
-                        Text(L10n.t("Поисковик", "Search"))
-                            .font(ThemePalette.uiFont(15.5, weight: .regular))
-                            .foregroundStyle(textPrimary)
-                        Spacer(minLength: 8)
-                        Menu {
-                            ForEach(SearchEngine.selectableSearchEngines) { eng in
-                                Button {
-                                    Haptics.selection()
-                                    settings.defaultSearchEngine = eng
-                                } label: {
-                                    if settings.defaultSearchEngine == eng {
-                                        Label(eng.isOnion ? "\(eng.title) (.onion)" : eng.title, systemImage: "checkmark")
-                                    } else {
-                                        Text(eng.isOnion ? "\(eng.title) (.onion)" : eng.title)
-                                    }
-                                }
+                        iosIcon("globe", accent)
+                        Picker(selection: $settings.language) {
+                            ForEach(AppLanguage.allCases) { lang in
+                                Text(lang.title).tag(lang)
                             }
                         } label: {
-                            HStack(spacing: 4) {
-                                Text(settings.defaultSearchEngine.isOnion ? "\(settings.defaultSearchEngine.title) (.onion)" : settings.defaultSearchEngine.title)
-                                    .font(ThemePalette.uiFont(14.5))
-                                    .foregroundStyle(textSecondary)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(textSecondary.opacity(0.75))
-                            }
+                            Text(L10n.t("Язык браузера", "Browser Language"))
+                                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                                .foregroundStyle(textPrimary)
                         }
+                        .pickerStyle(.menu)
+                        .tint(textSecondary)
                     }
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
                         iosIcon("translate", Color(hex: "5856D6"))
-                        Text(L10n.t("Перевод", "Translate"))
-                            .font(ThemePalette.uiFont(15.5, weight: .regular))
-                            .foregroundStyle(textPrimary)
-                        Spacer(minLength: 8)
-                        Menu {
+                        Picker(selection: $settings.translationTarget) {
                             ForEach(TranslationLanguage.allCases) { lang in
-                                Button {
-                                    Haptics.selection()
-                                    settings.translationTarget = lang
-                                } label: {
-                                    if settings.translationTarget == lang {
-                                        Label(lang.title, systemImage: "checkmark")
-                                    } else {
-                                        Text(lang.title)
-                                    }
-                                }
+                                Text(lang.title).tag(lang)
                             }
                         } label: {
-                            HStack(spacing: 4) {
-                                Text(settings.translationTarget.title)
-                                    .font(ThemePalette.uiFont(14.5))
-                                    .foregroundStyle(textSecondary)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(textSecondary.opacity(0.75))
-                            }
+                            Text(L10n.t("Язык перевода", "Translation"))
+                                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                                .foregroundStyle(textPrimary)
                         }
-                    }
-                    .listRowBackground(rowBg)
-
-                    HStack(spacing: 12) {
-                        iosIcon("bolt.fill", Color(hex: "34C759"))
-                        Toggle(L10n.t("Автоподключение Tor", "Auto-connect Tor"), isOn: $settings.autoConnectTor)
-                            .font(ThemePalette.uiFont(15.5))
-                            .tint(accent)
+                        .pickerStyle(.menu)
+                        .tint(textSecondary)
                     }
                     .listRowBackground(rowBg)
                 }
 
-                // 2. Privacy & Security (Private Folder goes DIRECTLY to Face ID -> Local Media Storage!)
+                // 2. Protection, Tor & Vault
                 Section {
                     NavigationLink(value: SettingsRoute.privacy) {
                         compactRow("hand.raised.fill", accent,
@@ -196,9 +137,17 @@ struct SettingsView: View {
                         VaultSettingsRow(title: settings.neutralVaultLabel, textPrimary: textPrimary, textSecondary: textSecondary)
                     }
                     .listRowBackground(rowBg)
+
+                    HStack(spacing: 12) {
+                        iosIcon("bolt.fill", Color(hex: "34C759"))
+                        Toggle(L10n.t("Автоподключение Tor", "Auto-connect Tor"), isOn: $settings.autoConnectTor)
+                            .font(ThemePalette.uiFont(15.5))
+                            .tint(accent)
+                    }
+                    .listRowBackground(rowBg)
                 }
 
-                // 3. Appearance & Library (Lazy direct pushes — 0ms open!)
+                // 3. Appearance & Library
                 Section {
                     NavigationLink(value: SettingsRoute.personalization) {
                         compactRow("paintbrush.fill", Color(hex: "FF2D55"),
@@ -226,10 +175,16 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
                 }
 
-                // 4. Updates, About & Diagnostics
+                // 4. System & Updates
                 Section {
                     Button { showUpdatesSheet = true } label: {
                         UpdatesSettingsRow(textPrimary: textPrimary, textSecondary: textSecondary)
+                    }
+                    .listRowBackground(rowBg)
+
+                    Button { showDiagnosticsSheet = true } label: {
+                        settingsNavRow("stethoscope", Color(hex: "8E8E93"),
+                                       L10n.t("Диагностика", "Diagnostics"), nil)
                     }
                     .listRowBackground(rowBg)
 
@@ -237,12 +192,6 @@ struct SettingsView: View {
                         compactRow("info.circle.fill", Color(hex: "5856D6"),
                                    L10n.t("О приложении", "About Aura Web"),
                                    nil, showChevron: false)
-                    }
-                    .listRowBackground(rowBg)
-
-                    Button { showDiagnosticsSheet = true } label: {
-                        settingsNavRow("stethoscope", Color(hex: "8E8E93"),
-                                       L10n.t("Диагностика", "Diagnostics"), nil)
                     }
                     .listRowBackground(rowBg)
                 } footer: {

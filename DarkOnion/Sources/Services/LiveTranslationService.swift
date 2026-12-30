@@ -211,7 +211,7 @@ actor LiveTranslationService {
             let letters = candTrim.unicodeScalars.filter { CharacterSet.letters.contains($0) }
             if letters.count >= 6 {
                 let latin = letters.filter { (0x0041...0x024F).contains($0.value) }.count
-                if Double(latin) / Double(letters.count) > 0.72 { return true }
+                if Double(latin) / Double(letters.count) > 0.55 { return true }
             }
         }
         return false

@@ -286,12 +286,12 @@ enum ImageOCRService {
         } else {
             useAccurate = await MainActor.run { AppSettings.shared.ocrQualityAccurate }
         }
-        let maxDim: CGFloat = useAccurate ? 2048 : 920
+        let maxDim: CGFloat = useAccurate ? 2400 : 960
         guard let baseCG = normalizedCGImage(image, maxDimension: maxDim),
               baseCG.width > 12, baseCG.height > 12 else { return [] }
         let targetLevel: VNRequestTextRecognitionLevel = useAccurate ? .accurate : .fast
-        let minConfidence: Float = useAccurate ? 0.28 : 0.16
-        let minHeight: Float = useAccurate ? 0.008 : 0.017
+        let minConfidence: Float = useAccurate ? 0.20 : 0.16
+        let minHeight: Float = useAccurate ? 0.0065 : 0.016
 
         return await withCheckedContinuation { continuation in
             let lock = NSLock()
@@ -306,7 +306,8 @@ enum ImageOCRService {
 
             DispatchQueue.global(qos: .userInitiated).async {
                 autoreleasepool {
-                    let ocrCG = useAccurate ? Self.preprocessForAccurateOCR(baseCG) : baseCG
+                    // Use clean baseCG directly — harsh unsharp masking distorts condensed manga lettering
+                    let ocrCG = baseCG
                     let sampler = PixelColorSampler(cgImage: baseCG)
 
                     func runPass(languages: [String], level: VNRequestTextRecognitionLevel, autoLang: Bool) -> ([OCRTextBlock], Double) {
@@ -426,10 +427,10 @@ enum ImageOCRService {
                 let inter = ix * iy
                 guard inter > 0 else { return false }
                 let minArea = max(0.00001, min(area, eb.width * eb.height))
-                if inter / minArea >= 0.48 { return true }
+                if inter / minArea >= 0.62 { return true }
                 // Same horizontal line + partial overlap with substring duplicate ("COLOR OFEL" vs "COLOR")
                 let yOverlap = iy / max(0.005, min(bb.height, eb.height))
-                if yOverlap >= 0.55 && inter / minArea >= 0.22 {
+                if yOverlap >= 0.62 && inter / minArea >= 0.36 {
                     let normNew = entry.block.text.lowercased()
                     let normOld = existing.text.lowercased()
                     if normOld.contains(normNew) || normNew.contains(normOld) { return true }
@@ -461,36 +462,40 @@ enum ImageOCRService {
             return $0.boundingBox.minX < $1.boundingBox.minX
         }
         var groups: [[OCRTextBlock]] = []
+        var groupUnions: [CGRect] = []
         for block in sorted {
             var placed = false
             let bb = block.boundingBox
             let lum = hexLuminance(block.bgHex)
             for idx in groups.indices {
                 guard let last = groups[idx].last else { continue }
+                let gu = groupUnions[idx]
                 let lb = last.boundingBox
                 if block.isFloatingText != last.isFloatingText { continue }
                 let heightRatio = max(bb.height, lb.height) / max(0.005, min(bb.height, lb.height))
-                if heightRatio > 1.95 { continue }
+                if heightRatio > 2.2 { continue }
 
-                let avgH = max(0.012, (bb.height + lb.height) * 0.5)
-                let verticalGap = lb.minY - bb.maxY
-                let xOverlap = min(bb.maxX, lb.maxX) - max(bb.minX, lb.minX)
-                let minW = max(0.01, min(bb.width, lb.width))
-                let centerDelta = abs(bb.midX - lb.midX)
-                let maxCenterDelta = max(bb.width, lb.width) * 0.42
-                let sameTone = abs(lum - hexLuminance(last.bgHex)) < 0.22
+                let avgH = max(0.010, (bb.height + lb.height) * 0.5)
+                let verticalGap = min(lb.minY - bb.maxY, gu.minY - bb.maxY)
+                let xOverlap = min(bb.maxX, gu.maxX) - max(bb.minX, gu.minX)
+                let minW = max(0.01, min(bb.width, gu.width))
+                let centerDelta = abs(bb.midX - gu.midX)
+                let maxCenterDelta = max(bb.width, gu.width) * 0.44
+                let sameTone = abs(lum - hexLuminance(last.bgHex)) < 0.26
 
                 if sameTone &&
-                    verticalGap >= -avgH * 0.42 &&
-                    verticalGap <= avgH * 1.05 &&
-                    (xOverlap / minW >= 0.25 || centerDelta <= maxCenterDelta) {
+                    verticalGap >= -avgH * 0.45 &&
+                    verticalGap <= avgH * 1.40 &&
+                    (xOverlap / minW >= 0.22 || centerDelta <= maxCenterDelta) {
                     groups[idx].append(block)
+                    groupUnions[idx] = gu.union(bb)
                     placed = true
                     break
                 }
             }
             if !placed {
                 groups.append([block])
+                groupUnions.append(bb)
             }
         }
 
