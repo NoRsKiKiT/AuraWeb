@@ -324,7 +324,9 @@ enum AuraBackupService {
         for (k, var pref) in payload.sitePreferences {
             let host = k.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !host.isEmpty else { continue }
-            pref.pageZoom = min(2.0, max(0.5, pref.pageZoom))
+            if let zoom = pref.pageZoom {
+                pref.pageZoom = min(2.0, max(0.5, zoom))
+            }
             cleanPrefs[host] = pref
         }
         settings.sitePreferences = cleanPrefs
