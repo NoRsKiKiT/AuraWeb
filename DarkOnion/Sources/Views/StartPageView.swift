@@ -98,6 +98,24 @@ struct StartPageView: View {
                 }
                 .padding(.top, metrics.isCompact ? 10 : 18)
 
+                if store.activeScope == .incognito {
+                    HStack(spacing: 6) {
+                        Image(systemName: "eyeglasses")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(L10n.t("Частный доступ", "Private Browsing"))
+                            .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                    }
+                    .foregroundStyle(isLight ? Color(hex: "4F46E5") : Color(hex: "A5B4FC"))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule().fill((isLight ? Color(hex: "4F46E5") : Color(hex: "818CF8")).opacity(isLight ? 0.12 : 0.18))
+                            .overlay(Capsule().strokeBorder((isLight ? Color(hex: "4F46E5") : Color(hex: "818CF8")).opacity(0.32), lineWidth: 0.7))
+                    )
+                    .padding(.top, -12)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                }
+
                 // Избранное (adaptive grid)
                 VStack(alignment: .leading, spacing: 16) {
                     Button { Haptics.selection(); store.showBookmarksSheet = true } label: {

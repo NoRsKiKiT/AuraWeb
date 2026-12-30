@@ -773,18 +773,30 @@ final class BrowserStore: ObservableObject {
 
     func sendActiveTabToVault(collectionID: UUID? = nil, mediaType: VaultMediaType = .auto) {
         guard let current = activeTab, let url = current.url else { return }
-        newTab(scope: .vault, url: url, makeActive: false, collectionID: collectionID, mediaType: mediaType)
-        showToast(L10n.t("Сохранено в приватную папку", "Saved to Private Folder"), symbol: "lock.fill", style: .success)
+        if let res = VaultMediaStore.shared.saveWebsite(title: current.title, urlString: url.absoluteString) {
+            showToast(
+                res.created
+                    ? L10n.t("Добавлено в Приватную папку → Сайты", "Saved to Private Folder → Sites")
+                    : L10n.t("Обновлено в Приватной папке → Сайты", "Updated in Private Folder → Sites"),
+                symbol: "lock.fill",
+                style: .success
+            )
+        }
     }
 
     func moveTabToVault(_ url: URL, title: String? = nil) {
-        var tab = newTab(scope: .vault, url: url, makeActive: false)
-        if let title, !title.isEmpty, let idx = tabs.firstIndex(where: { $0.id == tab.id }) {
-            tabs[idx].title = title
-            tab = tabs[idx]
-            saveTabs()
+        let label = (title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? title!
+            : (url.host ?? url.absoluteString)
+        if let res = VaultMediaStore.shared.saveWebsite(title: label, urlString: url.absoluteString) {
+            showToast(
+                res.created
+                    ? L10n.t("Добавлено в Приватную папку → Сайты", "Saved to Private Folder → Sites")
+                    : L10n.t("Уже в Приватной папке → Сайты", "Already in Private Folder → Sites"),
+                symbol: "lock.shield.fill",
+                style: .success
+            )
         }
-        showToast(L10n.t("Открыто в приватной папке", "Opened in Private Folder"), symbol: "lock.shield.fill", style: .success)
     }
 
     func syncActiveAddress() {

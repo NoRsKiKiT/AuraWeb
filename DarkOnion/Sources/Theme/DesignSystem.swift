@@ -1091,15 +1091,20 @@ private final class SecureContainerView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        secureField.frame = bounds
-        secureField.layoutIfNeeded()
+        if secureField.frame != bounds {
+            secureField.frame = bounds
+        }
         attachHostIfReady()
         if let canvas = secureCanvasView() {
             canvas.isUserInteractionEnabled = true
-            canvas.frame = secureField.bounds
-            hostedView?.frame = canvas.bounds
-        } else {
-            hostedView?.frame = bounds
+            if canvas.frame != secureField.bounds {
+                canvas.frame = secureField.bounds
+            }
+            if let hostedView, hostedView.frame != canvas.bounds {
+                hostedView.frame = canvas.bounds
+            }
+        } else if let hostedView, hostedView.frame != bounds {
+            hostedView.frame = bounds
         }
     }
 
@@ -1112,8 +1117,12 @@ private final class SecureContainerView: UIView {
                 hostedView.removeFromSuperview()
                 canvas.addSubview(hostedView)
             }
-            canvas.frame = secureField.bounds
-            hostedView.frame = canvas.bounds
+            if canvas.frame != secureField.bounds {
+                canvas.frame = secureField.bounds
+            }
+            if hostedView.frame != canvas.bounds {
+                hostedView.frame = canvas.bounds
+            }
         } else if hostedView.superview == nil {
             addSubview(hostedView)
             hostedView.frame = bounds
@@ -1125,9 +1134,9 @@ private final class SecureContainerView: UIView {
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard !isHidden, alpha > 0.01, isUserInteractionEnabled else { return nil }
+        guard !isHidden, alpha > 0.01, isUserInteractionEnabled, bounds.contains(point) else { return nil }
         if let hostedView {
-            let converted = hostedView.convert(point, from: self)
+            let converted = convert(point, to: hostedView)
             if let hit = hostedView.hitTest(converted, with: event) {
                 return hit
             }

@@ -72,16 +72,80 @@ struct VaultMediaItem: Identifiable, Codable, Equatable {
     }
 }
 
-/// Local, iCloud-excluded, FileProtectionType.complete encrypted media locker stored inside Settings -> Private Folder.
+enum VaultCategory: String, CaseIterable, Identifiable {
+    case photo
+    case video
+    case site
+
+    var id: String { rawValue }
+    @MainActor var title: String {
+        switch self {
+        case .photo: return L10n.t("Фото", "Photos")
+        case .video: return L10n.t("Видео", "Videos")
+        case .site: return L10n.t("Сайты", "Sites")
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .photo: return "photo.fill"
+        case .video: return "video.fill"
+        case .site: return "globe"
+        }
+    }
+    @MainActor var tint: Color {
+        switch self {
+        case .photo: return WallpaperThemeEngine.shared.activeAccent
+        case .video: return Color(hex: "AF52DE")
+        case .site: return Color(hex: "28CD41")
+        }
+    }
+}
+
+struct VaultSavedSite: Identifiable, Codable, Equatable {
+    let id: UUID
+    var title: String
+    var urlString: String
+    let createdAt: Date
+    var tags: [String]
+
+    init(id: UUID = UUID(), title: String, urlString: String, createdAt: Date = Date(), tags: [String] = []) {
+        self.id = id
+        self.title = title
+        self.urlString = urlString
+        self.createdAt = createdAt
+        self.tags = tags
+    }
+
+    var url: URL? { URL(string: urlString) }
+
+    var hostDisplay: String {
+        guard let h = url?.host?.lowercased(), !h.isEmpty else { return urlString }
+        return h.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+    }
+
+    var initialLetter: String {
+        let ch = hostDisplay.first { $0.isLetter || $0.isNumber } ?? "W"
+        return String(ch).uppercased()
+    }
+}
+
+/// Local, iCloud-excluded, FileProtectionType.complete encrypted media & websites locker stored inside Settings -> Private Folder.
 @MainActor
 final class VaultMediaStore: ObservableObject {
     static let shared = VaultMediaStore()
+    static let thumbCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 120
+        return c
+    }()
 
     @Published private(set) var items: [VaultMediaItem] = []
+    @Published private(set) var savedSites: [VaultSavedSite] = []
     @Published private(set) var availableTags: [String] = []
     @Published var isImporting: Bool = false
 
     private let indexKey = "DarkOnion.VaultMedia.Index.v1"
+    private let sitesKey = "AuraWeb.VaultSites.v1"
     private let tagsKey = "DarkOnion.VaultMedia.Tags.v1"
     private let clearedPresetsKey = "DarkOnion.VaultMedia.ClearedPresetTags.v1"
     private let legacyPresetTags: Set<String> = ["Любимое", "Коллекция", "Важное"]
@@ -99,6 +163,7 @@ final class VaultMediaStore: ObservableObject {
 
     var photoCount: Int { items.filter { $0.kind == .photo }.count }
     var videoCount: Int { items.filter { $0.kind == .video }.count }
+    var siteCount: Int { savedSites.count }
 
     func totalBytes(for kind: VaultMediaKind? = nil) -> Int64 {
         items.filter { kind == nil || $0.kind == kind }.reduce(0) { $0 + max(0, $1.byteCount) }
@@ -128,6 +193,7 @@ final class VaultMediaStore: ObservableObject {
     }
 
     private var indexLoadFailed = false
+    private var sitesLoadFailed = false
 
     private func load() {
         if let decoded = SecureCryptoBox.loadEncrypted([VaultMediaItem].self, forKey: indexKey) {
@@ -138,10 +204,16 @@ final class VaultMediaStore: ObservableObject {
             // Encrypted index exists on disk but failed to decrypt right now — never overwrite it with []
             indexLoadFailed = true
         }
+        if let decodedSites = SecureCryptoBox.loadEncrypted([VaultSavedSite].self, forKey: sitesKey) {
+            savedSites = decodedSites
+            sitesLoadFailed = false
+        } else if UserDefaults.standard.data(forKey: sitesKey) != nil {
+            sitesLoadFailed = true
+        }
         var loadedTags = SecureCryptoBox.loadEncrypted([String].self, forKey: tagsKey) ?? []
         if !UserDefaults.standard.bool(forKey: clearedPresetsKey) {
             // One-time cleanup: remove old pre-created default tags while preserving any user-created tags
-            let usedOnItems = Set(items.flatMap(\.tags))
+            let usedOnItems = Set(items.flatMap(\.tags)).union(Set(savedSites.flatMap(\.tags)))
             loadedTags.removeAll { legacyPresetTags.contains($0) && !usedOnItems.contains($0) }
             UserDefaults.standard.set(true, forKey: clearedPresetsKey)
             SecureCryptoBox.saveEncrypted(loadedTags, forKey: tagsKey)
@@ -152,6 +224,11 @@ final class VaultMediaStore: ObservableObject {
     private func save() {
         guard !indexLoadFailed else { return }
         SecureCryptoBox.saveEncrypted(items, forKey: indexKey)
+    }
+
+    private func saveSites() {
+        guard !sitesLoadFailed else { return }
+        SecureCryptoBox.saveEncrypted(savedSites, forKey: sitesKey)
     }
 
     private func saveTags() {
@@ -179,8 +256,12 @@ final class VaultMediaStore: ObservableObject {
         for idx in items.indices {
             items[idx].tags.removeAll { $0 == tag }
         }
+        for idx in savedSites.indices {
+            savedSites[idx].tags.removeAll { $0 == tag }
+        }
         saveTags()
         save()
+        saveSites()
         Haptics.light()
     }
 
@@ -217,6 +298,90 @@ final class VaultMediaStore: ObservableObject {
             guard item.kind == kind else { return false }
             if let tagFilter, !tagFilter.isEmpty {
                 return item.tags.contains(tagFilter)
+            }
+            return true
+        }
+    }
+
+    // MARK: - Private Saved Websites
+
+    @discardableResult
+    func saveWebsite(title: String, urlString: String, tags: [String] = []) -> (site: VaultSavedSite, created: Bool)? {
+        let trimmedRaw = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedRaw.isEmpty else { return nil }
+        let normalizedURLString: String = {
+            if trimmedRaw.lowercased().hasPrefix("http://") || trimmedRaw.lowercased().hasPrefix("https://") {
+                return trimmedRaw
+            }
+            return (trimmedRaw.lowercased().contains(".onion") ? "http://" : "https://") + trimmedRaw
+        }()
+        guard let parsed = URL(string: normalizedURLString),
+              let scheme = parsed.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = parsed.host, !host.isEmpty else {
+            return nil
+        }
+        let cleanKey = BrowserStore.normalizedPageKey(parsed)
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayTitle = cleanTitle.isEmpty ? host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression) : cleanTitle
+
+        if let existingIdx = savedSites.firstIndex(where: { BrowserStore.normalizedPageKey($0.url) == cleanKey }) {
+            savedSites[existingIdx].title = displayTitle
+            savedSites[existingIdx].urlString = parsed.absoluteString
+            for t in tags where !savedSites[existingIdx].tags.contains(t) {
+                savedSites[existingIdx].tags.append(t)
+            }
+            let updated = savedSites.remove(at: existingIdx)
+            savedSites.insert(updated, at: 0)
+            saveSites()
+            Haptics.selection()
+            return (updated, false)
+        }
+
+        let newSite = VaultSavedSite(title: displayTitle, urlString: parsed.absoluteString, tags: tags)
+        savedSites.insert(newSite, at: 0)
+        saveSites()
+        Haptics.success()
+        return (newSite, true)
+    }
+
+    func deleteSite(_ site: VaultSavedSite) {
+        savedSites.removeAll { $0.id == site.id }
+        saveSites()
+    }
+
+    func ensureTag(_ tag: String, onSiteID id: UUID) {
+        guard let idx = savedSites.firstIndex(where: { $0.id == id }) else { return }
+        if !availableTags.contains(tag) {
+            availableTags.append(tag)
+            saveTags()
+        }
+        if !savedSites[idx].tags.contains(tag) {
+            savedSites[idx].tags.append(tag)
+            saveSites()
+            Haptics.selection()
+        }
+    }
+
+    func toggleTag(_ tag: String, onSiteID id: UUID) {
+        guard let idx = savedSites.firstIndex(where: { $0.id == id }) else { return }
+        if savedSites[idx].tags.contains(tag) {
+            savedSites[idx].tags.removeAll { $0 == tag }
+        } else {
+            if !availableTags.contains(tag) {
+                availableTags.append(tag)
+                saveTags()
+            }
+            savedSites[idx].tags.append(tag)
+        }
+        saveSites()
+        Haptics.selection()
+    }
+
+    func sites(tagFilter: String?) -> [VaultSavedSite] {
+        savedSites.filter { site in
+            if let tagFilter, !tagFilter.isEmpty {
+                return site.tags.contains(tagFilter)
             }
             return true
         }
@@ -354,7 +519,10 @@ final class VaultMediaStore: ObservableObject {
         try? fm.removeItem(at: directory)
         FileProtectionHelper.hardenDirectory(directory, excludeFromBackup: true, protection: .complete)
         items.removeAll()
+        savedSites.removeAll()
+        Self.thumbCache.removeAllObjects()
         save()
+        saveSites()
     }
 
     private static func makeJPEGThumbnail(from image: UIImage) -> Data? {
@@ -427,15 +595,20 @@ struct VaultMediaStorageView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
     @ObservedObject private var vaultAuth = VaultAuthManager.shared
+    @Environment(\.dismiss) private var dismiss
 
-    @State private var selectedGroup: VaultMediaKind = .photo
+    @State private var selectedCategory: VaultCategory = .photo
     @State private var selectedTagFilter: String? = nil
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showFileImporter = false
     @State private var activeViewerItem: VaultMediaItem?
     @State private var taggingItem: VaultMediaItem?
+    @State private var taggingSite: VaultSavedSite?
     @State private var showAddTagAlert = false
     @State private var newTagDraft = ""
+    @State private var showAddSiteAlert = false
+    @State private var newSiteURLDraft = ""
+    @State private var newSiteTitleDraft = ""
     @State private var importToast: String?
     @State private var isLocallyUnlocked = false
 
@@ -452,8 +625,14 @@ struct VaultMediaStorageView: View {
         GridItem(.flexible(), spacing: 6)
     ]
 
-    private var filteredItems: [VaultMediaItem] {
-        mediaStore.items(for: selectedGroup, tagFilter: selectedTagFilter)
+    private var filteredMediaItems: [VaultMediaItem] {
+        guard selectedCategory == .photo || selectedCategory == .video else { return [] }
+        let kind: VaultMediaKind = selectedCategory == .video ? .video : .photo
+        return mediaStore.items(for: kind, tagFilter: selectedTagFilter)
+    }
+
+    private var filteredSites: [VaultSavedSite] {
+        mediaStore.sites(tagFilter: selectedTagFilter)
     }
 
     var body: some View {
@@ -470,6 +649,17 @@ struct VaultMediaStorageView: View {
         .navigationTitle(L10n.t("Приватная папка", "Private Folder"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
+            // One-time migration of any legacy invisible .vault tabs into Private Folder -> Sites
+            let migrationKey = "AuraWeb.MigratedVaultTabsToSites.v1"
+            if !UserDefaults.standard.bool(forKey: migrationKey) {
+                let legacy = BrowserStore.shared.tabs.filter { $0.scope == .vault && $0.url != nil }
+                for tab in legacy {
+                    if let u = tab.url {
+                        mediaStore.saveWebsite(title: tab.title, urlString: u.absoluteString)
+                    }
+                }
+                UserDefaults.standard.set(true, forKey: migrationKey)
+            }
             if !settings.vaultFaceIDEnabled {
                 isLocallyUnlocked = true
             } else if !isLocallyUnlocked {
@@ -482,9 +672,10 @@ struct VaultMediaStorageView: View {
             isLocallyUnlocked = false
             activeViewerItem = nil
             taggingItem = nil
+            taggingSite = nil
         }
         .alert(L10n.t("Новый тег", "New Tag"), isPresented: $showAddTagAlert) {
-            TextField(L10n.t("Например: Отпуск или 4K", "e.g. Favorites or 4K"), text: $newTagDraft)
+            TextField(L10n.t("Например: Отпуск или Избранное", "e.g. Favorites or Work"), text: $newTagDraft)
             Button(L10n.t("Создать", "Create")) {
                 if let tag = mediaStore.addAvailableTag(newTagDraft) {
                     selectedTagFilter = tag
@@ -493,8 +684,33 @@ struct VaultMediaStorageView: View {
             }
             Button(L10n.t("Отмена", "Cancel"), role: .cancel) { newTagDraft = "" }
         }
+        .alert(L10n.t("Добавить сайт", "Add Website"), isPresented: $showAddSiteAlert) {
+            TextField(L10n.t("Адрес (https://… или .onion)", "URL (https://… or .onion)"), text: $newSiteURLDraft)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            TextField(L10n.t("Название (необязательно)", "Title (optional)"), text: $newSiteTitleDraft)
+            Button(L10n.t("Сохранить", "Save")) {
+                let tags = selectedTagFilter.map { [$0] } ?? []
+                if mediaStore.saveWebsite(title: newSiteTitleDraft, urlString: newSiteURLDraft, tags: tags) != nil {
+                    showBanner(L10n.t("Сайт сохранён", "Website saved"))
+                } else {
+                    showBanner(L10n.t("Введите корректную ссылку", "Enter a valid URL"))
+                }
+                newSiteURLDraft = ""
+                newSiteTitleDraft = ""
+            }
+            Button(L10n.t("Отмена", "Cancel"), role: .cancel) {
+                newSiteURLDraft = ""
+                newSiteTitleDraft = ""
+            }
+        }
         .sheet(item: $taggingItem) { item in
             VaultMediaTagEditorSheet(itemID: item.id, mediaStore: mediaStore, settings: settings)
+                .presentationDetents([.fraction(0.45), .medium])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $taggingSite) { site in
+            VaultSiteTagEditorSheet(siteID: site.id, mediaStore: mediaStore, settings: settings)
                 .presentationDetents([.fraction(0.45), .medium])
                 .presentationDragIndicator(.visible)
         }
@@ -508,7 +724,7 @@ struct VaultMediaStorageView: View {
         }
         .fileImporter(
             isPresented: $showFileImporter,
-            allowedContentTypes: selectedGroup == .video ? [.movie, .video] : [.image],
+            allowedContentTypes: selectedCategory == .video ? [.movie, .video] : [.image],
             allowsMultipleSelection: true
         ) { result in
             if case .success(let urls) = result {
@@ -531,7 +747,7 @@ struct VaultMediaStorageView: View {
                     .overlay(Circle().strokeBorder(ThemePalette.hairline(), lineWidth: 0.8))
                 Image(systemName: "faceid").font(.system(size: 38, weight: .light)).foregroundStyle(primary)
             }
-            Text(L10n.t("Фото и видео защищены", "Media storage locked"))
+            Text(L10n.t("Приватная папка закрыта", "Private Folder Locked"))
                 .font(ThemePalette.uiFont(18, weight: .bold))
                 .foregroundStyle(primary)
             Text(L10n.t("Откройте с помощью \(vaultAuth.biometryLabel).", "Unlock using \(vaultAuth.biometryLabel)."))
@@ -558,10 +774,26 @@ struct VaultMediaStorageView: View {
     private var storageContentView: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 12) {
-                // 1. Two Distinct Group Cards: Фото & Видео
-                HStack(spacing: 10) {
-                    groupCard(.photo, count: mediaStore.photoCount, size: mediaStore.formattedTotalSize(for: .photo), tint: wpTheme.activeAccent)
-                    groupCard(.video, count: mediaStore.videoCount, size: mediaStore.formattedTotalSize(for: .video), tint: Color(hex: "AF52DE"))
+                // 1. Three Equal Group Cards: Фото | Видео | Сайты
+                HStack(spacing: 8) {
+                    groupCard(
+                        .photo,
+                        count: mediaStore.photoCount,
+                        subtitle: mediaStore.formattedTotalSize(for: .photo),
+                        tint: wpTheme.activeAccent
+                    )
+                    groupCard(
+                        .video,
+                        count: mediaStore.videoCount,
+                        subtitle: mediaStore.formattedTotalSize(for: .video),
+                        tint: Color(hex: "AF52DE")
+                    )
+                    groupCard(
+                        .site,
+                        count: mediaStore.siteCount,
+                        subtitle: mediaStore.siteCount == 1 ? L10n.t("ссылка", "link") : L10n.t("ссылок", "links"),
+                        tint: Color(hex: "28CD41")
+                    )
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -570,11 +802,11 @@ struct VaultMediaStorageView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
                         tagChip(title: L10n.t("Все", "All"), active: selectedTagFilter == nil) {
-                            withAnimation(Motion.snappy()) { selectedTagFilter = nil }
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { selectedTagFilter = nil }
                         }
                         ForEach(mediaStore.availableTags, id: \.self) { tag in
                             tagChip(title: "#\(tag)", active: selectedTagFilter == tag) {
-                                withAnimation(Motion.snappy()) {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                                     selectedTagFilter = (selectedTagFilter == tag) ? nil : tag
                                 }
                             }
@@ -603,52 +835,92 @@ struct VaultMediaStorageView: View {
                     .padding(.horizontal, 16)
                 }
 
-                // 3. Import Action Strip
-                HStack(spacing: 10) {
-                    PhotosPicker(
-                        selection: $pickerItems,
-                        maxSelectionCount: 25,
-                        matching: selectedGroup == .video ? .videos : .images
-                    ) {
-                        Label(
-                            selectedGroup == .video
-                                ? L10n.t("Добавить видео", "Add Video")
-                                : L10n.t("Добавить фото", "Add Photo"),
-                            systemImage: selectedGroup == .video ? "video.badge.plus" : "photo.badge.plus"
-                        )
-                        .font(ThemePalette.uiFont(13.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10.5)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selectedGroup == .video ? Color(hex: "AF52DE") : wpTheme.activeAccent))
-                    }
-                    .onChange(of: pickerItems) { _, newItems in
-                        guard !newItems.isEmpty else { return }
-                        Task {
-                            let added = await mediaStore.importPickerItems(newItems, defaultTag: selectedTagFilter)
-                            pickerItems = []
-                            if added > 0 {
-                                Haptics.success()
-                                showBanner(L10n.t("Добавлено: \(added)", "Added: \(added)"))
-                            }
+                // 3. Category-specific Action Strip
+                if selectedCategory == .site {
+                    HStack(spacing: 10) {
+                        Button {
+                            Haptics.light()
+                            newSiteURLDraft = ""
+                            newSiteTitleDraft = ""
+                            showAddSiteAlert = true
+                        } label: {
+                            Label(L10n.t("Добавить сайт", "Add Website"), systemImage: "plus.circle.fill")
+                                .font(ThemePalette.uiFont(13.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10.5)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(hex: "28CD41")))
                         }
-                    }
+                        .buttonStyle(LiquidPressStyle())
 
-                    Button {
-                        Haptics.light()
-                        showFileImporter = true
-                    } label: {
-                        Label(L10n.t("Из файлов", "Files"), systemImage: "folder.fill")
+                        Button {
+                            Haptics.light()
+                            let raw = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            let tags = selectedTagFilter.map { [$0] } ?? []
+                            if !raw.isEmpty, mediaStore.saveWebsite(title: "", urlString: raw, tags: tags) != nil {
+                                showBanner(L10n.t("Сайт вставлен из буфера", "Pasted from clipboard"))
+                            } else {
+                                showBanner(L10n.t("В буфере нет ссылки", "No URL in clipboard"))
+                            }
+                        } label: {
+                            Label(L10n.t("Вставить", "Paste"), systemImage: "doc.on.clipboard.fill")
+                                .font(ThemePalette.uiFont(13.5, weight: .semibold))
+                                .foregroundStyle(primary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10.5)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(surface))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
+                        }
+                        .buttonStyle(LiquidPressStyle())
+                    }
+                    .padding(.horizontal, 16)
+                } else {
+                    HStack(spacing: 10) {
+                        PhotosPicker(
+                            selection: $pickerItems,
+                            maxSelectionCount: 25,
+                            matching: selectedCategory == .video ? .videos : .images
+                        ) {
+                            Label(
+                                selectedCategory == .video
+                                    ? L10n.t("Добавить видео", "Add Video")
+                                    : L10n.t("Добавить фото", "Add Photo"),
+                                systemImage: selectedCategory == .video ? "video.badge.plus" : "photo.badge.plus"
+                            )
                             .font(ThemePalette.uiFont(13.5, weight: .semibold))
-                            .foregroundStyle(primary)
+                            .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10.5)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(surface))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selectedCategory == .video ? Color(hex: "AF52DE") : wpTheme.activeAccent))
+                        }
+                        .onChange(of: pickerItems) { _, newItems in
+                            guard !newItems.isEmpty else { return }
+                            Task {
+                                let added = await mediaStore.importPickerItems(newItems, defaultTag: selectedTagFilter)
+                                pickerItems = []
+                                if added > 0 {
+                                    Haptics.success()
+                                    showBanner(L10n.t("Добавлено: \(added)", "Added: \(added)"))
+                                }
+                            }
+                        }
+
+                        Button {
+                            Haptics.light()
+                            showFileImporter = true
+                        } label: {
+                            Label(L10n.t("Из файлов", "Files"), systemImage: "folder.fill")
+                                .font(ThemePalette.uiFont(13.5, weight: .semibold))
+                                .foregroundStyle(primary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10.5)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(surface))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
 
                 if mediaStore.isImporting {
                     HStack(spacing: 8) {
@@ -661,24 +933,55 @@ struct VaultMediaStorageView: View {
                     Text(toast)
                         .font(ThemePalette.uiFont(12.5, weight: .semibold))
                         .foregroundStyle(Color(hex: "34C759"))
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 }
 
-                // 4. Media Grid
-                if filteredItems.isEmpty {
+                // 4. Category Content Grid / List
+                if selectedCategory == .site {
+                    if filteredSites.isEmpty {
+                        VStack(spacing: 10) {
+                            Image(systemName: "lock.shield")
+                                .font(.system(size: 38, weight: .light))
+                                .foregroundStyle(secondary.opacity(0.55))
+                            Text(selectedTagFilter == nil
+                                 ? L10n.t("В категории «Сайты» пока пусто", "No saved websites yet")
+                                 : L10n.t("Нет сайтов с тегом #\(selectedTagFilter!)", "No sites tagged #\(selectedTagFilter!)"))
+                                .font(ThemePalette.uiFont(15.5, weight: .semibold))
+                                .foregroundStyle(primary)
+                            Text(L10n.t(
+                                "Нажмите на щит на любом сайте → «В приватную папку», и ссылка появится здесь под Face ID.",
+                                "Tap the shield on any site → Send to Private Folder to store it here behind Face ID."
+                            ))
+                            .font(ThemePalette.uiFont(12.5))
+                            .foregroundStyle(secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 34)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 240)
+                    } else {
+                        LazyVStack(spacing: 8) {
+                            ForEach(filteredSites) { site in
+                                siteRowCard(site)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 32)
+                    }
+                } else if filteredMediaItems.isEmpty {
                     VStack(spacing: 10) {
-                        Image(systemName: selectedGroup == .video ? "video.slash" : "photo.on.rectangle")
+                        Image(systemName: selectedCategory == .video ? "video.slash" : "photo.on.rectangle")
                             .font(.system(size: 38, weight: .light))
                             .foregroundStyle(secondary.opacity(0.55))
                         Text(selectedTagFilter == nil
-                             ? (selectedGroup == .video
+                             ? (selectedCategory == .video
                                 ? L10n.t("В группе «Видео» пока пусто", "No saved videos yet")
                                 : L10n.t("В группе «Фото» пока пусто", "No saved photos yet"))
                              : L10n.t("Нет файлов с тегом #\(selectedTagFilter!)", "No items tagged #\(selectedTagFilter!)"))
                             .font(ThemePalette.uiFont(15.5, weight: .semibold))
                             .foregroundStyle(primary)
                         Text(L10n.t(
-                            "Файлы шифруются локально внутри Aura Web (без iCloud). Можно ставить свои теги на каждое фото и видео.",
-                            "Files are encrypted locally inside Aura Web (excluded from iCloud). Add custom tags to any photo or video."
+                            "Файлы шифруются локально внутри Aura Web (без iCloud). Можно ставить свои теги на каждое фото, видео и сайт.",
+                            "Files are encrypted locally inside Aura Web (excluded from iCloud). Add custom tags to any photo, video, or website."
                         ))
                         .font(ThemePalette.uiFont(12.5))
                         .foregroundStyle(secondary)
@@ -688,7 +991,7 @@ struct VaultMediaStorageView: View {
                     .frame(maxWidth: .infinity, minHeight: 240)
                 } else {
                     LazyVGrid(columns: columns, spacing: 6) {
-                        ForEach(filteredItems) { item in
+                        ForEach(filteredMediaItems) { item in
                             mediaTile(item)
                         }
                     }
@@ -696,46 +999,141 @@ struct VaultMediaStorageView: View {
                     .padding(.bottom, 32)
                 }
             }
+            .animation(.spring(response: 0.30, dampingFraction: 0.86), value: selectedCategory)
         }
     }
 
-    private func groupCard(_ kind: VaultMediaKind, count: Int, size: String, tint: Color) -> some View {
-        let active = selectedGroup == kind
+    private func groupCard(_ category: VaultCategory, count: Int, subtitle: String, tint: Color) -> some View {
+        let active = selectedCategory == category
         return Button {
             Haptics.selection()
-            withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
-                selectedGroup = kind
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                selectedCategory = category
             }
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image(systemName: kind.symbol)
-                        .font(.system(size: 16, weight: .semibold))
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 4) {
+                    Image(systemName: category.symbol)
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(active ? .white : tint)
-                        .frame(width: 32, height: 32)
-                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(active ? tint : tint.opacity(isLight ? 0.14 : 0.22)))
-                    Spacer()
+                        .frame(width: 28, height: 28)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(active ? tint : tint.opacity(isLight ? 0.14 : 0.22)))
+                    Spacer(minLength: 2)
                     Text("\(count)")
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
                         .foregroundStyle(active ? tint : primary)
                         .contentTransition(.numericText())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
-                Text(kind.title)
-                    .font(ThemePalette.uiFont(14.5, weight: .bold))
+                Text(category.title)
+                    .font(ThemePalette.uiFont(13.5, weight: .bold))
                     .foregroundStyle(primary)
-                Text(size)
-                    .font(.system(size: 11, design: .monospaced))
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
-            .padding(12)
+            .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(surface))
+            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(surface))
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
                     .strokeBorder(active ? tint : ThemePalette.hairline(), lineWidth: active ? 1.8 : 0.7)
             )
+            .scaleEffect(active ? 1.0 : 0.985)
         }
         .buttonStyle(LiquidPressStyle())
+    }
+
+    private func siteRowCard(_ site: VaultSavedSite) -> some View {
+        let isOnion = site.hostDisplay.hasSuffix(".onion")
+        let badgeColors: [Color] = isOnion
+            ? [Color(hex: "6D28D9"), Color(hex: "A855F7")]
+            : [Color(hex: "10B981"), Color(hex: "059669")]
+
+        return Button {
+            guard let url = site.url else { return }
+            Haptics.light()
+            vaultAuth.unlockIncognitoFromAuthorizedVault()
+            BrowserStore.shared.newTab(scope: .incognito, url: url, makeActive: true)
+            BrowserStore.shared.showSettings = false
+            dismiss()
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(LinearGradient(colors: badgeColors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 40, height: 40)
+                    Text(site.initialLetter)
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(site.title)
+                        .font(ThemePalette.uiFont(14.5, weight: .semibold))
+                        .foregroundStyle(primary)
+                        .lineLimit(1)
+                    Text(site.hostDisplay)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(isOnion ? Color(hex: "A855F7") : secondary)
+                        .lineLimit(1)
+                    if !site.tags.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 4) {
+                                ForEach(site.tags, id: \.self) { tag in
+                                    Text("#\(tag)")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(Color(hex: "28CD41"))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color(hex: "28CD41").opacity(isLight ? 0.12 : 0.18)))
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(minLength: 6)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(secondary.opacity(0.65))
+            }
+            .padding(11)
+            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(surface))
+            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(ThemePalette.hairline(), lineWidth: 0.7))
+        }
+        .buttonStyle(LiquidPressStyle())
+        .contextMenu {
+            Button(L10n.t("Открыть в частном доступе", "Open in Private"), systemImage: "eyeglasses") {
+                guard let url = site.url else { return }
+                vaultAuth.unlockIncognitoFromAuthorizedVault()
+                BrowserStore.shared.newTab(scope: .incognito, url: url, makeActive: true)
+                BrowserStore.shared.showSettings = false
+                dismiss()
+            }
+            Button(L10n.t("Открыть в обычной вкладке", "Open in Regular Tab"), systemImage: "globe") {
+                guard let url = site.url else { return }
+                BrowserStore.shared.newTab(scope: .regular, url: url, makeActive: true)
+                BrowserStore.shared.showSettings = false
+                dismiss()
+            }
+            Button(L10n.t("Теги…", "Tags…"), systemImage: "tag.fill") {
+                taggingSite = site
+            }
+            Button(L10n.t("Скопировать ссылку", "Copy Link"), systemImage: "doc.on.doc") {
+                ClipboardGuard.copySensitive(site.urlString, expiresIn: 45)
+                Haptics.light()
+                showBanner(L10n.t("Скопировано (45с)", "Copied (45s)"))
+            }
+            Divider()
+            Button(L10n.t("Удалить", "Delete"), systemImage: "trash", role: .destructive) {
+                mediaStore.deleteSite(site)
+                Haptics.warning()
+            }
+        }
     }
 
     private func tagChip(title: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -751,6 +1149,25 @@ struct VaultMediaStorageView: View {
         .buttonStyle(.plain)
     }
 
+    private func cachedThumb(for item: VaultMediaItem) -> UIImage? {
+        let key = item.id.uuidString as NSString
+        if let hit = VaultMediaStore.thumbCache.object(forKey: key) {
+            return hit
+        }
+        let img: UIImage?
+        if let tURL = mediaStore.thumbURL(for: item) {
+            img = UIImage(contentsOfFile: tURL.path)
+        } else if item.kind == .photo {
+            img = UIImage(contentsOfFile: mediaStore.fileURL(for: item).path)
+        } else {
+            img = nil
+        }
+        if let img {
+            VaultMediaStore.thumbCache.setObject(img, forKey: key)
+        }
+        return img
+    }
+
     private func mediaTile(_ item: VaultMediaItem) -> some View {
         Button {
             Haptics.light()
@@ -758,16 +1175,7 @@ struct VaultMediaStorageView: View {
         } label: {
             ZStack {
                 GeometryReader { g in
-                    let thumbImage: UIImage? = {
-                        if let tURL = mediaStore.thumbURL(for: item) {
-                            return UIImage(contentsOfFile: tURL.path)
-                        }
-                        if item.kind == .photo {
-                            return UIImage(contentsOfFile: mediaStore.fileURL(for: item).path)
-                        }
-                        return nil
-                    }()
-                    if let img = thumbImage {
+                    if let img = cachedThumb(for: item) {
                         Image(uiImage: img)
                             .resizable()
                             .scaledToFill()
@@ -827,6 +1235,7 @@ struct VaultMediaStorageView: View {
             }
             Divider()
             Button(L10n.t("Удалить", "Delete"), systemImage: "trash", role: .destructive) {
+                VaultMediaStore.thumbCache.removeObject(forKey: item.id.uuidString as NSString)
                 mediaStore.delete(item)
                 Haptics.warning()
             }
@@ -834,11 +1243,103 @@ struct VaultMediaStorageView: View {
     }
 
     private func showBanner(_ msg: String) {
-        importToast = msg
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+            importToast = msg
+        }
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if importToast == msg { importToast = nil }
+            if importToast == msg {
+                withAnimation(.easeOut(duration: 0.2)) { importToast = nil }
+            }
         }
+    }
+}
+
+// MARK: - Site Tag Editor Sheet
+
+struct VaultSiteTagEditorSheet: View {
+    let siteID: UUID
+    @ObservedObject var mediaStore: VaultMediaStore
+    @ObservedObject var settings: AppSettings
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var customTagDraft = ""
+
+    private var liveSite: VaultSavedSite? {
+        mediaStore.savedSites.first(where: { $0.id == siteID })
+    }
+
+    private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
+    private var surface: Color { ThemePalette.surface(mode: settings.themeMode) }
+    private var primary: Color { ThemePalette.primaryText(highContrast: true) }
+    private var secondary: Color { ThemePalette.secondaryText(highContrast: true) }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                if let site = liveSite {
+                    Text(L10n.t("Выберите теги для «\(site.hostDisplay)»:", "Select tags for \(site.hostDisplay):"))
+                        .font(ThemePalette.uiFont(13))
+                        .foregroundStyle(secondary)
+
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 95), spacing: 8)], alignment: .leading, spacing: 8) {
+                        ForEach(mediaStore.availableTags, id: \.self) { tag in
+                            let selected = site.tags.contains(tag)
+                            Button {
+                                mediaStore.toggleTag(tag, onSiteID: siteID)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: selected ? "checkmark.circle.fill" : "tag")
+                                        .font(.system(size: 11.5))
+                                    Text(tag)
+                                        .font(ThemePalette.uiFont(12.5, weight: .semibold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(selected ? .white : primary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .frame(maxWidth: .infinity)
+                                .background(Capsule().fill(selected ? Color(hex: "28CD41") : surface))
+                                .overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: selected ? 0 : 0.7))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Divider().padding(.vertical, 4)
+
+                    HStack(spacing: 8) {
+                        TextField(L10n.t("Свой тег…", "Custom tag…"), text: $customTagDraft)
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 11).fill(surface))
+                            .foregroundStyle(primary)
+                        Button(L10n.t("Добавить", "Add")) {
+                            if let tag = mediaStore.addAvailableTag(customTagDraft) {
+                                mediaStore.ensureTag(tag, onSiteID: siteID)
+                            }
+                            customTagDraft = ""
+                        }
+                        .font(ThemePalette.uiFont(13.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 11).fill(Color(hex: "34C759")))
+                        .disabled(customTagDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+                Spacer()
+            }
+            .padding(16)
+            .background(bg.ignoresSafeArea())
+            .navigationTitle(L10n.t("Теги сайта", "Website Tags"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L10n.t("Готово", "Done")) { dismiss() }.fontWeight(.semibold)
+                }
+            }
+        }
+        .preferredColorScheme(ThemePalette.colorScheme)
     }
 }
 

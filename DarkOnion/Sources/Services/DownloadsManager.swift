@@ -186,7 +186,7 @@ final class DownloadsManager: ObservableObject {
         save()
     }
 
-    func saveImageData(_ data: Data, suggestedName: String = "darkonion-image.jpg", sourceURL: String) -> Bool {
+    func saveImageData(_ data: Data, suggestedName: String = "auraweb-image.jpg", sourceURL: String) -> Bool {
         let safe = uniqueFilename(preferred: suggestedName)
         let url = downloadsDirectory.appendingPathComponent(safe)
         do {

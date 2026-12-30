@@ -396,7 +396,12 @@ final class ContentBlockerService {
       }, true);
 
       // 4) Block sneaky cross-origin <meta http-equiv="refresh"> redirects & transparent click-hijack overlays
+      var lastPurgeAt = 0;
       function purgeOverlays() {
+        if (document.hidden) return;
+        var now = Date.now();
+        if (now - lastPurgeAt < 900) return;
+        lastPurgeAt = now;
         try {
           var metas = document.querySelectorAll('meta[http-equiv="refresh" i]');
           for (var m = 0; m < metas.length; m++) {
@@ -408,7 +413,7 @@ final class ContentBlockerService {
             }
           }
           var nodes = document.querySelectorAll('div[style*="z-index"], a[style*="z-index"], div[onclick][style*="position"], div[style*="opacity: 0"], a[style*="opacity: 0"]');
-          var limit = Math.min(nodes.length, 60);
+          var limit = Math.min(nodes.length, 25);
           for (var i = 0; i < limit; i++) {
             var el = nodes[i];
             if (el.getAttribute && el.getAttribute('data-do-picker')) continue;
@@ -424,13 +429,13 @@ final class ContentBlockerService {
           }
         } catch(e) {}
       }
-      setTimeout(purgeOverlays, 500);
-      setTimeout(purgeOverlays, 1800);
+      setTimeout(purgeOverlays, 700);
+      setTimeout(purgeOverlays, 2400);
       if (window.MutationObserver) {
         var purgeTimer = null;
         var mo = new MutationObserver(function() {
-          if (purgeTimer) return;
-          purgeTimer = setTimeout(function() { purgeTimer = null; purgeOverlays(); }, 450);
+          if (purgeTimer || document.hidden) return;
+          purgeTimer = setTimeout(function() { purgeTimer = null; purgeOverlays(); }, 1200);
         });
         if (document.documentElement) {
           mo.observe(document.documentElement, { childList: true, subtree: true });

@@ -143,6 +143,7 @@ struct BottomLiquidBar: View {
         if tor.phase.isConnected { return ThemePalette.online.opacity(0.58) }
         if tor.phase.isConnecting { return ThemePalette.warning.opacity(0.55) }
         if case .error = tor.phase { return ThemePalette.danger.opacity(0.58) }
+        if store.activeScope == .incognito { return Color(hex: "818CF8").opacity(0.60) }
         if tor.isExternalVPNActive { return wpTheme.activeAccent.opacity(0.52) }
         return wpTheme.hasWallpaperTint ? wpTheme.activeAccent.opacity(0.32) : Color.white.opacity(isLight ? 0.0 : 0.14)
     }
@@ -207,7 +208,7 @@ struct BottomLiquidBar: View {
                 HStack(spacing: 4) {
                     Button {
                         Haptics.light()
-                        withAnimation(Motion.popover(reduced: settings.reducedMotionOverride)) {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
                             store.showShieldMenu.toggle()
                         }
                     } label: {

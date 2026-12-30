@@ -36,6 +36,11 @@ final class VaultAuthManager: ObservableObject {
         lastError = nil
     }
 
+    func unlockIncognitoFromAuthorizedVault() {
+        isIncognitoUnlocked = true
+        lastError = nil
+    }
+
     private var isAuthenticating = false
 
     func handleScenePhaseChange(isActive: Bool, isBackground: Bool) {

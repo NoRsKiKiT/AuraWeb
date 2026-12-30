@@ -112,7 +112,7 @@ struct TabsOverviewView: View {
                 .animation(
                     (isDraggingPager || isDraggingCapsule)
                         ? nil
-                        : .spring(response: 0.62, dampingFraction: 0.90, blendDuration: 0.22),
+                        : .spring(response: 0.36, dampingFraction: 0.88, blendDuration: 0.16),
                     value: activeIdx
                 )
                 .contentShape(Rectangle())
@@ -308,7 +308,7 @@ struct TabsOverviewView: View {
         if selectedScope == .incognito && target != .incognito {
             vaultAuth.lockIncognitoOnly()
         }
-        withAnimation(.spring(response: 0.62, dampingFraction: 0.90, blendDuration: 0.22)) {
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.88, blendDuration: 0.16)) {
             selectedScope = target
             searchText = ""
             showSearchField = false
@@ -463,21 +463,18 @@ struct TabsOverviewView: View {
 
     private var floatingBottomDock: some View {
         HStack(spacing: 10) {
-            // Left: New Tab (+)
+            // Left: New Tab (+) — opens clean Home screen in the current scope (no forced keyboard!)
             Button {
                 if isScopeLocked(selectedScope) {
                     Task { _ = await vaultAuth.authenticateIncognito() }
                     return
                 }
                 Haptics.light()
+                store.isEditingAddress = false
+                store.showShieldMenu = false
                 store.newTab(scope: selectedScope, url: nil, makeActive: true)
                 store.addressInput = ""
                 dismiss()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
-                    withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)) {
-                        store.isEditingAddress = true
-                    }
-                }
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 20, weight: .medium))
@@ -487,15 +484,38 @@ struct TabsOverviewView: View {
             }
             .buttonStyle(LiquidPressStyle())
 
-            // Center: 2-Item Liquid Glass Sliding Switcher (Zero clipping, exact Safari iOS 27 feel!)
+            // Center: 2-Item Liquid Glass Sliding Switcher (Zero clipping, smooth spring!)
             capsuleScopeSwitcher
                 .frame(maxWidth: .infinity)
                 .frame(height: 50)
 
-            // Right: Crisp Solid Blue Done (✓)
+            // Right: Crisp Solid Accent Done (✓) — stays in the selected scope (including Private!)
             Button {
                 Haptics.medium()
-                if store.activeScope != .incognito { vaultAuth.lockIncognitoOnly() }
+                if selectedScope == .incognito && !isScopeLocked(.incognito) {
+                    store.activeScope = .incognito
+                    if store.activeTab?.scope != .incognito {
+                        if let existing = store.tabs(for: .incognito).sorted(by: { $0.lastAccessedAt > $1.lastAccessedAt }).first {
+                            store.activeTabID = existing.id
+                        } else {
+                            store.newTab(scope: .incognito, url: nil, makeActive: true)
+                        }
+                    }
+                    store.syncActiveAddress()
+                    store.saveTabs()
+                } else {
+                    store.activeScope = .regular
+                    if store.activeTab?.scope != .regular {
+                        if let existing = store.tabs(for: .regular).sorted(by: { $0.lastAccessedAt > $1.lastAccessedAt }).first {
+                            store.activeTabID = existing.id
+                        } else {
+                            store.newTab(scope: .regular, url: nil, makeActive: true)
+                        }
+                    }
+                    vaultAuth.lockIncognitoOnly()
+                    store.syncActiveAddress()
+                    store.saveTabs()
+                }
                 dismiss()
             } label: {
                 Image(systemName: "checkmark")
@@ -567,7 +587,7 @@ struct TabsOverviewView: View {
                     .animation(
                         isDraggingCapsule
                             ? nil
-                            : .spring(response: 0.62, dampingFraction: 0.90, blendDuration: 0.22),
+                            : .spring(response: 0.36, dampingFraction: 0.88, blendDuration: 0.16),
                         value: activeIdx
                     )
                     .animation(.spring(response: 0.26, dampingFraction: 0.82), value: isDraggingCapsule)
@@ -613,7 +633,7 @@ struct TabsOverviewView: View {
                         } else {
                             targetIdx = activeIdx
                         }
-                        withAnimation(.spring(response: 0.62, dampingFraction: 0.90, blendDuration: 0.22)) {
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.88, blendDuration: 0.16)) {
                             isDraggingCapsule = false
                             capsuleDragOffset = 0
                             switchScope(to: scopeOrder[targetIdx])

@@ -150,7 +150,7 @@ final class VideoDownloadService: NSObject, ObservableObject {
         progressByID[video.id] = 0.02
         statusByID[video.id] = L10n.t("Подготовка…", "Preparing…")
 
-        let cleanTitle = sanitizeFilename(video.title.isEmpty ? "darkonion-video" : video.title)
+        let cleanTitle = sanitizeFilename(video.title.isEmpty ? "auraweb-video" : video.title)
         let ext = video.format.fileExtension
         let preferredName = "\(cleanTitle).\(ext)"
         let uniqueName = DownloadsManager.shared.uniqueFilename(preferred: preferredName)

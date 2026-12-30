@@ -206,6 +206,7 @@ struct RootBrowserView: View {
                                 .foregroundStyle(.white.opacity(0.9))
                         }
                     }
+                    .allowsHitTesting(false)
                     .transition(.opacity)
                     .zIndex(100)
                 }
@@ -214,7 +215,6 @@ struct RootBrowserView: View {
                 AppleTranslationHostView()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(Motion.popover(reduced: settings.reducedMotionOverride), value: store.showShieldMenu)
             .background {
                 let needsWallpaper = (store.activeTab?.url == nil) || store.showTabsOverview
                 if needsWallpaper {
@@ -796,23 +796,14 @@ struct RootBrowserView: View {
                             closeShieldMenu()
                         }
 
-                        // OLED Night Dimmer Slider
-                        VStack(spacing: 4) {
-                            HStack(spacing: 8) {
-                                Image(systemName: "sun.min.fill")
-                                    .font(.system(size: 13.5))
-                                    .foregroundStyle(subFg)
-                                Text(L10n.t("Затемнение OLED", "OLED Dimmer"))
-                                    .font(ThemePalette.uiFont(13.5, weight: .medium))
-                                    .foregroundStyle(fg.opacity(0.92))
-                                Spacer()
-                                Text("\(Int((settings.comicBrightnessDimmer * 100).rounded()))%")
-                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(subFg)
-                            }
-                            Slider(value: $settings.comicBrightnessDimmer, in: 0...0.75)
-                                .tint(wpTheme.activeAccent)
-                        }
+                        // OLED Night Dimmer (smooth custom slider — zero ScrollView fight or stretched thumb)
+                        AuraDimmerSlider(
+                            value: $settings.comicBrightnessDimmer,
+                            accent: wpTheme.activeAccent,
+                            fg: fg,
+                            subFg: subFg,
+                            isLight: isLight
+                        )
                         .padding(.horizontal, 16)
                         .padding(.vertical, 6)
 
@@ -1082,8 +1073,88 @@ struct RootBrowserView: View {
     }
 
     private func closeShieldMenu() {
-        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.18)) {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
             store.showShieldMenu = false
+        }
+    }
+}
+
+private struct AuraDimmerSlider: View {
+    @Binding var value: Double
+    let accent: Color
+    let fg: Color
+    let subFg: Color
+    let isLight: Bool
+
+    @State private var localValue: Double = 0
+    @State private var isDragging = false
+
+    private let maxDimmer: Double = 0.75
+
+    var body: some View {
+        let ratio = max(0, min(1, localValue / maxDimmer))
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "sun.min.fill")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(isDragging ? accent : subFg)
+                Text(L10n.t("Затемнение OLED", "OLED Dimmer"))
+                    .font(ThemePalette.uiFont(13.5, weight: .medium))
+                    .foregroundStyle(fg.opacity(0.92))
+                Spacer()
+                Text("\(Int((localValue * 100).rounded()))%")
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(isDragging ? accent : subFg)
+                    .contentTransition(.numericText())
+            }
+            GeometryReader { geo in
+                let trackW = max(1, geo.size.width)
+                let thumbSize: CGFloat = isDragging ? 22 : 18
+                let usableW = max(1, trackW - thumbSize)
+                let thumbX = usableW * ratio
+
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.16))
+                        .frame(height: 5)
+                    Capsule()
+                        .fill(accent)
+                        .frame(width: max(6, thumbX + thumbSize * 0.5), height: 5)
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: thumbSize, height: thumbSize)
+                        .shadow(color: .black.opacity(0.28), radius: isDragging ? 5 : 3, y: 1)
+                        .overlay(Circle().strokeBorder(isLight ? Color.black.opacity(0.08) : Color.clear, lineWidth: 0.6))
+                        .offset(x: thumbX)
+                }
+                .frame(height: 24)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { g in
+                            if !isDragging {
+                                isDragging = true
+                                Haptics.soft()
+                            }
+                            let nextRatio = max(0, min(1, g.location.x / trackW))
+                            localValue = nextRatio * maxDimmer
+                        }
+                        .onEnded { g in
+                            let nextRatio = max(0, min(1, g.location.x / trackW))
+                            let finalVal = nextRatio * maxDimmer
+                            localValue = finalVal
+                            value = finalVal
+                            withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                                isDragging = false
+                            }
+                        }
+                )
+            }
+            .frame(height: 24)
+        }
+        .onAppear { localValue = value }
+        .onChange(of: value) { _, newVal in
+            if !isDragging { localValue = newVal }
         }
     }
 }

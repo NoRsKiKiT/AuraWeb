@@ -655,7 +655,7 @@ struct WebViewContainer: UIViewRepresentable {
                 Task {
                     if let (data, ext) = await ImageSaveService.downloadOriginalImageData(from: imageURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua) {
                         let baseName = imageURL.deletingPathExtension().lastPathComponent
-                        let safeBase = baseName.isEmpty ? "darkonion-photo" : baseName
+                        let safeBase = baseName.isEmpty ? "auraweb-photo" : baseName
                         let filename = "\(safeBase).\(ext)"
                         await MainActor.run {
                             ImageSaveService.saveOriginalImageToPhotos(data: data, filename: filename) { ok, msg in
@@ -701,7 +701,7 @@ struct WebViewContainer: UIViewRepresentable {
                 Task {
                     if let (data, ext) = await ImageSaveService.downloadOriginalImageData(from: imageURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua) {
                         let baseName = imageURL.deletingPathExtension().lastPathComponent
-                        let safeBase = baseName.isEmpty ? "darkonion-photo" : baseName
+                        let safeBase = baseName.isEmpty ? "auraweb-photo" : baseName
                         let filename = "\(safeBase).\(ext)"
                         await MainActor.run {
                             let ok = DownloadsManager.shared.saveImageData(data, suggestedName: filename, sourceURL: imageURL.absoluteString)

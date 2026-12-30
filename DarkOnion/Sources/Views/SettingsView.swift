@@ -1213,7 +1213,14 @@ private struct VaultSettingsRow: View {
                 .lineLimit(1)
                 .layoutPriority(1)
             Spacer(minLength: 6)
-            Text(vaultMedia.items.isEmpty ? "Face ID" : "\(vaultMedia.photoCount) ф • \(vaultMedia.videoCount) в")
+            let summary: String = {
+                var parts: [String] = []
+                if vaultMedia.photoCount > 0 { parts.append("\(vaultMedia.photoCount) ф") }
+                if vaultMedia.videoCount > 0 { parts.append("\(vaultMedia.videoCount) в") }
+                if vaultMedia.siteCount > 0 { parts.append("\(vaultMedia.siteCount) с") }
+                return parts.isEmpty ? "Face ID" : parts.joined(separator: " • ")
+            }()
+            Text(summary)
                 .font(ThemePalette.uiFont(14))
                 .foregroundStyle(textSecondary)
                 .lineLimit(1)
