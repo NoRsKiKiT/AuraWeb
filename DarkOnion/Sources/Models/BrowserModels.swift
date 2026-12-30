@@ -957,7 +957,7 @@ enum TranslationLanguage: String, CaseIterable, Codable, Identifiable {
         case .es: return "Español"
         }
     }
-    var translateActionTitle: String {
+    @MainActor var translateActionTitle: String {
         L10n.t("Перевести сайт", "Translate Site")
     }
 }
