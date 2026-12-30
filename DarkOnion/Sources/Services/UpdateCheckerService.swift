@@ -74,7 +74,7 @@ final class UpdateCheckerService: ObservableObject {
 
     private init() {}
 
-    func checkForUpdates(useTorProxy: Bool = false) async {
+    func checkForUpdates(useTorProxy: Bool = false, silent: Bool = false) async {
         guard state != .checking else { return }
         if useTorProxy && !TorManager.shared.phase.isConnected {
             state = .failed(L10n.t("Сначала подключите Tor или отключите проверку через Tor.", "Connect Tor first or turn off checking via Tor."))
@@ -180,7 +180,7 @@ final class UpdateCheckerService: ObservableObject {
             )
             lastCheckedAt = Date()
             state = isNewer ? .updateAvailable(info) : .upToDate(info)
-            if isNewer { Haptics.success() }
+            if isNewer && !silent { Haptics.success() }
         } catch {
             state = .failed(L10n.t("Ошибка проверки: \(error.localizedDescription)", "Check failed: \(error.localizedDescription)"))
         }

@@ -60,17 +60,17 @@ struct SettingsView: View {
                         .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 6, trailing: 0))
                 }
 
-                // 1. Browser Core (native Menu Pickers prevent Liquid Glass row shifting)
+                // 1. Browser Core (Telegram jewel-tone icons + native Menu Pickers)
                 Section {
                     NavigationLink(value: SettingsRoute.general) {
-                        compactRow("gear", Color(hex: "8E8E93"),
+                        compactRow("gearshape.fill", [Color(hex: "636366"), Color(hex: "8E8E93")],
                                    L10n.t("Основные", "General"),
                                    nil, showChevron: false)
                     }
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
-                        iosIcon("magnifyingglass", accent)
+                        iosIcon("magnifyingglass", [Color(hex: "007AFF"), Color(hex: "38BDF8")])
                         Picker(selection: $settings.defaultSearchEngine) {
                             ForEach(SearchEngine.selectableSearchEngines) { eng in
                                 Text(eng.isOnion ? "\(eng.title) (.onion)" : eng.title).tag(eng)
@@ -86,7 +86,7 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
-                        iosIcon("globe", accent)
+                        iosIcon("globe", [Color(hex: "0EA5E9"), Color(hex: "22D3EE")])
                         Picker(selection: $settings.language) {
                             ForEach(AppLanguage.allCases) { lang in
                                 Text(lang.title).tag(lang)
@@ -102,7 +102,7 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
-                        iosIcon("translate", Color(hex: "5856D6"))
+                        iosIcon("translate", [Color(hex: "5856D6"), Color(hex: "8B5CF6")])
                         Picker(selection: $settings.translationTarget) {
                             ForEach(TranslationLanguage.allCases) { lang in
                                 Text(lang.title).tag(lang)
@@ -121,14 +121,17 @@ struct SettingsView: View {
                 // 2. Protection, Tor & Vault
                 Section {
                     NavigationLink(value: SettingsRoute.privacy) {
-                        compactRow("hand.raised.fill", accent,
+                        compactRow("hand.raised.fill", [Color(hex: "28CD41"), Color(hex: "34C759")],
                                    L10n.t("Конфиденциальность", "Privacy & Security"),
-                                   settings.adBlockMode == .off ? L10n.t("Выкл", "Off") : settings.adBlockMode.title, showChevron: false)
+                                   settings.adBlockMode == .off
+                                       ? L10n.t("Выкл", "Off")
+                                       : (settings.adBlockMode == .standard ? L10n.t("Баз.", "Std") : L10n.t("Вкл", "On")),
+                                   showChevron: false)
                     }
                     .listRowBackground(rowBg)
 
                     NavigationLink(value: SettingsRoute.passwords) {
-                        compactRow("key.fill", Color(hex: "8E8E93"),
+                        compactRow("key.fill", [Color(hex: "F59E0B"), Color(hex: "FBBF24")],
                                    L10n.t("Пароли", "Passwords"), "Face ID", showChevron: false)
                     }
                     .listRowBackground(rowBg)
@@ -139,7 +142,7 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
 
                     HStack(spacing: 12) {
-                        iosIcon("bolt.fill", Color(hex: "34C759"))
+                        iosIcon("bolt.fill", [Color(hex: "7C3AED"), Color(hex: "A855F7")])
                         Toggle(L10n.t("Автоподключение Tor", "Auto-connect Tor"), isOn: $settings.autoConnectTor)
                             .font(ThemePalette.uiFont(15.5))
                             .tint(accent)
@@ -150,20 +153,20 @@ struct SettingsView: View {
                 // 3. Appearance & Library
                 Section {
                     NavigationLink(value: SettingsRoute.personalization) {
-                        compactRow("paintbrush.fill", Color(hex: "FF2D55"),
+                        compactRow("paintbrush.fill", [Color(hex: "FF3B30"), Color(hex: "FF6B4A")],
                                    L10n.t("Персонализация", "Personalization"),
                                    settings.themeMode.title, showChevron: false)
                     }
                     .listRowBackground(rowBg)
 
                     NavigationLink(value: SettingsRoute.downloads) {
-                        compactRow("arrow.down.circle.fill", accent,
+                        compactRow("arrow.down.circle.fill", [Color(hex: "0284C7"), Color(hex: "38BDF8")],
                                    L10n.t("Загрузки", "Downloads"), nil, showChevron: false)
                     }
                     .listRowBackground(rowBg)
 
                     NavigationLink(value: SettingsRoute.history) {
-                        compactRow("clock.fill", Color(hex: "8E8E93"),
+                        compactRow("clock.fill", [Color(hex: "0D9488"), Color(hex: "2DD4BF")],
                                    L10n.t("История", "History"),
                                    browser.history.isEmpty ? nil : "\(browser.history.count)", showChevron: false)
                     }
@@ -183,13 +186,13 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
 
                     Button { showDiagnosticsSheet = true } label: {
-                        settingsNavRow("stethoscope", Color(hex: "8E8E93"),
+                        settingsNavRow("stethoscope", [Color(hex: "475569"), Color(hex: "64748B")],
                                        L10n.t("Диагностика", "Diagnostics"), nil)
                     }
                     .listRowBackground(rowBg)
 
                     NavigationLink(value: SettingsRoute.about) {
-                        compactRow("info.circle.fill", Color(hex: "5856D6"),
+                        compactRow("info.circle.fill", [Color(hex: "4F46E5"), Color(hex: "818CF8")],
                                    L10n.t("О приложении", "About Aura Web"),
                                    nil, showChevron: false)
                     }
@@ -255,7 +258,7 @@ struct SettingsView: View {
                     return Date().timeIntervalSince(last) > 300
                 }()
                 if shouldCheck && checker.state != .checking {
-                    await checker.checkForUpdates(useTorProxy: settings.updateCheckViaTor)
+                    await checker.checkForUpdates(useTorProxy: settings.updateCheckViaTor, silent: true)
                 }
             }
         }
@@ -418,22 +421,24 @@ struct SettingsView: View {
             .foregroundStyle(.secondary.opacity(0.45))
     }
 
-    private func iosIcon(_ symbol: String, _ color: Color) -> some View {
-        TelegramSquircleIcon(symbol: symbol, colors: [color], size: 28)
+    private func iosIcon(_ symbol: String, _ colors: [Color]) -> some View {
+        TelegramSquircleIcon(symbol: symbol, colors: colors, size: 28)
     }
 
-    private func settingsNavRow(_ symbol: String, _ color: Color, _ title: String, _ value: String?) -> some View {
-        compactRow(symbol, color, title, value, showChevron: true)
+    private func settingsNavRow(_ symbol: String, _ colors: [Color], _ title: String, _ value: String?) -> some View {
+        compactRow(symbol, colors, title, value, showChevron: true)
     }
 
-    private func compactRow(_ symbol: String, _ color: Color, _ title: String, _ value: String?, showChevron: Bool = true, valueAccent: Bool = false) -> some View {
+    private func compactRow(_ symbol: String, _ colors: [Color], _ title: String, _ value: String?, showChevron: Bool = true, valueAccent: Bool = false) -> some View {
         HStack(spacing: 12) {
-            TelegramSquircleIcon(symbol: symbol, colors: [color], size: 28)
+            TelegramSquircleIcon(symbol: symbol, colors: colors, size: 28)
             Text(title)
                 .font(ThemePalette.uiFont(15.5, weight: .regular))
                 .foregroundStyle(textPrimary)
                 .lineLimit(1)
-            Spacer(minLength: 8)
+                .minimumScaleFactor(0.9)
+                .layoutPriority(1)
+            Spacer(minLength: 6)
             if let value {
                 if valueAccent {
                     Text(value)
@@ -442,11 +447,13 @@ struct SettingsView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2.5)
                         .background(Capsule().fill(Color(hex: "34C759")))
+                        .lineLimit(1)
                 } else {
                     Text(value)
-                        .font(ThemePalette.uiFont(14.5))
+                        .font(ThemePalette.uiFont(14))
                         .foregroundStyle(textSecondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
             }
             if showChevron {
@@ -811,232 +818,184 @@ private struct DiagnosticsView: View {
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 12) {
-                // 4 Wide Rectangular Live Telemetry Cards
-                VStack(spacing: 10) {
-                    diagRectCard(
-                        symbol: tor.phase.isConnected ? "checkmark.shield.fill" : "shield.lefthalf.filled",
-                        title: "Tor",
-                        sub: tor.phase.isConnected ? tor.activeTransportLabel : L10n.t("Сеть не подключена", "Disconnected"),
-                        value: tor.phase.isConnected ? (tor.currentLatencyMs > 0 ? TorManager.formatLatency(tor.currentLatencyMs) : L10n.t("Онлайн", "Online")) : "OFF",
-                        badge: tor.phase.isConnected ? L10n.t("АКТИВЕН", "ON") : "OFF",
-                        tint: tor.phase.isConnected ? Color(hex: "34C759") : accent
-                    )
-                    diagRectCard(
-                        symbol: tor.isExternalVPNActive ? "network.badge.shield.half.filled" : "wifi",
-                        title: L10n.t("Сеть и VPN", "Network & VPN"),
-                        sub: tor.isExternalVPNActive
-                            ? (tor.detectedVPNInterface.isEmpty ? L10n.t("Туннель активен", "Tunnel active") : tor.detectedVPNInterface)
-                            : L10n.t("Прямое подключение", "Direct connection"),
-                        value: tor.isExternalVPNActive ? "VPN" : tor.currentNetworkKind.title,
-                        badge: tor.isExternalVPNActive ? L10n.t("VPN", "VPN") : L10n.t("ПРЯМОЕ", "DIRECT"),
-                        tint: tor.isExternalVPNActive ? Color(hex: "34C759") : accent
-                    )
-                    diagRectCard(
-                        symbol: "hand.raised.shield.fill",
-                        title: "Aura Block",
-                        sub: L10n.t("Режим: \(settings.adBlockMode.title) • Правил: \(ContentBlockerService.totalBuiltInDomains + settings.customBlockedDomains.count)", "Mode: \(settings.adBlockMode.title) • Rules: \(ContentBlockerService.totalBuiltInDomains + settings.customBlockedDomains.count)"),
-                        value: "\(totalBlocked)",
-                        badge: settings.adBlockMode == .off ? "OFF" : "PRO",
-                        tint: settings.adBlockMode == .off ? Color(hex: "8E8E93") : Color(hex: "34C759")
-                    )
-                    diagRectCard(
-                        symbol: "antenna.radiowaves.left.and.right",
-                        title: L10n.t("Мосты Tor", "Tor Bridges"),
-                        sub: L10n.t("Онлайн: \(bridgeStore.bridges.filter { $0.lastStatus == .online }.count) • Своих: \(bridgeStore.bridges.filter(\.isCustom).count)", "Online: \(bridgeStore.bridges.filter { $0.lastStatus == .online }.count) • Custom: \(bridgeStore.bridges.filter(\.isCustom).count)"),
-                        value: "\(selectedBridges)/\(bridgeStore.bridges.count)",
-                        badge: L10n.t("ВЫБРАНО", "ACTIVE"),
-                        tint: accent
-                    )
-                }
+        let onlineBridges = bridgeStore.bridges.filter { $0.lastStatus == .online }.count
+        let customBridges = bridgeStore.bridges.filter(\.isCustom).count
+        let bestPing = bridgeStore.bridges.compactMap { $0.lastStatus == .online ? $0.latencyMs : nil }.min()
+        let rulesCount = ContentBlockerService.totalBuiltInDomains + settings.customBlockedDomains.count
+        let iosVer = UIDevice.current.systemVersion
+        let vaultCount = VaultMediaStore.shared.items.count
+        let isTorOn = tor.phase.isConnected
 
-                // Quick Actions Strip
-                HStack(spacing: 10) {
-                    Button {
-                        Haptics.light()
-                        tor.refreshVPNStatus()
-                        BrowserStore.shared.showToast(L10n.t("Сеть перепроверена", "Network checked"), symbol: "arrow.clockwise", style: .info)
-                    } label: {
-                        Label(L10n.t("Проверить VPN", "Check VPN"), systemImage: "arrow.clockwise")
-                            .font(ThemePalette.uiFont(13.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(accent))
+        return List {
+            // Compact Live Status Bar + Inline Actions
+            Section {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill((isTorOn ? Color(hex: "34C759") : accent).opacity(isLight ? 0.14 : 0.22))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: isTorOn ? "checkmark.shield.fill" : "shield.lefthalf.filled")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(isTorOn ? Color(hex: "34C759") : accent)
                     }
-                    .buttonStyle(LiquidPressStyle())
 
-                    Button {
-                        copyReport()
-                    } label: {
-                        Label(L10n.t("Копировать", "Copy"), systemImage: "doc.on.doc")
-                            .font(ThemePalette.uiFont(13.5, weight: .semibold))
-                            .foregroundStyle(textPrimary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(cardBg))
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(ThemePalette.cardBorder(mode: settings.themeMode), lineWidth: 0.8))
-                    }
-                    .buttonStyle(LiquidPressStyle())
-                }
-
-                // System & Engine Specs Card
-                VStack(spacing: 0) {
-                    sectionTitle(L10n.t("КОМПОНЕНТЫ И СИСТЕМА", "COMPONENTS & SYSTEM"))
-                    specRow("Aura Web", "V 1.0 • \(commitShort)")
-                    specDivider
-                    specRow("Tor", "0.4.9.18 (CTor)")
-                    specDivider
-                    specRow("Transports", "Lyrebird 0.10.1 / Snowflake")
-                    specDivider
-                    specRow(L10n.t("Трекеры блок.", "Trackers blocked"), "\(settings.totalBlockedTrackers)")
-                    specDivider
-                    specRow(L10n.t("Редиректы блок.", "Popups blocked"), "\(settings.totalBlockedRedirects)")
-                    specDivider
-                    specRow(L10n.t("Выходной IP", "Exit IP"), tor.phase.isConnected && !tor.lastExitIP.isEmpty ? tor.lastExitIP : "—")
-                    specDivider
-                    specRow(L10n.t("Экран", "Display"), "\(Int(UIScreen.main.bounds.width))×\(Int(UIScreen.main.bounds.height)) pt")
-                }
-                .padding(.bottom, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(cardBg)
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ThemePalette.cardBorder(mode: settings.themeMode), lineWidth: 0.7))
-                )
-
-                // Collapsible Live Tor Log Tail
-                VStack(alignment: .leading, spacing: 8) {
-                    Button {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                            showRecentLogs.toggle()
-                        }
-                    } label: {
-                        HStack {
-                            Label(L10n.t("Последние события Tor", "Recent Tor Log"), systemImage: "terminal")
-                                .font(ThemePalette.uiFont(14, weight: .semibold))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(isTorOn ? L10n.t("Tor подключён", "Tor Connected") : "Tor OFF")
+                                .font(ThemePalette.uiFont(15.5, weight: .bold))
                                 .foregroundStyle(textPrimary)
-                            Spacer()
-                            Text("\(tor.logs.count)")
-                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            Text("V 1.0")
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                                 .foregroundStyle(textSecondary)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(textSecondary)
-                                .rotationEffect(.degrees(showRecentLogs ? 90 : 0))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.10)))
                         }
+                        Text(isTorOn
+                             ? "\(tor.activeTransportLabel)\(tor.currentLatencyMs > 0 ? " • \(TorManager.formatLatency(tor.currentLatencyMs))" : "")"
+                             : (tor.isExternalVPNActive ? L10n.t("VPN обнаружен • \(tor.currentNetworkKind.title)", "VPN active • \(tor.currentNetworkKind.title)") : tor.currentNetworkKind.title))
+                            .font(ThemePalette.uiFont(12))
+                            .foregroundStyle(textSecondary)
+                            .lineLimit(1)
                     }
-                    .buttonStyle(.plain)
 
-                    if showRecentLogs {
-                        let tail = Array(tor.logs.suffix(12))
-                        if tail.isEmpty {
-                            Text(L10n.t("Логов пока нет", "No logs yet"))
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(textSecondary)
-                        } else {
-                            VStack(alignment: .leading, spacing: 4) {
-                                ForEach(Array(tail.enumerated()), id: \.offset) { _, line in
-                                    Text(line)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(textSecondary)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                            }
-                            .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isLight ? Color.black.opacity(0.04) : Color.black.opacity(0.28)))
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: 6) {
+                        Button {
+                            Haptics.light()
+                            tor.refreshVPNStatus()
+                            BrowserStore.shared.showToast(L10n.t("Сеть перепроверена", "Network checked"), symbol: "arrow.clockwise", style: .info)
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, height: 34)
+                                .background(Circle().fill(accent))
                         }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            copyReport()
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(textPrimary)
+                                .frame(width: 34, height: 34)
+                                .background(Circle().fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.10)))
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .padding(14)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(cardBg)
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ThemePalette.cardBorder(mode: settings.themeMode), lineWidth: 0.7))
-                )
+                .padding(.vertical, 2)
+                .listRowBackground(cardBg)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 28)
+
+            // Compact Live Subsystems
+            Section(L10n.t("СЕТЬ И ЗАЩИТА", "NETWORK & SHIELD")) {
+                diagRow("wifi", [Color(hex: "007AFF"), Color(hex: "38BDF8")],
+                        L10n.t("VPN и канал", "VPN & Link"),
+                        tor.isExternalVPNActive
+                            ? (tor.detectedVPNInterface.isEmpty ? "VPN • \(tor.currentNetworkKind.title)" : "VPN (\(tor.detectedVPNInterface))")
+                            : tor.currentNetworkKind.title)
+                diagRow("antenna.radiowaves.left.and.right", [Color(hex: "7C3AED"), Color(hex: "A855F7")],
+                        L10n.t("Мосты Tor", "Tor Bridges"),
+                        "\(selectedBridges)/\(bridgeStore.bridges.count) • \(L10n.t("онлайн", "on")) \(onlineBridges)\(bestPing != nil ? " • \(bestPing!)мс" : "")")
+                diagRow("globe", [Color(hex: "0EA5E9"), Color(hex: "22D3EE")],
+                        L10n.t("Выходной IP", "Exit IP"),
+                        isTorOn && !tor.lastExitIP.isEmpty ? tor.lastExitIP : "—")
+                diagRow("hand.raised.shield.fill", [Color(hex: "28CD41"), Color(hex: "34C759")],
+                        "Aura Block",
+                        "\(settings.adBlockMode == .off ? "OFF" : settings.adBlockMode.title) • \(rulesCount) • +\(totalBlocked)")
+                diagRow("lock.fill", [Color(hex: "EC4899"), Color(hex: "F43F5E")],
+                        L10n.t("Хранилище", "Encrypted Vault"),
+                        "AES-256 • \(vaultCount)")
+            }
+
+            // Compact Build & Engine Specs
+            Section(L10n.t("СИСТЕМА", "SYSTEM")) {
+                diagSpec("Aura Web", "V 1.0 (\(commitShort))")
+                diagSpec("Tor / PT", "0.4.9.18 • Lyrebird 0.10.1")
+                diagSpec(L10n.t("Своих мостов", "Custom bridges"), "\(customBridges)")
+                diagSpec(L10n.t("Трекеры / попапы", "Trackers / popups"), "\(settings.totalBlockedTrackers) / \(settings.totalBlockedRedirects)")
+                diagSpec("iOS / Screen", "\(iosVer) • \(Int(UIScreen.main.bounds.width))×\(Int(UIScreen.main.bounds.height)) pt")
+            }
+
+            // Collapsible Tor Log Tail
+            Section {
+                DisclosureGroup(isExpanded: $showRecentLogs) {
+                    let tail = Array(tor.logs.suffix(15))
+                    if tail.isEmpty {
+                        Text(L10n.t("Логов пока нет", "No logs yet"))
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(textSecondary)
+                            .listRowBackground(cardBg)
+                    } else {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(Array(tail.enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(textSecondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .listRowBackground(cardBg)
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        TelegramSquircleIcon(symbol: "terminal.fill", colors: [Color(hex: "475569"), Color(hex: "64748B")], size: 26)
+                        Text(L10n.t("События Tor", "Tor Log"))
+                            .font(ThemePalette.uiFont(14.5, weight: .medium))
+                            .foregroundStyle(textPrimary)
+                        Spacer()
+                        Text("\(tor.logs.count)")
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(textSecondary)
+                    }
+                }
+                .listRowBackground(cardBg)
+            }
         }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(.compact)
+        .scrollContentBackground(.hidden)
         .background(bg.ignoresSafeArea())
         .navigationTitle(L10n.t("Диагностика", "Diagnostics"))
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func diagRectCard(symbol: String, title: String, sub: String, value: String, badge: String, tint: Color) -> some View {
-        HStack(spacing: 13) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(tint.opacity(isLight ? 0.14 : 0.22))
-                    .frame(width: 42, height: 42)
-                Image(systemName: symbol)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(tint)
-            }
-
-            VStack(alignment: .leading, spacing: 2.5) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(ThemePalette.uiFont(15, weight: .semibold))
-                        .foregroundStyle(textPrimary)
-                        .lineLimit(1)
-                    Text(badge)
-                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(tint)
-                        .padding(.horizontal, 5.5)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(tint.opacity(isLight ? 0.12 : 0.18)))
-                }
-                Text(sub)
-                    .font(ThemePalette.uiFont(12))
-                    .foregroundStyle(textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.84)
-            }
-
-            Spacer(minLength: 8)
-
-            Text(value)
-                .font(.system(size: 18, weight: .bold, design: .rounded))
+    private func diagRow(_ symbol: String, _ colors: [Color], _ title: String, _ value: String) -> some View {
+        HStack(spacing: 11) {
+            TelegramSquircleIcon(symbol: symbol, colors: colors, size: 26)
+            Text(title)
+                .font(ThemePalette.uiFont(14.5, weight: .regular))
                 .foregroundStyle(textPrimary)
+                .lineLimit(1)
+                .layoutPriority(1)
+            Spacer(minLength: 6)
+            Text(value)
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .foregroundStyle(textSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(cardBg)
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(tint.opacity(0.24), lineWidth: 0.85))
-        )
+        .listRowBackground(cardBg)
     }
 
-    private func sectionTitle(_ s: String) -> some View {
+    private func diagSpec(_ k: String, _ v: String) -> some View {
         HStack {
-            Text(s)
-                .font(ThemePalette.uiFont(11, weight: .semibold))
+            Text(k)
+                .font(ThemePalette.uiFont(14))
+                .foregroundStyle(textPrimary)
+            Spacer(minLength: 8)
+            Text(v)
+                .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(textSecondary)
-            Spacer()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 6)
-    }
-
-    private var specDivider: some View {
-        Divider().overlay(ThemePalette.hairline()).padding(.leading, 14)
-    }
-
-    private func specRow(_ k: String, _ v: String) -> some View {
-        HStack {
-            Text(k).font(ThemePalette.uiFont(14)).foregroundStyle(textPrimary)
-            Spacer()
-            Text(v).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(textSecondary).lineLimit(1)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .listRowBackground(cardBg)
     }
 
     private func copyReport() {
@@ -1319,14 +1278,15 @@ private struct VaultSettingsRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            TelegramSquircleIcon(symbol: "faceid", colors: [Color(hex: "34C759")], size: 28)
+            TelegramSquircleIcon(symbol: "faceid", colors: [Color(hex: "EC4899"), Color(hex: "F43F5E")], size: 28)
             Text(title)
                 .font(ThemePalette.uiFont(15.5, weight: .regular))
                 .foregroundStyle(textPrimary)
                 .lineLimit(1)
-            Spacer(minLength: 8)
+                .layoutPriority(1)
+            Spacer(minLength: 6)
             Text(vaultMedia.items.isEmpty ? "Face ID" : "\(vaultMedia.photoCount) ф • \(vaultMedia.videoCount) в")
-                .font(ThemePalette.uiFont(14.5))
+                .font(ThemePalette.uiFont(14))
                 .foregroundStyle(textSecondary)
                 .lineLimit(1)
         }
@@ -1341,14 +1301,15 @@ private struct ArchiveSettingsRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            TelegramSquircleIcon(symbol: "tray.full.fill", colors: [ThemePalette.accent], size: 28)
+            TelegramSquircleIcon(symbol: "tray.full.fill", colors: [Color(hex: "F97316"), Color(hex: "FB923C")], size: 28)
             Text(L10n.t("Оффлайн-архив", "Offline Archive"))
                 .font(ThemePalette.uiFont(15.5, weight: .regular))
                 .foregroundStyle(textPrimary)
                 .lineLimit(1)
-            Spacer(minLength: 8)
+                .layoutPriority(1)
+            Spacer(minLength: 6)
             Text("\(archive.items.count)")
-                .font(ThemePalette.uiFont(14.5))
+                .font(ThemePalette.uiFont(14))
                 .foregroundStyle(textSecondary)
                 .lineLimit(1)
         }
@@ -1364,12 +1325,17 @@ private struct UpdatesSettingsRow: View {
     var body: some View {
         let hasBadge = updateChecker.hasUpdateBadge
         HStack(spacing: 12) {
-            TelegramSquircleIcon(symbol: "arrow.down.app.fill", colors: [Color(hex: "34C759")], size: 28)
+            TelegramSquircleIcon(
+                symbol: "arrow.down.app.fill",
+                colors: hasBadge ? [Color(hex: "28CD41"), Color(hex: "34C759")] : [Color(hex: "2563EB"), Color(hex: "60A5FA")],
+                size: 28
+            )
             Text(L10n.t("Обновления", "Updates"))
                 .font(ThemePalette.uiFont(15.5, weight: .regular))
                 .foregroundStyle(textPrimary)
                 .lineLimit(1)
-            Spacer(minLength: 8)
+                .layoutPriority(1)
+            Spacer(minLength: 6)
             if hasBadge {
                 Text(L10n.t("Новая версия", "New Version"))
                     .font(ThemePalette.uiFont(11, weight: .semibold))

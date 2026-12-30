@@ -71,7 +71,7 @@ struct DarkOnionApp: App {
                 if settings.autoUpdateBridges {
                     let stale = bridgeStore.lastUpdatedAt.map { Date().timeIntervalSince($0) > 6 * 3600 } ?? true
                     if stale {
-                        Task { await bridgeStore.updateFromNetwork() }
+                        Task { await bridgeStore.updateFromNetwork(silent: true) }
                     }
                 }
                 if settings.hasCompletedOnboarding && settings.autoConnectTor && tor.phase == .disconnected {

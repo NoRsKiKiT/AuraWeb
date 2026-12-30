@@ -390,7 +390,7 @@ final class BridgeStore: ObservableObject {
 
     // MARK: - Network Updater
 
-    func updateFromNetwork(customURLString: String? = nil) async {
+    func updateFromNetwork(customURLString: String? = nil, silent: Bool = false) async {
         guard !isUpdating else { return }
         isUpdating = true
         lastStatusMessage = "Загружаем свежие мосты…"
@@ -422,7 +422,8 @@ final class BridgeStore: ObservableObject {
         }
         guard !merged.isEmpty else {
             lastStatusMessage = "Сеть недоступна — оставлена локальная база (\(bridges.count))."
-            Haptics.warning(); return
+            if !silent { Haptics.warning() }
+            return
         }
 
         let customs = bridges.filter(\.isCustom)
@@ -447,7 +448,8 @@ final class BridgeStore: ObservableObject {
         lastUpdatedAt = Date()
         lastSourceName = sourcesHit.first ?? "Сеть"
         lastStatusMessage = "Обновлено: \(bridges.count) лучших (\(sourcesHit.joined(separator: ", ")))"
-        save(); Haptics.success()
+        save()
+        if !silent { Haptics.success() }
     }
 
     private func fetchText(url: URL, session: URLSession) async -> String? {
