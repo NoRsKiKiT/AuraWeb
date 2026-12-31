@@ -249,22 +249,92 @@ enum ClipboardGuard {
     }
 }
 
-// MARK: - Cross-Host HTTP Redirect Guard (prevents Cookie / Referer / Auth leaks)
+// MARK: - Cross-Host HTTP Redirect & SSRF Guard
 
 final class SafeCrossHostRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    static let shared = SafeCrossHostRedirectDelegate()
+    static let shared = SafeCrossHostRedirectDelegate(allowedLocalHost: nil)
 
-    static func sanitizeRedirectRequest(original: URLRequest?, target: URLRequest) -> URLRequest {
+    private let allowedLocalHost: String?
+
+    init(allowedLocalHost: String? = nil) {
+        self.allowedLocalHost = allowedLocalHost?.lowercased()
+        super.init()
+    }
+
+    static func isSafeFetchTarget(_ url: URL, activeHost: String?) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let rawHost = url.host?.lowercased(), !rawHost.isEmpty else { return false }
+        if rawHost.hasSuffix(".onion") { return true }
+        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let isLocal = isPrivateOrLoopbackHost(host)
+        if isLocal {
+            guard let active = activeHost?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
+                  !active.isEmpty, active == host else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func isPrivateOrLoopbackHost(_ host: String) -> Bool {
+        if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") {
+            return true
+        }
+        // Parse IPv4 including decimal, hex, octal, and shorthand forms (e.g. 2130706433, 0x7f000001, 127.1)
+        var v4 = in_addr()
+        if host.withCString({ inet_aton($0, &v4) }) != 0 {
+            let ip = UInt32(bigEndian: v4.s_addr)
+            return isPrivateIPv4(ip)
+        }
+        // Parse IPv6 including ::1, fc00::/7, fe80::/10, ::, and IPv4-mapped ::ffff:a.b.c.d
+        var v6 = in6_addr()
+        if host.withCString({ inet_pton(AF_INET6, $0, &v6) }) == 1 {
+            let bytes = withUnsafeBytes(of: v6) { Array($0) }
+            guard bytes.count == 16 else { return true }
+            let allZero = bytes.allSatisfy { $0 == 0 }
+            let isLoopback = bytes[0..<15].allSatisfy { $0 == 0 } && bytes[15] == 1
+            let isULA = (bytes[0] & 0xFE) == 0xFC           // fc00::/7
+            let isLinkLocal = bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 // fe80::/10
+            let isV4Mapped = bytes[0..<10].allSatisfy { $0 == 0 } && bytes[10] == 0xFF && bytes[11] == 0xFF
+            if allZero || isLoopback || isULA || isLinkLocal {
+                return true
+            }
+            if isV4Mapped {
+                let ip = (UInt32(bytes[12]) << 24)
+                    | (UInt32(bytes[13]) << 16)
+                    | (UInt32(bytes[14]) << 8)
+                    | UInt32(bytes[15])
+                return isPrivateIPv4(ip)
+            }
+        }
+        return false
+    }
+
+    private static func isPrivateIPv4(_ ip: UInt32) -> Bool {
+        let a = (ip >> 24) & 0xFF
+        let b = (ip >> 16) & 0xFF
+        if a == 0 { return true }                       // 0.0.0.0/8
+        if a == 10 { return true }                      // 10.0.0.0/8
+        if a == 100 && (b >= 64 && b <= 127) { return true } // 100.64.0.0/10 (CGNAT)
+        if a == 127 { return true }                     // 127.0.0.0/8 (loopback)
+        if a == 169 && b == 254 { return true }         // 169.254.0.0/16 (link-local / metadata)
+        if a == 172 && (b >= 16 && b <= 31) { return true }  // 172.16.0.0/12
+        if a == 192 && b == 168 { return true }         // 192.168.0.0/16
+        return false
+    }
+
+    static func sanitizeRedirectRequest(original: URLRequest?, target: URLRequest, allowedLocalHost: String? = nil) -> URLRequest? {
+        guard let nextURL = target.url else { return nil }
+        let permitHost = allowedLocalHost ?? original?.url?.host
+        guard isSafeFetchTarget(nextURL, activeHost: permitHost) else {
+            return nil
+        }
         var sanitized = target
         let origHost = original?.url?.host?.lowercased() ?? ""
-        let destHost = target.url?.host?.lowercased() ?? ""
-        let origIsOnion = origHost.hasSuffix(".onion")
-        let destIsOnion = destHost.hasSuffix(".onion")
+        let destHost = nextURL.host?.lowercased() ?? ""
         if origHost != destHost {
             sanitized.setValue(nil, forHTTPHeaderField: "Cookie")
             sanitized.setValue(nil, forHTTPHeaderField: "Authorization")
-            sanitized.setValue(nil, forHTTPHeaderField: "Referer")
-        } else if origIsOnion && !destIsOnion {
             sanitized.setValue(nil, forHTTPHeaderField: "Referer")
         }
         return sanitized
@@ -277,7 +347,13 @@ final class SafeCrossHostRedirectDelegate: NSObject, URLSessionTaskDelegate, @un
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        completionHandler(Self.sanitizeRedirectRequest(original: task.originalRequest, target: request))
+        completionHandler(
+            Self.sanitizeRedirectRequest(
+                original: task.originalRequest,
+                target: request,
+                allowedLocalHost: allowedLocalHost
+            )
+        )
     }
 }
 

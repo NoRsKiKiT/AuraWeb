@@ -126,7 +126,8 @@ enum ImageSaveService {
         usingTor: Bool,
         referer: String? = nil,
         cookieHeader: String? = nil,
-        userAgent: String? = nil
+        userAgent: String? = nil,
+        allowedLocalHost: String? = nil
     ) async -> (Data, String)? {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         let (proxy, hasLiveProxy, blockClearnet) = await MainActor.run {
@@ -139,7 +140,10 @@ enum ImageSaveService {
         if usingTor, let proxy {
             cfg.proxyConfigurations = [proxy]
         }
-        let session = URLSession(configuration: cfg, delegate: SafeCrossHostRedirectDelegate.shared, delegateQueue: nil)
+        let redirectDelegate = allowedLocalHost != nil
+            ? SafeCrossHostRedirectDelegate(allowedLocalHost: allowedLocalHost)
+            : SafeCrossHostRedirectDelegate.shared
+        let session = URLSession(configuration: cfg, delegate: redirectDelegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var req = URLRequest(url: url)
         // Never leak a .onion page URL as Referer when fetching clearnet images
@@ -695,7 +699,7 @@ enum ImageOCRService {
         return rendered.cgImage ?? image.cgImage
     }
 
-    static func downloadImageData(from url: URL, usingTor: Bool, referer: String? = nil, cookieHeader: String? = nil, userAgent: String? = nil) async -> Data? {
-        await ImageSaveService.downloadOriginalImageData(from: url, usingTor: usingTor, referer: referer, cookieHeader: cookieHeader, userAgent: userAgent)?.0
+    static func downloadImageData(from url: URL, usingTor: Bool, referer: String? = nil, cookieHeader: String? = nil, userAgent: String? = nil, allowedLocalHost: String? = nil) async -> Data? {
+        await ImageSaveService.downloadOriginalImageData(from: url, usingTor: usingTor, referer: referer, cookieHeader: cookieHeader, userAgent: userAgent, allowedLocalHost: allowedLocalHost)?.0
     }
 }

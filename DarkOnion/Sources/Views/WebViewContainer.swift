@@ -21,27 +21,7 @@ struct WebViewContainer: UIViewRepresentable {
     }
 
     static func isSafeFetchTarget(_ url: URL, activeHost: String?) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let rawHost = url.host?.lowercased(), !rawHost.isEmpty else { return false }
-        if rawHost.hasSuffix(".onion") { return true }
-        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        let isLocalTarget = host == "localhost"
-            || host == "127.0.0.1"
-            || host == "::1"
-            || host == "0.0.0.0"
-            || host.hasSuffix(".local")
-            || host.hasPrefix("10.")
-            || host.hasPrefix("192.168.")
-            || host.hasPrefix("169.254.")
-            || host.hasPrefix("127.")
-            || host.hasPrefix("fc")
-            || host.hasPrefix("fd")
-            || host.hasPrefix("fe80:")
-            || host.range(of: "^172\\.(1[6-9]|2[0-9]|3[0-1])\\.", options: .regularExpression) != nil
-        if isLocalTarget {
-            guard let active = activeHost?.lowercased(), active == rawHost else { return false }
-        }
-        return true
+        SafeCrossHostRedirectDelegate.isSafeFetchTarget(url, activeHost: activeHost)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -1130,7 +1110,7 @@ struct WebViewContainer: UIViewRepresentable {
                         self.fetchRequestHeaders(for: imgURL, from: wv) { [weak wv] cookie, referer, ua in
                             guard wv != nil else { return }
                             Task {
-                                guard let data = await ImageOCRService.downloadImageData(from: imgURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua),
+                                guard let data = await ImageOCRService.downloadImageData(from: imgURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua, allowedLocalHost: currentHost ?? ""),
                                       let image = UIImage(data: data) else { return }
                                 processImage(image)
                             }
