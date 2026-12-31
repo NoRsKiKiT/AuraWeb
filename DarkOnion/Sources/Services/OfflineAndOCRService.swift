@@ -129,17 +129,17 @@ enum ImageSaveService {
         userAgent: String? = nil
     ) async -> (Data, String)? {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
-        let (proxy, blockClearnet) = await MainActor.run {
-            (TorManager.shared.activeProxyConfiguration, TorManager.shared.shouldBlockClearnetRequests)
+        let (proxy, hasLiveProxy, blockClearnet) = await MainActor.run {
+            (TorManager.shared.activeProxyConfiguration, TorManager.shared.hasLiveProxy, TorManager.shared.shouldBlockClearnetRequests)
         }
         if blockClearnet && !usingTor { return nil }
-        if usingTor && proxy == nil { return nil }
+        if usingTor && (!hasLiveProxy || proxy == nil) { return nil }
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 25
         if usingTor, let proxy {
             cfg.proxyConfigurations = [proxy]
         }
-        let session = URLSession(configuration: cfg)
+        let session = URLSession(configuration: cfg, delegate: SafeCrossHostRedirectDelegate.shared, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var req = URLRequest(url: url)
         // Never leak a .onion page URL as Referer when fetching clearnet images
@@ -259,6 +259,13 @@ enum ImageOCRService {
             let oldest = cacheOrder.removeFirst()
             resultCache.removeValue(forKey: oldest)
         }
+    }
+
+    static func clearCache() {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        resultCache.removeAll()
+        cacheOrder.removeAll()
     }
 
     private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])

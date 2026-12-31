@@ -45,19 +45,29 @@ struct PasswordManagerView: View {
         }
         .onDisappear {
             revealedIDs.removeAll()
+            cleanupExportCSV()
             manager.lock()
         }
     }
 
-    private var passwordContent: some View {
-        Group {
-            if !manager.isUnlocked {
-                lockView
-            } else {
-                unlockedList
-            }
+    private func cleanupExportCSV() {
+        if let url = csvExportURL {
+            try? FileManager.default.removeItem(at: url)
+            csvExportURL = nil
         }
-        .background(bg.ignoresSafeArea())
+    }
+
+    private var passwordContent: some View {
+        SecureScreenshotProtectedView(enabled: settings.blockPrivateScreenshots) {
+            Group {
+                if !manager.isUnlocked {
+                    lockView
+                } else {
+                    unlockedList
+                }
+            }
+            .background(bg.ignoresSafeArea())
+        }
         .navigationTitle(L10n.t("Пароли", "Passwords"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -68,7 +78,8 @@ struct PasswordManagerView: View {
                             Button(L10n.t("Экспорт CSV", "Export CSV"), systemImage: "square.and.arrow.up") {
                                 let csv = manager.exportCSV()
                                 let out = FileManager.default.temporaryDirectory.appendingPathComponent("AuraWeb_Passwords.csv")
-                                if (try? csv.write(to: out, atomically: true, encoding: .utf8)) != nil {
+                                if let data = csv.data(using: .utf8),
+                                   (try? data.write(to: out, options: [.atomic, .completeFileProtection])) != nil {
                                     csvExportURL = out
                                 }
                             }
@@ -95,6 +106,7 @@ struct PasswordManagerView: View {
             if !isEmbedded {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) {
+                        cleanupExportCSV()
                         manager.lock()
                         dismiss()
                     }
@@ -110,8 +122,10 @@ struct PasswordManagerView: View {
         }
         .sheet(isPresented: Binding(
             get: { csvExportURL != nil },
-            set: { if !$0 { csvExportURL = nil } }
-        )) {
+            set: { if !$0 { cleanupExportCSV() } }
+        ), onDismiss: {
+            cleanupExportCSV()
+        }) {
             if let csvExportURL {
                 ShareSheet(items: [csvExportURL])
             }

@@ -27,8 +27,13 @@ struct DarkOnionApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        configureAudioSession(allowAirPlay: !(AppSettings.shared.blockAirPlayInTor && TorManager.shared.torSessionWanted))
+    }
+
+    private func configureAudioSession(allowAirPlay: Bool) {
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay])
+            let options: AVAudioSession.CategoryOptions = allowAirPlay ? [.allowAirPlay] : []
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: options)
             try AVAudioSession.sharedInstance().setActive(true)
         } catch {
             // Audio session best-effort for background Picture-in-Picture
@@ -59,6 +64,12 @@ struct DarkOnionApp: App {
             }
             .onChange(of: settings.autoAccentFromWallpaper) { _, autoHue in
                 wpTheme.refresh(for: settings.wallpaper, customPath: settings.customWallpaperPath, fallbackAccent: settings.accentPalette, useWallpaperHue: autoHue)
+            }
+            .onChange(of: tor.torSessionWanted) { _, wanted in
+                configureAudioSession(allowAirPlay: !(settings.blockAirPlayInTor && wanted))
+            }
+            .onChange(of: settings.blockAirPlayInTor) { _, block in
+                configureAudioSession(allowAirPlay: !(block && tor.torSessionWanted))
             }
             .task {
                 // Pre-compile all Aura Block rule lists once on launch
@@ -104,7 +115,9 @@ struct DarkOnionApp: App {
                 )
                 if newPhase == .inactive {
                     try? AVAudioSession.sharedInstance().setActive(true)
-                    browser.autoEnterPiPIfPlayingCommand?()
+                    if !(settings.blockAirPlayInTor && tor.torSessionWanted) {
+                        browser.autoEnterPiPIfPlayingCommand?()
+                    }
                 } else if newPhase == .active {
                     tor.refreshVPNStatus()
                     Task { @MainActor in
@@ -113,11 +126,26 @@ struct DarkOnionApp: App {
                     }
                 } else if newPhase == .background {
                     try? AVAudioSession.sharedInstance().setActive(true)
-                    browser.autoEnterPiPIfPlayingCommand?()
+                    if !(settings.blockAirPlayInTor && tor.torSessionWanted) {
+                        browser.autoEnterPiPIfPlayingCommand?()
+                    }
                     browser.flushPendingSaves()
                     PasswordManagerService.shared.lock()
                     if settings.clearDataOnExit {
-                        Task { await browser.wipeAllBrowsingData(includeVault: false) }
+                        var bgTask: UIBackgroundTaskIdentifier = .invalid
+                        bgTask = UIApplication.shared.beginBackgroundTask(withName: "AuraWebClearData") {
+                            if bgTask != .invalid {
+                                UIApplication.shared.endBackgroundTask(bgTask)
+                                bgTask = .invalid
+                            }
+                        }
+                        Task { @MainActor in
+                            await browser.wipeAllBrowsingData(includeVault: false)
+                            if bgTask != .invalid {
+                                UIApplication.shared.endBackgroundTask(bgTask)
+                                bgTask = .invalid
+                            }
+                        }
                     }
                 }
             }
@@ -141,21 +169,10 @@ struct DarkOnionApp: App {
                 browser.showPrivacySheet = true
                 Haptics.light()
                 return
-            case "tor-toggle":
-                tor.toggleConnection()
-                browser.showTorSheet = true
-                return
-            case "tor-connect":
-                tor.connect()
-                browser.showTorSheet = true
-                return
-            case "tor-new-circuit":
-                tor.requestNewCircuit()
-                browser.showToast(L10n.t("Новая цепочка Tor…", "New Tor circuit…"), symbol: "arrow.triangle.2.circlepath", style: .info)
-                return
             case "tor-open":
                 browser.showTorSheet = true
                 return
+            // tor-toggle, tor-connect, tor-new-circuit intentionally removed: Tor is controlled strictly from app UI.
             default:
                 if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
                    let target = comps.queryItems?.first(where: { $0.name == "url" })?.value,

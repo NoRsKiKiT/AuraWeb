@@ -161,6 +161,22 @@ struct PerSiteSettingsSheet: View {
                         .listRowBackground(rowBg)
                     Toggle(L10n.t("Анти-редирект и попапы", "Anti-Redirect & Popups"), isOn: $pref.antiRedirectEnabled)
                         .listRowBackground(rowBg)
+                    Picker(L10n.t("Режим блокировки WebKit", "WebKit Lockdown Mode"), selection: Binding(
+                        get: {
+                            switch pref.lockdownModeOverride {
+                            case .none: return 0
+                            case .some(true): return 1
+                            case .some(false): return 2
+                            }
+                        },
+                        set: { val in
+                            pref.lockdownModeOverride = val == 0 ? nil : (val == 1)
+                        }
+                    )) {
+                        Text(L10n.t("По умолчанию", "Default")).tag(0)
+                        Text(L10n.t("Вкл", "On")).tag(1)
+                        Text(L10n.t("Выкл (для сайта)", "Off (this site)")).tag(2)
+                    }.listRowBackground(rowBg)
                 }
 
                 Section(L10n.t("Разрешения", "Permissions")) {
@@ -240,6 +256,7 @@ struct OfflineArchiveView: View {
     var isEmbedded: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var previewURL: URL?
+    @State private var shareURL: URL?
 
     var body: some View {
         if isEmbedded {
@@ -261,32 +278,56 @@ struct OfflineArchiveView: View {
                     .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
             } else {
                 ForEach(manager.items) { item in
-                    Button {
-                        let url = manager.fileURL(for: item)
-                        if item.kind == .webArchive {
-                            store.newTab(scope: store.activeScope, url: url, makeActive: true)
-                            if isEmbedded { store.showSettings = false }
-                            dismiss()
-                        } else {
-                            previewURL = url
-                        }
-                    } label: {
-                        HStack(spacing: 12) {
-                            TelegramSquircleIcon(
-                                symbol: item.kind == .image ? "photo.fill" : "doc.richtext.fill",
-                                colors: item.kind == .image
-                                    ? [Color(hex: "0EA5A4")]
-                                    : [Color(hex: "5E5CE6")],
-                                size: 32
-                            )
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title).foregroundStyle(ThemePalette.primaryText(highContrast: true)).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
-                                Text("\(item.kind == .image ? "Фото" : "Страница") • \(item.formattedSize)")
-                                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        Button {
+                            let url = manager.fileURL(for: item)
+                            if item.kind == .webArchive {
+                                store.newTab(scope: store.activeScope, url: url, makeActive: true)
+                                if isEmbedded { store.showSettings = false }
+                                dismiss()
+                            } else {
+                                previewURL = url
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                TelegramSquircleIcon(
+                                    symbol: item.kind == .image ? "photo.fill" : "doc.richtext.fill",
+                                    colors: item.kind == .image
+                                        ? [Color(hex: "0EA5A4")]
+                                        : [Color(hex: "5E5CE6")],
+                                    size: 32
+                                )
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title).foregroundStyle(ThemePalette.primaryText(highContrast: true)).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
+                                    Text("\(item.kind == .image ? "Фото" : "Страница") • \(item.formattedSize)")
+                                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 4)
                             }
                         }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            Haptics.light()
+                            shareURL = manager.fileURL(for: item)
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(ThemePalette.accent)
+                                .frame(width: 32, height: 32)
+                                .background(Circle().fill(ThemePalette.accent.opacity(0.14)))
+                        }
+                        .buttonStyle(.plain)
                     }
                     .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
+                    .swipeActions(edge: .leading) {
+                        Button {
+                            shareURL = manager.fileURL(for: item)
+                        } label: {
+                            Label(L10n.t("Поделиться", "Share"), systemImage: "square.and.arrow.up")
+                        }
+                        .tint(ThemePalette.accent)
+                    }
                     .swipeActions {
                         Button(L10n.t("Удалить", "Delete"), role: .destructive) { manager.delete(item) }
                     }
@@ -315,6 +356,12 @@ struct OfflineArchiveView: View {
             set: { previewURL = $0?.url }
         )) { w in
             QuickLookPreview(url: w.url)
+        }
+        .sheet(item: Binding(
+            get: { shareURL.map { URLItem(url: $0) } },
+            set: { shareURL = $0?.url }
+        )) { w in
+            ShareSheet(items: [w.url])
         }
     }
 }
@@ -593,7 +640,7 @@ struct VideoDownloaderSheet: View {
                     referer: referer ?? store.activeTab?.urlString,
                     cookieHeader: cookie,
                     userAgent: ua,
-                    useTorProxy: tor.phase.isConnected
+                    useTorProxy: tor.hasLiveProxy || tor.torSessionWanted
                 )
                 await MainActor.run {
                     loadingVariantIDs.remove(item.id)
@@ -616,7 +663,7 @@ struct VideoDownloaderSheet: View {
                     referer: referer ?? store.activeTab?.urlString,
                     cookieHeader: cookieHeader,
                     userAgent: ua,
-                    useTorProxy: tor.phase.isConnected
+                    useTorProxy: tor.hasLiveProxy || tor.torSessionWanted
                 )
             }
         } else {
@@ -627,7 +674,7 @@ struct VideoDownloaderSheet: View {
                 referer: store.activeTab?.urlString,
                 cookieHeader: nil,
                 userAgent: nil,
-                useTorProxy: tor.phase.isConnected
+                useTorProxy: tor.hasLiveProxy || tor.torSessionWanted
             )
         }
     }

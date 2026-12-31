@@ -28,10 +28,10 @@ struct RootBrowserView: View {
                         .zIndex(80)
                 } else {
                 if let tab = store.activeTab, let url = tab.url {
-                    if tor.shouldBlockClearnetRequests || (tab.isOnion && !tor.phase.isConnected && settings.torMode != .customSocks5) {
+                    if tor.shouldBlockClearnetRequests || (tab.isOnion && !tor.hasLiveProxy) {
                         torWaitingInterstitial(url: url)
                     } else {
-                        SecureScreenshotProtectedView(enabled: settings.blockPrivateScreenshots && (tab.scope == .incognito || tab.scope == .vault)) {
+                        SecureScreenshotProtectedView(enabled: settings.blockPrivateScreenshots && (tab.scope == .incognito || tab.scope == .vault || tor.torSessionWanted || tor.phase.isConnected)) {
                             WebViewContainer(
                                 tab: tab,
                                 url: url,
@@ -207,7 +207,7 @@ struct RootBrowserView: View {
                         }
                     }
                     .allowsHitTesting(false)
-                    .transition(.opacity)
+                    .transaction { $0.animation = nil }
                     .zIndex(100)
                 }
 
@@ -287,8 +287,14 @@ struct RootBrowserView: View {
         }
         .sheet(isPresented: Binding(
             get: { shieldPDFURL != nil },
-            set: { if !$0 { shieldPDFURL = nil } }
-        )) {
+            set: { if !$0 {
+                if let u = shieldPDFURL { try? FileManager.default.removeItem(at: u) }
+                shieldPDFURL = nil
+            } }
+        ), onDismiss: {
+            if let u = shieldPDFURL { try? FileManager.default.removeItem(at: u) }
+            shieldPDFURL = nil
+        }) {
             if let pdfURL = shieldPDFURL {
                 ShareSheet(items: [pdfURL])
             }
@@ -298,7 +304,13 @@ struct RootBrowserView: View {
             set: { if !$0 { store.pendingExternalURL = nil } }
         )) {
             Button(L10n.t("Открыть", "Open")) {
-                if let url = store.pendingExternalURL { UIApplication.shared.open(url) }
+                if let url = store.pendingExternalURL {
+                    let s = url.scheme?.lowercased() ?? ""
+                    let forbidden: Set<String> = ["javascript", "vbscript", "file", "darkonion", "data", "blob"]
+                    if !s.isEmpty && !forbidden.contains(s) {
+                        UIApplication.shared.open(url)
+                    }
+                }
                 store.pendingExternalURL = nil
             }
             Button(L10n.t("Отмена", "Cancel"), role: .cancel) { store.pendingExternalURL = nil }

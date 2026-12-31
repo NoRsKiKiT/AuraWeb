@@ -85,9 +85,11 @@ struct PersonalizationView: View {
             guard let item else { return }
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self),
-                   let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                   let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+                    let dir = appSupport.appendingPathComponent("AuraWallpapers", isDirectory: true)
+                    FileProtectionHelper.hardenDirectory(dir, excludeFromBackup: true, protection: .complete)
                     let oldPath = settings.customWallpaperPath
-                    let dest = docs.appendingPathComponent("custom_wallpaper_\(UUID().uuidString).jpg")
+                    let dest = dir.appendingPathComponent("custom_wallpaper_\(UUID().uuidString).jpg")
                     try? data.write(to: dest, options: [.atomic, .completeFileProtection])
                     await MainActor.run {
                         if !oldPath.isEmpty && oldPath != dest.path {

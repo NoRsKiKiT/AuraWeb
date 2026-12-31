@@ -94,7 +94,8 @@ final class UpdateCheckerService: ObservableObject {
         cfg.timeoutIntervalForRequest = 15
         cfg.timeoutIntervalForResource = 30
         if useTorProxy {
-            guard let proxy = TorManager.shared.activeProxyConfiguration else {
+            guard TorManager.shared.hasLiveProxy,
+                  let proxy = TorManager.shared.activeProxyConfiguration else {
                 if !silent {
                     state = .failed(L10n.t("Прокси Tor недоступен.", "Tor proxy unavailable."))
                 } else {

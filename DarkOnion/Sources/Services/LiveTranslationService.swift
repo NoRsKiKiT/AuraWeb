@@ -29,6 +29,13 @@ actor LiveTranslationService {
     private var cachedTorGen: UUID?
     private var cachedTorSession: URLSession?
 
+    func clearCache() {
+        cache.removeAll()
+        cachedTorSession?.invalidateAndCancel()
+        cachedTorSession = nil
+        cachedTorGen = nil
+    }
+
     func translateBatch(
         _ texts: [String],
         target: String = "ru",
@@ -65,8 +72,8 @@ actor LiveTranslationService {
         let normalizedOrder = uniqueOrder.map { Self.normalizeComicCase($0) }
         var origByNormalizedIndex: [String] = uniqueOrder
 
-        // Prefer Apple's native on-device Neural Engine Translation framework when language pack is installed
-        if accurate && !useTor,
+        // Always prefer Apple's native on-device Neural Engine Translation when language pack is installed (zero network leak!)
+        if accurate,
            let nativeTranslated = await AppleTranslationBridge.shared.translateIfInstalled(
                normalizedOrder,
                sourceHint: detectedBatchSource == "auto" ? nil : detectedBatchSource,
@@ -345,12 +352,19 @@ actor LiveTranslationService {
     }
 
     private func activeSession(useTor: Bool, accurate: Bool) async -> URLSession? {
-        guard useTor else { return accurate ? directSession : fastSession }
-        let (gen, proxy, blockClearnet) = await MainActor.run {
-            (TorManager.shared.proxyGeneration, TorManager.shared.activeProxyConfiguration, TorManager.shared.shouldBlockClearnetRequests)
+        let (gen, proxy, hasLiveProxy, blockClearnet) = await MainActor.run {
+            (
+                TorManager.shared.proxyGeneration,
+                TorManager.shared.activeProxyConfiguration,
+                TorManager.shared.hasLiveProxy,
+                TorManager.shared.shouldBlockClearnetRequests
+            )
         }
-        guard let proxy else {
+        guard useTor else {
             return blockClearnet ? nil : (accurate ? directSession : fastSession)
+        }
+        guard hasLiveProxy, let proxy else {
+            return nil
         }
         if cachedTorGen == gen, let existing = cachedTorSession {
             return existing
@@ -361,7 +375,7 @@ actor LiveTranslationService {
         cfg.timeoutIntervalForResource = accurate ? 26 : 14
         cfg.httpMaximumConnectionsPerHost = accurate ? 4 : 6
         cfg.proxyConfigurations = [proxy]
-        let created = URLSession(configuration: cfg)
+        let created = URLSession(configuration: cfg, delegate: SafeCrossHostRedirectDelegate.shared, delegateQueue: nil)
         cachedTorGen = gen
         cachedTorSession = created
         return created

@@ -2,6 +2,7 @@ import Foundation
 import Security
 import CryptoKit
 import UIKit
+import LocalAuthentication
 
 // MARK: - Hardware-Backed Keychain Helper (This Device Only)
 
@@ -32,18 +33,69 @@ enum KeychainVault {
         return SecItemAdd(addAttrs as CFDictionary, nil) == errSecSuccess
     }
 
-    static func loadDataWithStatus(account: String) -> (data: Data?, status: OSStatus) {
-        let query: [String: Any] = [
+    static func saveDataProtected(_ data: Data, account: String, requireUserPresence: Bool, context: LAContext? = nil) -> OSStatus {
+        guard requireUserPresence else {
+            return saveData(data, account: account) ? errSecSuccess : errSecIO
+        }
+        var cfErr: Unmanaged<CFError>?
+        guard let access = SecAccessControlCreateWithFlags(
+            kCFAllocatorDefault,
+            kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            .userPresence,
+            &cfErr
+        ) else {
+            return errSecParam
+        }
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        if let context {
+            query[kSecUseAuthenticationContext as String] = context
+        }
+        let updateAttrs: [String: Any] = [
+            kSecValueData as String: data
+        ]
+        let updateStatus = SecItemUpdate(query as CFDictionary, updateAttrs as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return errSecSuccess
+        }
+        if updateStatus != errSecItemNotFound {
+            return updateStatus
+        }
+        var addAttrs: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: data,
+            kSecAttrAccessControl as String: access
+        ]
+        if let context {
+            addAttrs[kSecUseAuthenticationContext as String] = context
+        }
+        return SecItemAdd(addAttrs as CFDictionary, nil)
+    }
+
+    static func loadDataProtected(account: String, context: LAContext? = nil) -> (data: Data?, status: OSStatus) {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
+        if let context {
+            query[kSecUseAuthenticationContext as String] = context
+        }
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess else { return (nil, status) }
         return (result as? Data, status)
+    }
+
+    static func loadDataWithStatus(account: String) -> (data: Data?, status: OSStatus) {
+        loadDataProtected(account: account, context: nil)
     }
 
     static func loadData(account: String) -> Data? {
@@ -196,3 +248,36 @@ enum ClipboardGuard {
         Haptics.light()
     }
 }
+
+// MARK: - Cross-Host HTTP Redirect Guard (prevents Cookie / Referer / Auth leaks)
+
+final class SafeCrossHostRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    static let shared = SafeCrossHostRedirectDelegate()
+
+    static func sanitizeRedirectRequest(original: URLRequest?, target: URLRequest) -> URLRequest {
+        var sanitized = target
+        let origHost = original?.url?.host?.lowercased() ?? ""
+        let destHost = target.url?.host?.lowercased() ?? ""
+        let origIsOnion = origHost.hasSuffix(".onion")
+        let destIsOnion = destHost.hasSuffix(".onion")
+        if origHost != destHost {
+            sanitized.setValue(nil, forHTTPHeaderField: "Cookie")
+            sanitized.setValue(nil, forHTTPHeaderField: "Authorization")
+            sanitized.setValue(nil, forHTTPHeaderField: "Referer")
+        } else if origIsOnion && !destIsOnion {
+            sanitized.setValue(nil, forHTTPHeaderField: "Referer")
+        }
+        return sanitized
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(Self.sanitizeRedirectRequest(original: task.originalRequest, target: request))
+    }
+}
+

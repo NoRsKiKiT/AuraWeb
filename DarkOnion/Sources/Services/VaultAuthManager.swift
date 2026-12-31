@@ -37,6 +37,7 @@ final class VaultAuthManager: ObservableObject {
     }
 
     func unlockIncognitoFromAuthorizedVault() {
+        guard isUnlocked else { return }
         isIncognitoUnlocked = true
         lastError = nil
     }

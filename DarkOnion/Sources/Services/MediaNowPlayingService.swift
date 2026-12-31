@@ -64,15 +64,19 @@ final class MediaNowPlayingService {
 
     func update(title: String, host: String, duration: Double, currentTime: Double, isPlaying: Bool) {
         installCommandsIfNeeded()
-        lastTitle = title.isEmpty ? "Aura Web Media" : title
-        lastHost = host
+        let isPrivate = BrowserStore.shared.activeScope == .incognito
+            || BrowserStore.shared.activeScope == .vault
+            || TorManager.shared.torSessionWanted
+            || TorManager.shared.phase.isConnected
+        lastTitle = isPrivate ? "Aura Web" : (title.isEmpty ? "Aura Web Media" : title)
+        lastHost = isPrivate ? "" : host
         lastDuration = max(0, duration.isFinite ? duration : 0)
         lastCurrentTime = max(0, currentTime.isFinite ? currentTime : 0)
         lastIsPlaying = isPlaying
 
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: lastTitle,
-            MPMediaItemPropertyArtist: host.isEmpty ? "Aura Web" : host,
+            MPMediaItemPropertyArtist: lastHost.isEmpty ? "Aura Web" : lastHost,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: lastCurrentTime,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
         ]

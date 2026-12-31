@@ -714,10 +714,7 @@ struct TabsOverviewView: View {
                         disabled: liveTab.url == nil
                     ) {
                         guard let url = liveTab.url else { return }
-                        UIPasteboard.general.setItems(
-                            [["public.utf8-plain-text": url.absoluteString]],
-                            options: [.localOnly: true]
-                        )
+                        ClipboardGuard.copySensitive(url.absoluteString, expiresIn: 60)
                         dismissMenuOverlay()
                         store.showToast(L10n.t("Ссылка скопирована", "Link copied"), symbol: "link", style: .success)
                     }

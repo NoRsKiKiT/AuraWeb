@@ -12,17 +12,71 @@ struct WebViewContainer: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
+    static func isAllowedLocalFileURL(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let allowedArchive = OfflineArchiveManager.shared.directory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+        let allowedDownloads = DownloadsManager.shared.downloadsDirectory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+        return path.hasPrefix(allowedArchive) || path.hasPrefix(allowedDownloads)
+    }
+
+    static func isSafeFetchTarget(_ url: URL, activeHost: String?) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let rawHost = url.host?.lowercased(), !rawHost.isEmpty else { return false }
+        if rawHost.hasSuffix(".onion") { return true }
+        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let isLocalTarget = host == "localhost"
+            || host == "127.0.0.1"
+            || host == "::1"
+            || host == "0.0.0.0"
+            || host.hasSuffix(".local")
+            || host.hasPrefix("10.")
+            || host.hasPrefix("192.168.")
+            || host.hasPrefix("169.254.")
+            || host.hasPrefix("127.")
+            || host.hasPrefix("fc")
+            || host.hasPrefix("fd")
+            || host.hasPrefix("fe80:")
+            || host.range(of: "^172\\.(1[6-9]|2[0-9]|3[0-1])\\.", options: .regularExpression) != nil
+        if isLocalTarget {
+            guard let active = activeHost?.lowercased(), active == rawHost else { return false }
+        }
+        return true
+    }
+
     func makeUIView(context: Context) -> WKWebView {
-        let webView = buildWebView(coordinator: context.coordinator)
+        let (webView, pendingRules) = buildWebView(coordinator: context.coordinator)
         let initPref = settings.preference(for: url.host)
         context.coordinator.currentTabID = tab.id
         context.coordinator.lastDesktopState = initPref.desktopMode ?? tab.desktopMode
         context.coordinator.lastMobileAdaptState = !(initPref.desktopMode ?? tab.desktopMode)
         context.coordinator.attachHandlers(to: webView)
-        if url.isFileURL {
-            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        let targetURL = url
+        let loadTarget: @MainActor (WKWebView) -> Void = { wv in
+            if targetURL.isFileURL {
+                guard Self.isAllowedLocalFileURL(targetURL) else { return }
+                wv.configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+                wv.loadFileURL(targetURL, allowingReadAccessTo: targetURL)
+            } else {
+                wv.load(URLRequest(url: targetURL))
+            }
+        }
+        if pendingRules.isEmpty {
+            loadTarget(webView)
         } else {
-            webView.load(URLRequest(url: url))
+            let ucc = webView.configuration.userContentController
+            let expectedTabID = tab.id
+            Task { @MainActor [weak webView, weak ucc] in
+                guard let webView, let ucc else { return }
+                for loader in pendingRules {
+                    if let list = await loader() {
+                        ucc.add(list)
+                    }
+                }
+                if context.coordinator.currentTabID == expectedTabID {
+                    loadTarget(webView)
+                }
+            }
         }
         return webView
     }
@@ -33,7 +87,10 @@ struct WebViewContainer: UIViewRepresentable {
             context.coordinator.currentTabID = tab.id
             if webView.url?.absoluteString != url.absoluteString {
                 if url.isFileURL {
-                    webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+                    if Self.isAllowedLocalFileURL(url) {
+                        webView.configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+                        webView.loadFileURL(url, allowingReadAccessTo: url)
+                    }
                 } else {
                     webView.load(URLRequest(url: url))
                 }
@@ -50,7 +107,7 @@ struct WebViewContainer: UIViewRepresentable {
             webView.reload()
         } else if context.coordinator.lastMobileAdaptState != mobileAdapt {
             context.coordinator.lastMobileAdaptState = mobileAdapt
-            webView.evaluateJavaScript(ContentBlockerService.mobileViewportAdaptScriptSource(enabled: mobileAdapt), completionHandler: nil)
+            webView.evaluateJavaScript(ContentBlockerService.mobileViewportAdaptScriptSource(enabled: mobileAdapt), in: nil, in: .defaultClient, completionHandler: nil)
         }
         webView.scrollView.refreshControl?.isEnabled = settings.pullToRefreshEnabled
         if store.boundWebViewID != ObjectIdentifier(webView) {
@@ -60,7 +117,9 @@ struct WebViewContainer: UIViewRepresentable {
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
         coordinator.invalidateObservers()
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "darkOnionStats")
+        let ucc = webView.configuration.userContentController
+        ucc.removeScriptMessageHandler(forName: "darkOnionStats", contentWorld: .page)
+        ucc.removeScriptMessageHandler(forName: "darkOnionClient", contentWorld: .defaultClient)
         webView.scrollView.delegate = nil
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -71,15 +130,14 @@ struct WebViewContainer: UIViewRepresentable {
         }
     }
 
-    private func buildWebView(coordinator: Coordinator) -> WKWebView {
+    private func buildWebView(coordinator: Coordinator) -> (WKWebView, [() async -> WKContentRuleList?]) {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
-        config.mediaTypesRequiringUserActionForPlayback = settings.blockAutoplay ? .all : []
-        config.allowsPictureInPictureMediaPlayback = true
         config.dataDetectorTypes = settings.dataDetectorsEnabled ? [.phoneNumber, .link, .calendarEvent] : []
 
         let dataStore: WKWebsiteDataStore
-        if let proxyCfg = tor.activeProxyConfiguration {
+        let proxyCfg = tor.activeProxyConfiguration
+        if let proxyCfg {
             // Never mutate WKWebsiteDataStore.default().proxyConfigurations:
             // WebKit ignores updated proxies on pooled clearnet connections.
             dataStore = WKWebsiteDataStore.nonPersistent()
@@ -96,10 +154,18 @@ struct WebViewContainer: UIViewRepresentable {
         }
         config.websiteDataStore = dataStore
 
+        let torProtected = tor.torSessionWanted
+            || tor.phase.isConnected
+            || proxyCfg != nil
+            || (url.host?.lowercased().hasSuffix(".onion") == true)
+        let blockMediaCasting = settings.blockAirPlayInTor && (tor.torSessionWanted || tor.phase.isConnected)
+        config.allowsAirPlayForMediaPlayback = !blockMediaCasting
+        config.allowsPictureInPictureMediaPlayback = !blockMediaCasting
+
         let pref = settings.preference(for: url.host)
         let desktop = pref.desktopMode ?? tab.desktopMode
         let mobileAdapt = !desktop
-        let allowJS = (settings.securityLevel != .paranoid) && pref.allowJavaScript
+        let allowJS = !url.isFileURL && (settings.securityLevel != .paranoid) && pref.allowJavaScript
         let effectiveAdBlock = settings.effectiveAdBlockMode(for: url.host)
         let effectiveCookie = pref.cookieModeOverride ?? settings.cookieBannerMode
         let effectiveAutoplayBlock = pref.blockAutoplay ?? settings.blockAutoplay
@@ -109,83 +175,93 @@ struct WebViewContainer: UIViewRepresentable {
         let pagePrefs = WKWebpagePreferences()
         pagePrefs.allowsContentJavaScript = allowJS
         pagePrefs.preferredContentMode = desktop ? .desktop : .mobile
+        pagePrefs.upgradeKnownHostsToHTTPS = true
+        pagePrefs.isLockdownModeEnabled = settings.effectiveLockdownMode(for: url.host, usingTor: torProtected)
         config.defaultWebpagePreferences = pagePrefs
-        config.preferences.javaScriptCanOpenWindowsAutomatically = !settings.blockPopups && effectiveAdBlock != .premium
+        config.preferences.isFraudulentWebsiteWarningEnabled = true
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
 
         let ucc = WKUserContentController()
-        ucc.add(WeakScriptMessageHandler(coordinator), name: "darkOnionStats")
-        if effectiveAdBlock != .off {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.trackerCounterScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        }
-        ucc.addUserScript(WKUserScript(source: ContentBlockerService.imageContextScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        ucc.addUserScript(WKUserScript(source: ContentBlockerService.mobileViewportAdaptScriptSource(enabled: mobileAdapt), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        if settings.blockWebRTC {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.blockWebRTCScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        }
-        if settings.antiRedirectEnabled && pref.antiRedirectEnabled {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.antiRedirectScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        }
+        let weakHandler = WeakScriptMessageHandler(coordinator)
+        // Unprivileged page-world stats & nonce button channel
+        ucc.add(weakHandler, contentWorld: .page, name: "darkOnionStats")
+        // Privileged isolated-world channel (unreachable by site scripts)
+        ucc.add(weakHandler, contentWorld: .defaultClient, name: "darkOnionClient")
+
+        // --- Isolated .defaultClient scripts ---
+        ucc.addUserScript(WKUserScript(source: ContentBlockerService.dnsPrefetchBlockScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+        ucc.addUserScript(WKUserScript(source: ContentBlockerService.imageContextScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
+        ucc.addUserScript(WKUserScript(source: ContentBlockerService.mobileViewportAdaptScriptSource(enabled: mobileAdapt), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         if effectiveCookie != .off {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.cookieBannerScriptSource(mode: effectiveCookie), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.cookieBannerScriptSource(mode: effectiveCookie), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
         }
         if settings.blockAnnoyances && effectiveAdBlock != .off {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.annoyanceBlockerScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.annoyanceBlockerScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
         }
         if settings.cosmeticFilteringEnabled && effectiveAdBlock != .off {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.cosmeticFilteringScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        }
-        if settings.blockVideoAds && effectiveAdBlock != .off {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.videoAdShieldScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        }
-        if settings.blockAntiAdblockWalls && effectiveAdBlock != .off {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.antiAdblockBypassScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        }
-        if settings.blockPushPrompts && effectiveAdBlock != .off {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.pushPromptBlockerScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        }
-        if settings.blockFingerprinting {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.antiFingerprintingScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        }
-        if settings.sendGPCAndDNT {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.gpcAndDNTScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.cosmeticFilteringScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
         }
         if settings.videoHUDEnabled {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.videoEnhancerScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.videoEnhancerScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
         }
         if settings.offerSavePasswords && tab.scope != .incognito {
-            ucc.addUserScript(WKUserScript(source: ContentBlockerService.passwordFormScriptSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.passwordFormScriptSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         }
+
+        // --- Page-world .page scripts (strictly API patches & unprivileged counters) ---
+        if effectiveAdBlock != .off {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.trackerCounterScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
+        if settings.blockWebRTC || torProtected {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.blockWebRTCScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
+        if torProtected {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.torHardeningPageScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
+        if settings.antiRedirectEnabled && pref.antiRedirectEnabled {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.antiRedirectScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
+        if settings.blockVideoAds && effectiveAdBlock != .off {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.videoAdShieldScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
+        if settings.blockAntiAdblockWalls && effectiveAdBlock != .off {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.antiAdblockBypassScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        }
+        if settings.blockPushPrompts && effectiveAdBlock != .off {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.pushPromptBlockerScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        }
+        if settings.blockFingerprinting {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.antiFingerprintingScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
+        if settings.sendGPCAndDNT {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.gpcAndDNTScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
+        if settings.videoHUDEnabled {
+            ucc.addUserScript(WKUserScript(source: ContentBlockerService.streamUrlProbePageScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
+
+        // --- Native WKContentRuleList (including WebSocket ws/wss blocking) ---
+        var pendingRules: [() async -> WKContentRuleList?] = []
         if effectiveAdBlock != .off {
             if let cached = ContentBlockerService.shared.cachedRuleList(mode: effectiveAdBlock) {
                 ucc.add(cached)
             } else {
-                Task { @MainActor [weak ucc] in
-                    if let list = await ContentBlockerService.shared.loadRuleList(mode: effectiveAdBlock) {
-                        ucc?.add(list)
-                    }
-                }
+                let mode = effectiveAdBlock
+                pendingRules.append { await ContentBlockerService.shared.loadRuleList(mode: mode) }
             }
             if !settings.customBlockedDomains.isEmpty {
                 if let userList = ContentBlockerService.shared.cachedUserBlocklist() {
                     ucc.add(userList)
                 } else {
                     let domains = settings.customBlockedDomains
-                    Task { @MainActor [weak ucc] in
-                        if let list = await ContentBlockerService.shared.reloadUserBlocklist(domains: domains) {
-                            ucc?.add(list)
-                        }
-                    }
+                    pendingRules.append { await ContentBlockerService.shared.reloadUserBlocklist(domains: domains) }
                 }
             }
             if settings.blockSocialTrackers {
                 if let social = ContentBlockerService.shared.cachedSocialRuleList() {
                     ucc.add(social)
                 } else {
-                    Task { @MainActor [weak ucc] in
-                        if let list = await ContentBlockerService.shared.loadSocialRuleList() {
-                            ucc?.add(list)
-                        }
-                    }
+                    pendingRules.append { await ContentBlockerService.shared.loadSocialRuleList() }
                 }
             }
         }
@@ -193,22 +269,14 @@ struct WebViewContainer: UIViewRepresentable {
             if let miners = ContentBlockerService.shared.cachedMinerRuleList() {
                 ucc.add(miners)
             } else {
-                Task { @MainActor [weak ucc] in
-                    if let list = await ContentBlockerService.shared.loadMinerRuleList() {
-                        ucc?.add(list)
-                    }
-                }
+                pendingRules.append { await ContentBlockerService.shared.loadMinerRuleList() }
             }
         }
         if settings.blockMalwareDomains {
             if let malware = ContentBlockerService.shared.cachedMalwareRuleList() {
                 ucc.add(malware)
             } else {
-                Task { @MainActor [weak ucc] in
-                    if let list = await ContentBlockerService.shared.loadMalwareRuleList() {
-                        ucc?.add(list)
-                    }
-                }
+                pendingRules.append { await ContentBlockerService.shared.loadMalwareRuleList() }
             }
         }
         config.userContentController = ucc
@@ -247,7 +315,7 @@ struct WebViewContainer: UIViewRepresentable {
         webView.scrollView.refreshControl = refresh
 
         coordinator.observe(webView)
-        return webView
+        return (webView, pendingRules)
     }
 
     static func userAgent(desktop: Bool, randomize: Bool) -> String {
@@ -267,6 +335,7 @@ struct WebViewContainer: UIViewRepresentable {
         private var backObs: NSKeyValueObservation?
         private var forwardObs: NSKeyValueObservation?
         private var loadingObs: NSKeyValueObservation?
+        private var secureContentObs: NSKeyValueObservation?
         private var lastScrollOffsetY: CGFloat = 0
         private var activeDownloads: [ObjectIdentifier: UUID] = [:]
         private var lastTouchedImageURL: URL?
@@ -274,6 +343,8 @@ struct WebViewContainer: UIViewRepresentable {
         private var lastContextMenuAt: Date = .distantPast
         private var lastCrossOriginPopupAt: Date = .distantPast
         private var lastEmittedProgress: Double = -1
+        private var lastStatsWindowStart: Date = .distantPast
+        private var statsEventsInWindow: Int = 0
         private var comicScrollObserver: NSObjectProtocol?
         private var retriedOnionURLs: Set<String> = []
         private var upgradedHTTPURLs: Set<String> = []
@@ -290,6 +361,7 @@ struct WebViewContainer: UIViewRepresentable {
             forwardObs?.invalidate(); forwardObs = nil
             titleObs?.invalidate(); titleObs = nil
             urlObs?.invalidate(); urlObs = nil
+            secureContentObs?.invalidate(); secureContentObs = nil
             if let obs = comicScrollObserver {
                 NotificationCenter.default.removeObserver(obs)
                 comicScrollObserver = nil
@@ -346,6 +418,19 @@ struct WebViewContainer: UIViewRepresentable {
                     guard scheme == "http" || scheme == "https" else { return }
                     if self.errorPageFailingURL != nil { return }
                     self.parent.store.updateTabMeta(tabID: tabID, url: u, title: t)
+                    wv.evaluateJavaScript("window.__doOnRouteChange && window.__doOnRouteChange();", in: nil, in: .defaultClient, completionHandler: nil)
+                }
+            }
+            secureContentObs = webView.observe(\.hasOnlySecureContent, options: [.new]) { [weak self] wv, _ in
+                let secure = wv.hasOnlySecureContent
+                let scheme = wv.url?.scheme?.lowercased() ?? ""
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    if scheme == "http" || scheme == "https" {
+                        self.parent.store.activePageHasOnlySecureContent = secure && scheme == "https"
+                    } else {
+                        self.parent.store.activePageHasOnlySecureContent = true
+                    }
                 }
             }
             if let old = comicScrollObserver {
@@ -360,6 +445,25 @@ struct WebViewContainer: UIViewRepresentable {
                 let targetY = max(minY, min(maxY, sv.contentOffset.y + CGFloat(dir) * step))
                 sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: targetY), animated: true)
             }
+        }
+
+        private static func cookieHeader(from cookies: [HTTPCookie], for targetURL: URL) -> String? {
+            let host = targetURL.host?.lowercased() ?? ""
+            let scheme = targetURL.scheme?.lowercased() ?? ""
+            let targetPath = targetURL.path.isEmpty ? "/" : targetURL.path
+            let now = Date()
+            let matched = cookies.filter { c in
+                let dom = c.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                guard !dom.isEmpty && (host == dom || host.hasSuffix("." + dom)) else { return false }
+                if c.isSecure && scheme != "https" { return false }
+                if let exp = c.expiresDate, exp <= now { return false }
+                let cPath = c.path.isEmpty ? "/" : c.path
+                if cPath == "/" || targetPath == cPath { return true }
+                let prefix = cPath.hasSuffix("/") ? cPath : cPath + "/"
+                return targetPath.hasPrefix(prefix)
+            }
+            let header = matched.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+            return header.isEmpty ? nil : header
         }
 
         func attachHandlers(to webView: WKWebView) {
@@ -383,10 +487,10 @@ struct WebViewContainer: UIViewRepresentable {
                 webView?.pageZoom = CGFloat(max(0.85, min(1.50, zoom)))
             }
             store.setMobileAdaptCommand = { [weak webView] enabled in
-                webView?.evaluateJavaScript(ContentBlockerService.mobileViewportAdaptScriptSource(enabled: enabled), completionHandler: nil)
+                webView?.evaluateJavaScript(ContentBlockerService.mobileViewportAdaptScriptSource(enabled: enabled), in: nil, in: .defaultClient, completionHandler: nil)
             }
             store.listAllVideosCommand = { [weak webView] in
-                webView?.evaluateJavaScript("window.__darkOnionListAllVideos && window.__darkOnionListAllVideos();", completionHandler: nil)
+                webView?.evaluateJavaScript("window.__darkOnionListAllVideos && window.__darkOnionListAllVideos();", in: nil, in: .defaultClient, completionHandler: nil)
             }
             store.clearCacheCommand = { [weak webView] in
                 guard let webView else { return }
@@ -403,7 +507,7 @@ struct WebViewContainer: UIViewRepresentable {
                     switch result {
                     case .success(let data):
                         do {
-                            try data.write(to: outURL, options: .atomic)
+                            try data.write(to: outURL, options: [.atomic, .completeFileProtection])
                             Task { @MainActor in completion(outURL) }
                         } catch {
                             Task { @MainActor in completion(nil) }
@@ -430,27 +534,28 @@ struct WebViewContainer: UIViewRepresentable {
                     }
                 }
             }
-            store.videoSeekCommand = { [weak webView] delta in webView?.evaluateJavaScript("window.__darkOnionSeek && window.__darkOnionSeek(\(delta));", completionHandler: nil) }
-            store.videoSpeedCommand = { [weak webView] rate in webView?.evaluateJavaScript("window.__darkOnionSetSpeed && window.__darkOnionSetSpeed(\(rate));", completionHandler: nil) }
-            store.videoPiPCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionTogglePiP && window.__darkOnionTogglePiP();", completionHandler: nil) }
-            store.mediaPlayCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionMediaPlay && window.__darkOnionMediaPlay();", completionHandler: nil) }
-            store.mediaPauseCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionMediaPause && window.__darkOnionMediaPause();", completionHandler: nil) }
-            store.mediaTogglePlayCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionMediaToggle && window.__darkOnionMediaToggle();", completionHandler: nil) }
-            store.mediaSeekToCommand = { [weak webView] sec in webView?.evaluateJavaScript("window.__darkOnionMediaSeekTo && window.__darkOnionMediaSeekTo(\(sec));", completionHandler: nil) }
+            store.videoSeekCommand = { [weak webView] delta in webView?.evaluateJavaScript("window.__darkOnionSeek && window.__darkOnionSeek(\(delta));", in: nil, in: .defaultClient, completionHandler: nil) }
+            store.videoSpeedCommand = { [weak webView] rate in webView?.evaluateJavaScript("window.__darkOnionSetSpeed && window.__darkOnionSetSpeed(\(rate));", in: nil, in: .defaultClient, completionHandler: nil) }
+            store.videoPiPCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionTogglePiP && window.__darkOnionTogglePiP();", in: nil, in: .defaultClient, completionHandler: nil) }
+            store.mediaPlayCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionMediaPlay && window.__darkOnionMediaPlay();", in: nil, in: .defaultClient, completionHandler: nil) }
+            store.mediaPauseCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionMediaPause && window.__darkOnionMediaPause();", in: nil, in: .defaultClient, completionHandler: nil) }
+            store.mediaTogglePlayCommand = { [weak webView] in webView?.evaluateJavaScript("window.__darkOnionMediaToggle && window.__darkOnionMediaToggle();", in: nil, in: .defaultClient, completionHandler: nil) }
+            store.mediaSeekToCommand = { [weak webView] sec in webView?.evaluateJavaScript("window.__darkOnionMediaSeekTo && window.__darkOnionMediaSeekTo(\(sec));", in: nil, in: .defaultClient, completionHandler: nil) }
             store.autoEnterPiPIfPlayingCommand = { [weak webView] in
-                webView?.evaluateJavaScript("window.__darkOnionEnterPiPIfPlaying && window.__darkOnionEnterPiPIfPlaying();", completionHandler: nil)
+                webView?.evaluateJavaScript("window.__darkOnionEnterPiPIfPlaying && window.__darkOnionEnterPiPIfPlaying();", in: nil, in: .defaultClient, completionHandler: nil)
             }
             store.translatePageCommand = { [weak webView, weak self] lang in
                 guard let webView else { return }
                 self?.parent.store.activeTranslatedLanguage = lang
-                webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: true), completionHandler: nil)
+                webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: true), in: nil, in: .defaultClient, completionHandler: nil)
             }
             store.detectPageLanguageCommand = { [weak webView] completion in
                 guard let webView else { completion("en"); return }
                 let probeJS = "(function(){ var h=(document.documentElement.lang||'').toLowerCase(); var t=((document.body&&document.body.innerText)||'').replace(/\\s+/g,' ').slice(0,420); return JSON.stringify({h:h,t:t}); })();"
-                webView.evaluateJavaScript(probeJS) { res, _ in
+                webView.evaluateJavaScript(probeJS, in: nil, in: .defaultClient) { res in
                     var detected = "en"
-                    if let raw = res as? String,
+                    if case .success(let value) = res,
+                       let raw = value as? String,
                        let data = raw.data(using: .utf8),
                        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String] {
                         let htmlLang = (obj["h"] ?? "").prefix(2).lowercased()
@@ -471,27 +576,33 @@ struct WebViewContainer: UIViewRepresentable {
                 let action = enabled ? "start" : "commit"
                 let label = L10n.t("Скрыть", "Hide")
                 let hex = WallpaperThemeEngine.shared.activeAccentHex
-                webView?.evaluateJavaScript(ContentBlockerService.hideElementPickerScriptSource(action: action, hideLabel: label, accentHex: hex), completionHandler: nil)
+                webView?.evaluateJavaScript(ContentBlockerService.hideElementPickerScriptSource(action: action, hideLabel: label, accentHex: hex), in: nil, in: .defaultClient, completionHandler: nil)
             }
             store.finishHideElementsCommand = { [weak webView] commit in
                 let action = commit ? "commit" : "cancel"
                 let label = L10n.t("Скрыть", "Hide")
                 let hex = WallpaperThemeEngine.shared.activeAccentHex
-                webView?.evaluateJavaScript(ContentBlockerService.hideElementPickerScriptSource(action: action, hideLabel: label, accentHex: hex), completionHandler: nil)
+                webView?.evaluateJavaScript(ContentBlockerService.hideElementPickerScriptSource(action: action, hideLabel: label, accentHex: hex), in: nil, in: .defaultClient, completionHandler: nil)
             }
             store.fillLoginCommand = { [weak webView] user, pass in
-                guard let webView,
-                      let data = try? JSONSerialization.data(withJSONObject: [user, pass], options: []),
+                guard let webView, let activeURL = webView.url else { return }
+                let s = activeURL.scheme?.lowercased() ?? ""
+                let h = activeURL.host?.lowercased() ?? ""
+                guard s == "https" || h.hasSuffix(".onion") else { return }
+                guard let data = try? JSONSerialization.data(withJSONObject: [user, pass], options: []),
                       let json = String(data: data, encoding: .utf8) else { return }
                 let js = "var a=\(json); window.__darkOnionFillLogin && window.__darkOnionFillLogin(a[0], a[1]);"
-                webView.evaluateJavaScript(js, completionHandler: nil)
+                webView.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
             }
             store.fillGeneratedPasswordCommand = { [weak webView] pass in
-                guard let webView,
-                      let data = try? JSONSerialization.data(withJSONObject: [pass], options: []),
+                guard let webView, let activeURL = webView.url else { return }
+                let s = activeURL.scheme?.lowercased() ?? ""
+                let h = activeURL.host?.lowercased() ?? ""
+                guard s == "https" || h.hasSuffix(".onion") else { return }
+                guard let data = try? JSONSerialization.data(withJSONObject: [pass], options: []),
                       let json = String(data: data, encoding: .utf8) else { return }
                 let js = "var a=\(json); window.__darkOnionFillPassword && window.__darkOnionFillPassword(a[0]);"
-                webView.evaluateJavaScript(js, completionHandler: nil)
+                webView.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
             }
             store.scrollToEdgeCommand = { [weak webView] toTop in
                 guard let webView else { return }
@@ -523,14 +634,9 @@ struct WebViewContainer: UIViewRepresentable {
                 let referer = webView.url?.absoluteString
                 let ua = webView.customUserAgent
                 webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
-                    let host = targetURL.host?.lowercased() ?? ""
-                    let matched = cookies.filter { c in
-                        let dom = c.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-                        return !dom.isEmpty && (host == dom || host.hasSuffix("." + dom))
-                    }
-                    let header = matched.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                    let header = Self.cookieHeader(from: cookies, for: targetURL)
                     Task { @MainActor in
-                        callback(header.isEmpty ? nil : header, referer, ua)
+                        callback(header, referer, ua)
                     }
                 }
             }
@@ -543,22 +649,23 @@ struct WebViewContainer: UIViewRepresentable {
             }
             store.clearFindCommand = { [weak store] in store?.findStatusText = "" }
             store.rescanVideosCommand = { [weak webView] in
-                webView?.evaluateJavaScript("window.__darkOnionScanVideos && window.__darkOnionScanVideos();", completionHandler: nil)
+                webView?.evaluateJavaScript("window.__darkOnionScanVideos && window.__darkOnionScanVideos();", in: nil, in: .defaultClient, completionHandler: nil)
             }
             store.pickActiveVideoCommand = { [weak webView, weak store] in
                 guard let webView else {
                     store?.showVideoDownloader = true
                     return
                 }
-                webView.evaluateJavaScript("window.__darkOnionPickActiveVideo && window.__darkOnionPickActiveVideo();") { _, err in
-                    if err != nil {
+                webView.evaluateJavaScript("window.__darkOnionPickActiveVideo && window.__darkOnionPickActiveVideo();", in: nil, in: .defaultClient) { res in
+                    if case .failure = res {
                         Task { @MainActor in store?.showVideoDownloader = true }
                     }
                 }
             }
             store.extractReaderCommand = { [weak webView] callback in
-                webView?.evaluateJavaScript(ContentBlockerService.readerModeExtractScript) { raw, _ in
-                    guard let jsonStr = raw as? String, let data = jsonStr.data(using: .utf8),
+                webView?.evaluateJavaScript(ContentBlockerService.readerModeExtractScript, in: nil, in: .defaultClient) { res in
+                    guard case .success(let raw) = res,
+                          let jsonStr = raw as? String, let data = jsonStr.data(using: .utf8),
                           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                         callback("Чтение", ["Не удалось извлечь текст."]); return
                     }
@@ -581,9 +688,10 @@ struct WebViewContainer: UIViewRepresentable {
             guard gesture.state == .began, let webView = gesture.view as? WKWebView else { return }
             let pt = gesture.location(in: webView)
             let js = "window.__darkOnionImageAt ? window.__darkOnionImageAt(\(Int(pt.x)), \(Int(pt.y))) : null;"
-            webView.evaluateJavaScript(js) { [weak self, weak webView] raw, _ in
+            webView.evaluateJavaScript(js, in: nil, in: .defaultClient) { [weak self, weak webView] res in
                 guard let self, let webView else { return }
-                guard let str = raw as? String, !str.isEmpty, let imgURL = URL(string: str),
+                guard case .success(let raw) = res,
+                      let str = raw as? String, !str.isEmpty, let imgURL = URL(string: str),
                       ["http", "https"].contains(imgURL.scheme?.lowercased() ?? "") else {
                     self.lastTouchedImageURL = nil
                     return
@@ -621,8 +729,10 @@ struct WebViewContainer: UIViewRepresentable {
                 Task { @MainActor in self.parent.store.newTab(scope: self.parent.tab.scope, url: imageURL, makeActive: false) }
             })
             sheet.addAction(UIAlertAction(title: L10n.t("Скопировать ссылку", "Copy Link"), style: .default) { _ in
-                UIPasteboard.general.string = imageURL.absoluteString
-                Task { @MainActor in Haptics.light() }
+                Task { @MainActor in
+                    ClipboardGuard.copySensitive(imageURL.absoluteString, expiresIn: 60)
+                    Haptics.light()
+                }
             })
             sheet.addAction(UIAlertAction(title: L10n.t("Отмена", "Cancel"), style: .cancel))
             if let pop = sheet.popoverPresentationController {
@@ -636,14 +746,9 @@ struct WebViewContainer: UIViewRepresentable {
             let referer = webView.url?.absoluteString
             let ua = webView.customUserAgent
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
-                let host = targetURL.host?.lowercased() ?? ""
-                let matched = cookies.filter { c in
-                    let dom = c.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-                    return !dom.isEmpty && (host == dom || host.hasSuffix("." + dom))
-                }
-                let header = matched.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                let header = Self.cookieHeader(from: cookies, for: targetURL)
                 Task { @MainActor in
-                    completion(header.isEmpty ? nil : header, referer, ua)
+                    completion(header, referer, ua)
                 }
             }
         }
@@ -651,7 +756,7 @@ struct WebViewContainer: UIViewRepresentable {
         private func saveImageToGallery(_ imageURL: URL, from webView: WKWebView) {
             fetchRequestHeaders(for: imageURL, from: webView) { [weak self] cookie, referer, ua in
                 guard let self else { return }
-                let useTor = self.parent.tor.phase.isConnected
+                let useTor = self.parent.tor.hasLiveProxy || self.parent.tor.torSessionWanted
                 Task {
                     if let (data, ext) = await ImageSaveService.downloadOriginalImageData(from: imageURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua) {
                         let baseName = imageURL.deletingPathExtension().lastPathComponent
@@ -674,7 +779,7 @@ struct WebViewContainer: UIViewRepresentable {
         private func saveImageToVault(_ imageURL: URL, from webView: WKWebView) {
             fetchRequestHeaders(for: imageURL, from: webView) { [weak self] cookie, referer, ua in
                 guard let self else { return }
-                let useTor = self.parent.tor.phase.isConnected
+                let useTor = self.parent.tor.hasLiveProxy || self.parent.tor.torSessionWanted
                 Task {
                     if let (data, ext) = await ImageSaveService.downloadOriginalImageData(from: imageURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua) {
                         await MainActor.run {
@@ -697,7 +802,7 @@ struct WebViewContainer: UIViewRepresentable {
         private func saveImageToFiles(_ imageURL: URL, from webView: WKWebView) {
             fetchRequestHeaders(for: imageURL, from: webView) { [weak self] cookie, referer, ua in
                 guard let self else { return }
-                let useTor = self.parent.tor.phase.isConnected
+                let useTor = self.parent.tor.hasLiveProxy || self.parent.tor.torSessionWanted
                 Task {
                     if let (data, ext) = await ImageSaveService.downloadOriginalImageData(from: imageURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua) {
                         let baseName = imageURL.deletingPathExtension().lastPathComponent
@@ -785,46 +890,71 @@ struct WebViewContainer: UIViewRepresentable {
             parent.store.commitPendingScrollProgress()
         }
 
+        private func allowStatsEvent() -> Bool {
+            let now = Date()
+            if now.timeIntervalSince(lastStatsWindowStart) >= 1.0 {
+                lastStatsWindowStart = now
+                statsEventsInWindow = 0
+            }
+            guard statsEventsInWindow < 20 else { return false }
+            statsEventsInWindow += 1
+            return true
+        }
+
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "darkOnionStats", let dict = message.body as? [String: Any] else { return }
+            guard let dict = message.body as? [String: Any] else { return }
             let isMainFrame = message.frameInfo.isMainFrame
+            let originHost = message.frameInfo.securityOrigin.host.lowercased()
+            let originProtocol = message.frameInfo.securityOrigin.protocol.lowercased()
             let currentHost = message.webView?.url?.host?.lowercased()
             let currentScheme = message.webView?.url?.scheme?.lowercased() ?? ""
+
+            // Unprivileged page-world channel: ONLY rate-limited counters and nonce-verified error-page button
+            if message.name == "darkOnionStats" {
+                Task { @MainActor in
+                    if isMainFrame,
+                       originHost.isEmpty,
+                       (dict["errorPageNewCircuit"] as? Bool) == true,
+                       let token = dict["token"] as? String,
+                       let expected = self.errorPageNonce,
+                       !expected.isEmpty,
+                       token == expected,
+                       let targetURL = self.errorPageFailingURL,
+                       let wv = message.webView {
+                        self.errorPageNonce = nil
+                        self.parent.store.showToast(L10n.t("Меняем цепочку Tor…", "Rotating Tor circuit…"), symbol: "arrow.triangle.2.circlepath", style: .info)
+                        self.parent.tor.requestNewCircuit { _ in
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                                wv.load(URLRequest(url: targetURL))
+                            }
+                        }
+                        return
+                    }
+                    if let b = dict["blocked"] as? Int, b > 0, self.allowStatsEvent() {
+                        let clamped = min(50, b)
+                        self.parent.settings.totalBlockedTrackers += clamped
+                        self.parent.settings.recordBlockedEvent(clamped)
+                        self.parent.store.shieldPulseSeq += 1
+                    }
+                    if let r = dict["redirect"] as? Int, r > 0, self.allowStatsEvent() {
+                        let clamped = min(50, r)
+                        self.parent.settings.totalBlockedRedirects += clamped
+                        self.parent.settings.recordBlockedEvent(clamped)
+                        self.parent.store.shieldPulseSeq += 1
+                        Haptics.soft()
+                    }
+                }
+                return
+            }
+
+            // Privileged isolated-world channel (.defaultClient only — unreachable by site JS)
+            guard message.name == "darkOnionClient" else { return }
+            let mainOriginMatches = isMainFrame
+                && (currentHost == nil || currentHost!.isEmpty || (originHost == currentHost && originProtocol == currentScheme))
             let allowedTranslateTargets: Set<String> = ["ru", "en", "uk", "de", "fr", "es", "it", "pt", "ja", "ko", "zh-Hans", "zh-Hant", "tr", "pl", "ar"]
             Task { @MainActor in
-                // Unspoofable error-page button: rotate Tor circuit & reload failing .onion URL
-                if isMainFrame,
-                   (dict["errorPageNewCircuit"] as? Bool) == true,
-                   let token = dict["token"] as? String,
-                   let expected = self.errorPageNonce,
-                   !expected.isEmpty,
-                   token == expected,
-                   let targetURL = self.errorPageFailingURL,
-                   let wv = message.webView {
-                    self.errorPageNonce = nil
-                    self.parent.store.showToast(L10n.t("Меняем цепочку Tor…", "Rotating Tor circuit…"), symbol: "arrow.triangle.2.circlepath", style: .info)
-                    self.parent.tor.requestNewCircuit { _ in
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 1_200_000_000)
-                            wv.load(URLRequest(url: targetURL))
-                        }
-                    }
-                    return
-                }
-                if let b = dict["blocked"] as? Int, b > 0 {
-                    let clamped = min(50, b)
-                    self.parent.settings.totalBlockedTrackers += clamped
-                    self.parent.settings.recordBlockedEvent(clamped)
-                    self.parent.store.shieldPulseSeq += 1
-                }
-                if let r = dict["redirect"] as? Int, r > 0 {
-                    let clamped = min(50, r)
-                    self.parent.settings.totalBlockedRedirects += clamped
-                    self.parent.settings.recordBlockedEvent(clamped)
-                    self.parent.store.shieldPulseSeq += 1
-                    Haptics.soft()
-                }
-                if let hc = dict["hideElementsCount"] as? Int {
+                if mainOriginMatches, let hc = dict["hideElementsCount"] as? Int {
                     self.parent.store.hideElementsHiddenCount = max(0, hc)
                 }
                 if let mp = dict["mediaPlaybackState"] as? [String: Any] {
@@ -879,7 +1009,8 @@ struct WebViewContainer: UIViewRepresentable {
                         hint: String(((v["hint"] as? String) ?? "").prefix(40))
                     )
                 }
-                if isMainFrame && (currentScheme == "http" || currentScheme == "https") && self.parent.settings.offerSavePasswords && self.parent.tab.scope != .incognito {
+                let isSecureOrigin = currentScheme == "https" || (currentHost?.hasSuffix(".onion") == true)
+                if mainOriginMatches && (currentScheme == "http" || currentScheme == "https") && self.parent.settings.offerSavePasswords && self.parent.tab.scope != .incognito {
                     if let focused = dict["passwordFieldFocused"] as? Bool {
                         if self.parent.store.passwordFieldFocused != focused {
                             withAnimation(Motion.snappy(reduced: self.parent.settings.reducedMotionOverride)) {
@@ -887,7 +1018,8 @@ struct WebViewContainer: UIViewRepresentable {
                             }
                         }
                     }
-                    if let pwd = dict["passwordSubmitted"] as? [String: Any],
+                    if isSecureOrigin,
+                       let pwd = dict["passwordSubmitted"] as? [String: Any],
                        let host = pwd["host"] as? String,
                        let pass = pwd["password"] as? String,
                        let currentHost, !currentHost.isEmpty,
@@ -898,13 +1030,13 @@ struct WebViewContainer: UIViewRepresentable {
                         }
                     }
                 }
-                if isMainFrame, let state = dict["pageTranslateState"] as? Bool {
+                if mainOriginMatches, let state = dict["pageTranslateState"] as? Bool {
                     self.parent.store.isPageTranslated = state
                     if (dict["userToggled"] as? Bool) == true {
                         self.parent.store.setLiveTranslate(state, for: message.webView?.url)
                     }
                 }
-                if isMainFrame,
+                if mainOriginMatches,
                    let batch = dict["translatePageBatch"] as? [String: Any],
                    let batchId = batch["id"] as? Int,
                    let texts = batch["texts"] as? [String],
@@ -912,7 +1044,7 @@ struct WebViewContainer: UIViewRepresentable {
                    let target = batch["target"] as? String,
                    allowedTranslateTargets.contains(target),
                    let wv = message.webView {
-                    let useTor = self.parent.tor.phase.isConnected
+                    let useTor = self.parent.tor.hasLiveProxy || self.parent.tor.torSessionWanted
                     let useAccurate = true
                     let safeTexts = Array(texts.prefix(200))
                     Task { [weak wv] in
@@ -920,11 +1052,11 @@ struct WebViewContainer: UIViewRepresentable {
                         guard let jsonData = try? JSONSerialization.data(withJSONObject: translated, options: []),
                               let jsonStr = String(data: jsonData, encoding: .utf8) else { return }
                         await MainActor.run {
-                            wv?.evaluateJavaScript("window.__doApplyTextBatch && window.__doApplyTextBatch(\(batchId), \(jsonStr));", completionHandler: nil)
+                            wv?.evaluateJavaScript("window.__doApplyTextBatch && window.__doApplyTextBatch(\(batchId), \(jsonStr));", in: nil, in: .defaultClient, completionHandler: nil)
                         }
                     }
                 }
-                if isMainFrame,
+                if mainOriginMatches,
                    let imgReq = dict["translateImageURL"] as? [String: Any],
                    let urlStr = imgReq["url"] as? String,
                    let imgURL = URL(string: urlStr),
@@ -933,7 +1065,7 @@ struct WebViewContainer: UIViewRepresentable {
                    allowedTranslateTargets.contains(target),
                    let wv = message.webView {
                     let inlineDataURL = (imgReq["dataURL"] as? String) ?? ""
-                    let useTor = self.parent.tor.phase.isConnected
+                    let useTor = self.parent.tor.hasLiveProxy || self.parent.tor.torSessionWanted
                     let useAccurate = true
                     let modeTag = useAccurate ? "acc" : "fast"
 
@@ -964,7 +1096,7 @@ struct WebViewContainer: UIViewRepresentable {
                               let pData = try? JSONSerialization.data(withJSONObject: payload, options: []),
                               let pJson = String(data: pData, encoding: .utf8) else { return }
                         Task { @MainActor in
-                            wv?.evaluateJavaScript("window.__doApplyImageOverlay && window.__doApplyImageOverlay(\(urlJson)[0], \(pJson));", completionHandler: nil)
+                            wv?.evaluateJavaScript("window.__doApplyImageOverlay && window.__doApplyImageOverlay(\(urlJson)[0], \(pJson));", in: nil, in: .defaultClient, completionHandler: nil)
                         }
                     }
 
@@ -988,13 +1120,13 @@ struct WebViewContainer: UIViewRepresentable {
                         }
                     }
 
-                    if inlineDataURL.count <= 8_000_000,
+                    if inlineDataURL.count <= 3_500_000,
                        let commaIdx = inlineDataURL.firstIndex(of: ","),
                        inlineDataURL.hasPrefix("data:image/"),
                        let rawData = Data(base64Encoded: String(inlineDataURL[inlineDataURL.index(after: commaIdx)...])),
                        let image = UIImage(data: rawData) {
                         processImage(image)
-                    } else {
+                    } else if WebViewContainer.isSafeFetchTarget(imgURL, activeHost: currentHost) {
                         self.fetchRequestHeaders(for: imgURL, from: wv) { [weak wv] cookie, referer, ua in
                             guard wv != nil else { return }
                             Task {
@@ -1035,11 +1167,19 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences, decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
-            let targetHost = navigationAction.request.url?.host ?? webView.url?.host
+            let targetURL = navigationAction.request.url
+            let targetScheme = targetURL?.scheme?.lowercased() ?? ""
+            let targetHost = targetURL?.host ?? webView.url?.host
             let pref = parent.settings.preference(for: targetHost)
             let desktop = pref.desktopMode ?? parent.tab.desktopMode
+            let torProtected = parent.tor.torSessionWanted
+                || parent.tor.phase.isConnected
+                || parent.tor.activeProxyConfiguration != nil
+                || (targetHost?.lowercased().hasSuffix(".onion") == true)
             preferences.preferredContentMode = desktop ? .desktop : .mobile
-            preferences.allowsContentJavaScript = (parent.settings.securityLevel != .paranoid) && pref.allowJavaScript
+            preferences.allowsContentJavaScript = (targetScheme != "file") && (parent.settings.securityLevel != .paranoid) && pref.allowJavaScript
+            preferences.upgradeKnownHostsToHTTPS = true
+            preferences.isLockdownModeEnabled = parent.settings.effectiveLockdownMode(for: targetHost, usingTor: torProtected)
             self.webView(webView, decidePolicyFor: navigationAction) { policy in
                 decisionHandler(policy, preferences)
             }
@@ -1059,12 +1199,9 @@ struct WebViewContainer: UIViewRepresentable {
                 decisionHandler(.cancel)
                 return
             }
-            // Restrict file: URLs strictly to app's OfflineArchive and Downloads directories (with trailing slash!)
+            // Restrict file: URLs strictly to app's OfflineArchive and Downloads directories
             if scheme == "file" {
-                let path = url.standardizedFileURL.path
-                let allowedArchive = OfflineArchiveManager.shared.directory.standardizedFileURL.path + "/"
-                let allowedDownloads = DownloadsManager.shared.downloadsDirectory.standardizedFileURL.path + "/"
-                decisionHandler((path.hasPrefix(allowedArchive) || path.hasPrefix(allowedDownloads)) ? .allow : .cancel)
+                decisionHandler(WebViewContainer.isAllowedLocalFileURL(url) ? .allow : .cancel)
                 return
             }
             if ["http", "https", "about", "blob", "data"].contains(scheme) {
@@ -1111,30 +1248,16 @@ struct WebViewContainer: UIViewRepresentable {
                 decisionHandler(.allow)
                 return
             }
-            let safeExternalSchemes: Set<String> = ["tel", "mailto", "sms", "facetime", "maps"]
-            guard safeExternalSchemes.contains(scheme) || parent.settings.confirmExternalApps else {
+            let pref = parent.settings.preference(for: webView.url?.host)
+            if pref.externalAppsPolicy == .deny {
                 decisionHandler(.cancel)
                 return
             }
-            let pref = parent.settings.preference(for: webView.url?.host)
-            switch pref.externalAppsPolicy {
-            case .deny:
-                decisionHandler(.cancel)
-            case .allow:
-                if safeExternalSchemes.contains(scheme) {
-                    UIApplication.shared.open(url)
-                } else {
-                    Task { @MainActor in self.parent.store.pendingExternalURL = url }
-                }
-                decisionHandler(.cancel)
-            case .ask:
-                if parent.settings.confirmExternalApps {
-                    Task { @MainActor in self.parent.store.pendingExternalURL = url }
-                } else if safeExternalSchemes.contains(scheme) {
-                    UIApplication.shared.open(url)
-                }
-                decisionHandler(.cancel)
+            // Always require explicit user confirmation before handing off tel/sms/facetime/mailto/maps/itms-apps/custom schemes
+            if !scheme.isEmpty {
+                Task { @MainActor in self.parent.store.pendingExternalURL = url }
             }
+            decisionHandler(.cancel)
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -1149,6 +1272,27 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            if let respURL = navigationResponse.response.url,
+               let scheme = respURL.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
+                if parent.tor.shouldBlockClearnetRequests {
+                    decisionHandler(.cancel)
+                    return
+                }
+                let ext = respURL.pathExtension.lowercased()
+                let mime = (navigationResponse.response.mimeType ?? "").lowercased()
+                if ext == "mobileconfig" || mime == "application/x-apple-aspen-config" {
+                    Task { @MainActor in
+                        self.parent.store.showToast(
+                            L10n.t("Заблокирована загрузка профиля конфигурации", "Configuration profile download blocked"),
+                            symbol: "shield.slash.fill",
+                            style: .warning
+                        )
+                    }
+                    decisionHandler(.cancel)
+                    return
+                }
+            }
             let pref = parent.settings.preference(for: webView.url?.host)
             if let http = navigationResponse.response as? HTTPURLResponse,
                let disp = http.value(forHTTPHeaderField: "Content-Disposition")?.lowercased(),
@@ -1170,8 +1314,10 @@ struct WebViewContainer: UIViewRepresentable {
             Task { @MainActor in
                 let finishedScheme = webView.url?.scheme?.lowercased() ?? ""
                 if self.errorPageFailingURL != nil || (finishedScheme != "http" && finishedScheme != "https") {
+                    self.parent.store.activePageHasOnlySecureContent = true
                     return
                 }
+                self.parent.store.activePageHasOnlySecureContent = webView.hasOnlySecureContent && finishedScheme == "https"
                 if let urlStr = webView.url?.absoluteString {
                     self.retriedOnionURLs.remove(urlStr)
                 }
@@ -1184,13 +1330,13 @@ struct WebViewContainer: UIViewRepresentable {
                 let pref = self.parent.settings.preference(for: webView.url?.host)
                 let desktop = pref.desktopMode ?? self.parent.tab.desktopMode
                 let mobileAdapt = !desktop
-                webView.evaluateJavaScript(ContentBlockerService.mobileViewportAdaptScriptSource(enabled: mobileAdapt), completionHandler: nil)
+                webView.evaluateJavaScript(ContentBlockerService.mobileViewportAdaptScriptSource(enabled: mobileAdapt), in: nil, in: .defaultClient, completionHandler: nil)
 
                 if pref.autoTranslateRU || shouldLiveTranslate {
                     let lang = self.parent.settings.translationTarget.rawValue
-                    webView.evaluateJavaScript("Boolean(window.__doTranslateActive && window.__doTranslateLang === '\(lang)')") { [weak webView] res, _ in
-                        if (res as? Bool) == true { return }
-                        webView?.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: true), completionHandler: nil)
+                    webView.evaluateJavaScript("Boolean(window.__doTranslateActive && window.__doTranslateLang === '\(lang)')", in: nil, in: .defaultClient) { [weak webView] res in
+                        if case .success(let val) = res, (val as? Bool) == true { return }
+                        webView?.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: true), in: nil, in: .defaultClient, completionHandler: nil)
                     }
                 } else if pref.autoReaderMode {
                     self.parent.store.extractReaderCommand? { title, blocks in
@@ -1207,7 +1353,7 @@ struct WebViewContainer: UIViewRepresentable {
                    let tabID = self.currentTabID,
                    let clamped = self.parent.store.consumePendingScrollRestore(tabID: tabID, url: webView.url) {
                     let js = "setTimeout(function(){ if (!location.hash && window.scrollY < 40) { var maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight); if (maxY > 80) window.scrollTo(0, maxY * \(clamped)); } }, 250);"
-                    webView.evaluateJavaScript(js, completionHandler: nil)
+                    webView.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
                 }
                 if let tabID = self.currentTabID, !(self.parent.tab.scope == .vault && self.parent.settings.vaultBlurPreviews) {
                     let snapCfg = WKSnapshotConfiguration(); snapCfg.snapshotWidth = 320
@@ -1438,8 +1584,10 @@ struct WebViewContainer: UIViewRepresentable {
                 items.append(UIAction(title: L10n.t("Скопировать ссылку", "Copy Link"), image: UIImage(systemName: "doc.on.doc")) { _ in
                     guard let self else { return }
                     let clean = self.parent.settings.stripTrackingParams ? URLSanitizer.stripTrackingParameters(from: linkURL) : linkURL
-                    UIPasteboard.general.string = clean.absoluteString
-                    Task { @MainActor in Haptics.light() }
+                    Task { @MainActor in
+                        ClipboardGuard.copySensitive(clean.absoluteString, expiresIn: 60)
+                        Haptics.light()
+                    }
                 })
                 if let imgURL = imageURL {
                     items.append(UIAction(title: L10n.t("Сохранить в Файлы", "Save to Files"), image: UIImage(systemName: "folder")) { _ in
@@ -1474,7 +1622,7 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         deinit {
-            progressObs?.invalidate(); titleObs?.invalidate(); urlObs?.invalidate(); backObs?.invalidate(); forwardObs?.invalidate(); loadingObs?.invalidate()
+            progressObs?.invalidate(); titleObs?.invalidate(); urlObs?.invalidate(); backObs?.invalidate(); forwardObs?.invalidate(); loadingObs?.invalidate(); secureContentObs?.invalidate()
             if let obs = comicScrollObserver {
                 NotificationCenter.default.removeObserver(obs)
             }

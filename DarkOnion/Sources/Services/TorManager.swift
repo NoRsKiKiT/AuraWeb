@@ -59,8 +59,10 @@ final class TorManager: ObservableObject {
     private var ptEventProxy = TransportEventProxy()
     private var activePTNames: Set<String> = []
     private var monitor: NWPathMonitor?
+    @Published private(set) var torSessionWanted: Bool = false
     private var connectTask: Task<Void, Never>?
     private var failoverWatchdog: Task<Void, Never>?
+    private var torHealthWatchdog: Task<Void, Never>?
     private var vpnRecheckTask: Task<Void, Never>?
     private var ptRestartGeneration: Int = 0
     private var attemptedBridges: [TorBridge] = []
@@ -74,6 +76,7 @@ final class TorManager: ObservableObject {
     private var ntorMismatchCount = 0
 
     private init() {
+        torSessionWanted = AppSettings.shared.autoConnectTor
         vpnDirectFailedForInterface = UserDefaults.standard.string(forKey: deadVPNInterfaceKey)
         vpnDirectFailedAt = UserDefaults.standard.object(forKey: deadVPNTimestampKey) as? Date
         ptEventProxy.onEvent = { [weak self] msg in
@@ -128,28 +131,57 @@ final class TorManager: ObservableObject {
         return Date().timeIntervalSince(at) < 24 * 3600
     }
 
+    /// Dead loopback SOCKS5 port (RFC 863 discard port 9) used to fail closed before Tor is ready or after a crash.
+    static let failClosedProxyConfiguration: ProxyConfiguration = {
+        let endpoint = NWEndpoint.hostPort(
+            host: .ipv4(IPv4Address("127.0.0.1")!),
+            port: NWEndpoint.Port(integerLiteral: 9)
+        )
+        return ProxyConfiguration(socksv5Proxy: endpoint)
+    }()
+
+    var isCustomSocksNonLoopback: Bool {
+        let host = AppSettings.shared.customSocksHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !host.isEmpty else { return false }
+        return host != "127.0.0.1" && host != "localhost" && host != "::1" && host != "[::1]"
+    }
+
     var activeProxyConfiguration: ProxyConfiguration? {
         let settings = AppSettings.shared
+        let protectSession = settings.failClosedKillSwitch && (torSessionWanted || phase.isConnecting || phase.isConnected)
         switch settings.torMode {
         case .customSocks5:
-            guard phase.isConnected, let port = settings.parsedCustomSocksPort, !settings.customSocksHost.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-            let endpoint = NWEndpoint.hostPort(host: Self.makeNWHost(settings.customSocksHost.trimmingCharacters(in: .whitespaces)), port: NWEndpoint.Port(integerLiteral: port))
+            let host = settings.customSocksHost.trimmingCharacters(in: .whitespaces)
+            guard phase.isConnected, let port = settings.parsedCustomSocksPort, !host.isEmpty else {
+                return protectSession ? Self.failClosedProxyConfiguration : nil
+            }
+            let endpoint = NWEndpoint.hostPort(host: Self.makeNWHost(host), port: NWEndpoint.Port(integerLiteral: port))
             let cfg = ProxyConfiguration(socksv5Proxy: endpoint)
             if !settings.customSocksUsername.isEmpty || !settings.customSocksPassword.isEmpty {
                 cfg.applyCredential(username: settings.customSocksUsername, password: settings.customSocksPassword)
             }
             return cfg
         case .auto, .vpnDirect, .bridges, .snowflake:
-            guard phase.isConnected, socksPort > 0 else { return nil }
+            guard phase.isConnected, socksPort > 0 else {
+                return protectSession ? Self.failClosedProxyConfiguration : nil
+            }
             return ProxyConfiguration(socksv5Proxy: NWEndpoint.hostPort(host: Self.makeNWHost(socksHost), port: NWEndpoint.Port(integerLiteral: socksPort)))
         }
+    }
+
+    var hasLiveProxy: Bool {
+        let settings = AppSettings.shared
+        if settings.torMode == .customSocks5 {
+            return phase.isConnected && settings.parsedCustomSocksPort != nil && !settings.customSocksHost.trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        return phase.isConnected && socksPort > 0
     }
 
     var shouldBlockClearnetRequests: Bool {
         let settings = AppSettings.shared
         guard settings.failClosedKillSwitch else { return false }
-        if settings.torMode == .customSocks5 { return activeProxyConfiguration == nil }
-        return !phase.isConnected
+        guard torSessionWanted || phase.isConnecting || phase.isConnected else { return false }
+        return !hasLiveProxy
     }
 
     var summaryLine: String {
@@ -179,8 +211,18 @@ final class TorManager: ObservableObject {
                 : nil
             Task { @MainActor in
                 guard let self else { return }
+                let previousKind = self.currentNetworkKind
                 self.currentNetworkKind = kind
                 self.refreshVPNStatus(pathVPNInterface: pathVPN)
+                if previousKind != kind && self.phase.isConnected && AppSettings.shared.torMode != .customSocks5 {
+                    self.appendLog("Смена сети (\(previousKind.title) → \(kind.title)) — проверка Tor…")
+                    if self.torController?.isConnected != true {
+                        self.handleUnexpectedTorLoss(reason: "ControlPort потерян при смене сети")
+                    } else {
+                        self.proxyGeneration = UUID()
+                        Task { await self.verifyTorExit(autoRotateIfDead: true) }
+                    }
+                }
                 self.vpnRecheckTask?.cancel()
                 self.vpnRecheckTask = Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: 800_000_000)
@@ -357,18 +399,21 @@ final class TorManager: ObservableObject {
     private var lastBootstrapLogKey = ""
 
     func connectWithSnowflake() {
+        torSessionWanted = true
         failoverAttempts = 0
         forceBridgesFallback = true
         forceSnowflakeMode = true
         lastBootstrapLogKey = ""
         connectTask?.cancel()
         failoverWatchdog?.cancel()
+        torHealthWatchdog?.cancel()
         let attemptID = UUID()
         connectAttemptID = attemptID
         connectTask = Task { [weak self] in await self?.startConnectionFlow(attemptID: attemptID) }
     }
 
     func connect(resetFailover: Bool = true) {
+        torSessionWanted = true
         if resetFailover {
             failoverAttempts = 0
             forceBridgesFallback = false
@@ -378,6 +423,7 @@ final class TorManager: ObservableObject {
         }
         connectTask?.cancel()
         failoverWatchdog?.cancel()
+        torHealthWatchdog?.cancel()
         let attemptID = UUID()
         connectAttemptID = attemptID
         connectTask = Task { [weak self] in await self?.startConnectionFlow(attemptID: attemptID) }
@@ -506,7 +552,7 @@ final class TorManager: ObservableObject {
         config.geoip6File = Bundle.main.url(forResource: "geoip6", withExtension: nil)
 
         let options = config.options ?? NSMutableDictionary()
-        options.setObject("127.0.0.1:auto", forKey: "SocksPort" as NSString)
+        options.setObject("127.0.0.1:auto IsolateDestAddr IsolateDestPort IsolateClientProtocol", forKey: "SocksPort" as NSString)
         options.setObject("0", forKey: "DNSPort" as NSString)
         options.setObject("10.192.0.0/10", forKey: "VirtualAddrNetworkIPv4" as NSString)
         options.setObject("1", forKey: "AutomapHostsOnResolve" as NSString)
@@ -526,7 +572,7 @@ final class TorManager: ObservableObject {
         options.setObject("1", forKey: "EnforceDistinctSubnets" as NSString)
         options.setObject("30", forKey: "KeepalivePeriod" as NSString)
         options.setObject("120", forKey: "SocksTimeout" as NSString)
-        options.setObject("0", forKey: "ConnectionPadding" as NSString)
+        options.setObject("auto", forKey: "ConnectionPadding" as NSString)
         options.setObject("900", forKey: "MaxCircuitDirtiness" as NSString)
 
         let exitCC = settings.exitCountryCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1255,8 +1301,43 @@ final class TorManager: ObservableObject {
         appendLog("Tor готов • \(label) • SOCKS \(socksHost):\(port)")
         syncLiveActivity(); Haptics.success()
         refreshCircuits()
+        startHealthWatchdog(attemptID: attemptID)
         Task { await measureLocalTorRTT() }
         Task { await verifyTorExit(autoRotateIfDead: !isUsingSnowflake) }
+    }
+
+    private func startHealthWatchdog(attemptID: UUID) {
+        torHealthWatchdog?.cancel()
+        guard AppSettings.shared.torMode != .customSocks5 else { return }
+        torHealthWatchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard let self, self.connectAttemptID == attemptID, self.phase.isConnected else { return }
+                    let controllerDead = (self.torController?.isConnected != true)
+                    let threadDead = (self.torThread?.isFinished == true)
+                    if controllerDead || threadDead {
+                        self.handleUnexpectedTorLoss(reason: threadDead ? "Поток Tor завершился" : "Соединение с Tor прервано")
+                    }
+                }
+            }
+        }
+    }
+
+    private func handleUnexpectedTorLoss(reason: String) {
+        guard phase.isConnected else { return }
+        torHealthWatchdog?.cancel()
+        torHealthWatchdog = nil
+        socksPort = 0
+        circuitHops = []
+        connectedSince = nil
+        // Keep torSessionWanted = true so Kill-Switch stays fail-closed until user reconnects or explicitly disconnects!
+        phase = .error(AppSettings.shared.failClosedKillSwitch ? "\(reason) — Kill-Switch активен" : reason)
+        proxyGeneration = UUID()
+        appendLog("Сбой Tor: \(reason) (fail-closed удерживается)")
+        syncLiveActivity()
+        Haptics.error()
     }
 
     private func finishConnection(controller: TorController, label: String, attemptID: UUID) {
@@ -1389,9 +1470,12 @@ final class TorManager: ObservableObject {
     }
 
     func disconnect() {
+        torSessionWanted = false
         connectAttemptID = UUID()
         connectTask?.cancel()
         failoverWatchdog?.cancel()
+        torHealthWatchdog?.cancel()
+        torHealthWatchdog = nil
         pauseTorEngine()
         socksPort = 0; circuitHops = []; connectedSince = nil
         torExitCheckStatus = ""
@@ -1407,6 +1491,15 @@ final class TorManager: ObservableObject {
         endLiveActivity()
         appendLog("Tor отключён пользователем")
         Haptics.light()
+    }
+
+    func clearLogs() {
+        logs.removeAll()
+        lastSyncedTorLogLines.removeAll()
+        if let dir = activeTorDir {
+            let logURL = dir.appendingPathComponent("tor.log")
+            try? Data().write(to: logURL, options: .atomic)
+        }
     }
 
     private func removeObservers() {
@@ -1449,7 +1542,10 @@ final class TorManager: ObservableObject {
     }
 
     private static func torQuoted(_ value: String) -> String {
-        let escaped = value
+        let stripped = String(value.unicodeScalars.filter {
+            !CharacterSet.controlCharacters.contains($0) && $0.value != 0
+        })
+        let escaped = stripped
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         return "\"\(escaped)\""
@@ -1612,8 +1708,7 @@ final class TorManager: ObservableObject {
     // MARK: - Live Activity & Dynamic Island Updates
 
     private func currentExitLabel() -> String {
-        guard phase.isConnected, !lastExitIP.isEmpty else { return "" }
-        return lastExitIP
+        return ""
     }
 
     func refreshLiveActivityThrottled() {

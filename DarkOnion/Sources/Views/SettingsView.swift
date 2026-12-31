@@ -657,8 +657,14 @@ struct SettingsView: View {
         }
         .sheet(isPresented: Binding(
             get: { exportedBackupURL != nil },
-            set: { if !$0 { exportedBackupURL = nil } }
-        )) {
+            set: { if !$0 {
+                if let url = exportedBackupURL { try? FileManager.default.removeItem(at: url) }
+                exportedBackupURL = nil
+            } }
+        ), onDismiss: {
+            if let url = exportedBackupURL { try? FileManager.default.removeItem(at: url) }
+            exportedBackupURL = nil
+        }) {
             if let fileURL = exportedBackupURL {
                 ShareSheet(items: [fileURL])
             }
@@ -934,10 +940,7 @@ private struct DiagnosticsView: View {
             "Aura Block: \(settings.adBlockMode.title) (trackers=\(settings.totalBlockedTrackers), redirects=\(settings.totalBlockedRedirects))",
             "Bridges: \(selectedBridges)/\(bridgeStore.bridges.count)"
         ]
-        UIPasteboard.general.setItems(
-            [["public.utf8-plain-text": lines.joined(separator: "\n")]],
-            options: [.localOnly: true]
-        )
+        ClipboardGuard.copySensitive(lines.joined(separator: "\n"), expiresIn: 60)
         Haptics.success()
         BrowserStore.shared.showToast(L10n.t("Отчёт скопирован", "Report copied"), symbol: "doc.on.doc", style: .success)
     }
@@ -1046,6 +1049,14 @@ private struct GitHubUpdatesSheet: View {
                     // Primary Actions
                     if let info = currentInfo, let ipaURL = info.ipaDownloadURL {
                         Button {
+                            guard !tor.shouldBlockClearnetRequests else {
+                                BrowserStore.shared.showToast(
+                                    L10n.t("Kill Switch активен — сначала подключите или отключите Tor", "Kill Switch active — connect or turn off Tor first"),
+                                    symbol: "shield.slash.fill",
+                                    style: .warning
+                                )
+                                return
+                            }
                             Haptics.medium()
                             openURL(ipaURL)
                         } label: {
@@ -1081,6 +1092,14 @@ private struct GitHubUpdatesSheet: View {
 
                         if let pageURL = currentInfo?.releasePageURL ?? URL(string: "https://github.com/\(checker.ownerRepo)/releases/tag/latest") {
                             Button {
+                                guard !tor.shouldBlockClearnetRequests else {
+                                    BrowserStore.shared.showToast(
+                                        L10n.t("Kill Switch активен — сначала подключите или отключите Tor", "Kill Switch active — connect or turn off Tor first"),
+                                        symbol: "shield.slash.fill",
+                                        style: .warning
+                                    )
+                                    return
+                                }
                                 openURL(pageURL)
                             } label: {
                                 Label("GitHub", systemImage: "arrow.up.right.square")

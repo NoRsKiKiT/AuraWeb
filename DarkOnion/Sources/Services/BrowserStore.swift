@@ -111,6 +111,7 @@ final class BrowserStore: ObservableObject {
     var clearCacheCommand: (() -> Void)?
     var exportFullPagePDFCommand: ((@escaping (URL?) -> Void) -> Void)?
     @Published var isPageTranslated: Bool = false
+    @Published var activePageHasOnlySecureContent: Bool = true
     @Published var isSpeakingPage: Bool = false
     @Published var showScrollEdgeButton: Bool = false
     @Published var isNearPageBottom: Bool = false
@@ -312,6 +313,7 @@ final class BrowserStore: ObservableObject {
         isLoading = false
         loadProgress = 0
         isPageTranslated = false
+        activePageHasOnlySecureContent = true
         isHideElementMode = false
         passwordFieldFocused = false
         showScrollEdgeButton = false
@@ -397,6 +399,7 @@ final class BrowserStore: ObservableObject {
             isLoading = false
             loadProgress = 0
             isPageTranslated = false
+            activePageHasOnlySecureContent = true
             isHideElementMode = false
             passwordFieldFocused = false
             showScrollEdgeButton = false
@@ -562,9 +565,9 @@ final class BrowserStore: ObservableObject {
         isEditingAddress = false
         isBarCollapsed = false
 
-        // Prompt user to connect Tor if opening a .onion URL while Tor is off
+        // Prompt user to connect Tor if opening a .onion URL without a live proxy
         let isOnionTarget = targetURL.host?.lowercased().hasSuffix(".onion") == true
-        if isOnionTarget && !TorManager.shared.phase.isConnected && AppSettings.shared.torMode != .customSocks5 {
+        if isOnionTarget && !TorManager.shared.hasLiveProxy {
             pendingOnionURL = targetURL
             Haptics.warning()
             return
@@ -653,6 +656,7 @@ final class BrowserStore: ObservableObject {
         isLoading = false
         loadProgress = 0
         isPageTranslated = false
+        activePageHasOnlySecureContent = true
         isHideElementMode = false
         passwordFieldFocused = false
         showScrollEdgeButton = false
@@ -941,6 +945,9 @@ final class BrowserStore: ObservableObject {
     func wipeAllBrowsingData(includeVault: Bool = false) async {
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         await WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast)
+        URLCache.shared.removeAllCachedResponses()
+        ImageOCRService.clearCache()
+        await LiveTranslationService.shared.clearCache()
         if includeVault {
             let store = WKWebsiteDataStore(forIdentifier: vaultDataStoreUUID)
             await store.removeData(ofTypes: types, modifiedSince: .distantPast)
@@ -948,8 +955,12 @@ final class BrowserStore: ObservableObject {
             VaultMediaStore.shared.wipeAll()
         }
         closeAllTabs(in: .incognito)
+        closeAllTabs(in: .regular)
+        tabSnapshots.removeAll()
+        TorManager.shared.clearLogs()
         history.removeAll()
         saveHistory()
+        activePageHasOnlySecureContent = true
         AppSettings.shared.totalBlockedTrackers = 0
         AppSettings.shared.totalBlockedRedirects = 0
         AppSettings.shared.dailyBlockedStats = [:]

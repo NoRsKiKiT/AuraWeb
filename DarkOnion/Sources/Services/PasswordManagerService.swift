@@ -56,12 +56,16 @@ final class PasswordManagerService: ObservableObject {
     @Published var pendingSavePrompt: PendingPasswordSave?
     @Published var lastError: String?
 
-    private let keychainAccount = "passwords.vault.aes256.v1"
+    private let legacyKeychainAccount = "passwords.vault.aes256.v1"
+    private let protectedKeychainAccount = "passwords.vault.aes256.v2.ac"
+    private var activeKeychainAccount = "passwords.vault.aes256.v2.ac"
+    private var sessionLAContext: LAContext?
 
     private init() {}
 
     func lock() {
         isUnlocked = false
+        sessionLAContext = nil
         // Immediately wipe decrypted passwords and pending unsaved prompt from memory
         credentials = []
         pendingSavePrompt = nil
@@ -74,6 +78,8 @@ final class PasswordManagerService: ObservableObject {
             .lowercased()
             .replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
         guard !normDomain.isEmpty, normDomain.count <= 253,
+              !normDomain.contains(":"),
+              normDomain != "localhost",
               !password.isEmpty, password.count <= 512,
               username.count <= 256 else { return }
         if isUnlocked, credentials.contains(where: { $0.normalizedDomain == normDomain && $0.username == username && $0.password == password }) {
@@ -89,9 +95,12 @@ final class PasswordManagerService: ObservableObject {
     func confirmPendingSave() async -> Bool {
         guard let prompt = pendingSavePrompt else { return false }
         let wasUnlocked = isUnlocked
+        var saveContext: LAContext? = sessionLAContext
         if !wasUnlocked {
-            let ok = await unlock(reason: L10n.t("Сохраните пароль для \(prompt.domain)", "Save password for \(prompt.domain)"))
-            guard ok else { return false }
+            guard let ctx = await unlockReturningContext(reason: L10n.t("Сохраните пароль для \(prompt.domain)", "Save password for \(prompt.domain)")) else {
+                return false
+            }
+            saveContext = ctx
         }
         if let idx = credentials.firstIndex(where: { $0.normalizedDomain == prompt.domain && $0.username == prompt.username }) {
             credentials[idx].password = prompt.password
@@ -99,11 +108,12 @@ final class PasswordManagerService: ObservableObject {
         } else {
             credentials.insert(SavedCredential(domain: prompt.domain, username: prompt.username, password: prompt.password), at: 0)
         }
-        saveToKeychain()
+        _ = saveToKeychain(context: saveContext)
         pendingSavePrompt = nil
         if !wasUnlocked {
             // Re-lock right after saving so plaintext doesn't remain in RAM
             isUnlocked = false
+            sessionLAContext = nil
             credentials = []
         }
         Haptics.success()
@@ -113,13 +123,18 @@ final class PasswordManagerService: ObservableObject {
     private var isUnlocking = false
 
     func unlock(reason: String? = nil) async -> Bool {
-        guard !isUnlocking else { return false }
+        await unlockReturningContext(reason: reason) != nil
+    }
+
+    private func unlockReturningContext(reason: String? = nil) async -> LAContext? {
+        guard !isUnlocking else { return nil }
         isUnlocking = true
         defer { isUnlocking = false }
 
         let context = LAContext()
         context.localizedCancelTitle = L10n.t("Отмена", "Cancel")
         context.localizedFallbackTitle = L10n.t("Код-пароль", "Passcode")
+        context.touchIDAuthenticationAllowableReuseDuration = 30
         var err: NSError?
         let policy: LAPolicy = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err)
             ? .deviceOwnerAuthentication
@@ -127,29 +142,29 @@ final class PasswordManagerService: ObservableObject {
 
         guard context.canEvaluatePolicy(policy, error: &err) else {
             lastError = L10n.t("Настройте Face ID или код-пароль iPhone для защиты паролей.", "Set up Face ID or iPhone passcode to protect passwords.")
-            return false
+            return nil
         }
         let prompt = reason ?? L10n.t("Откройте менеджер паролей Aura Web", "Unlock Aura Web Password Manager")
         do {
             let ok = try await context.evaluatePolicy(policy, localizedReason: prompt)
-            if ok {
-                guard let loaded = loadFromKeychain() else {
-                    lastError = L10n.t("Не удалось расшифровать хранилище паролей — повторите попытку.", "Could not decrypt password vault — try again.")
-                    Haptics.error()
-                    return false
-                }
-                credentials = loaded
-                isUnlocked = true
-                lastError = nil
-                Haptics.success()
+            guard ok else { return nil }
+            guard let loaded = loadAndMigrateFromKeychain(context: context) else {
+                lastError = L10n.t("Не удалось расшифровать хранилище паролей — повторите попытку.", "Could not decrypt password vault — try again.")
+                Haptics.error()
+                return nil
             }
-            return ok
+            credentials = loaded
+            sessionLAContext = context
+            isUnlocked = true
+            lastError = nil
+            Haptics.success()
+            return context
         } catch let la as LAError where la.code == .userCancel || la.code == .appCancel {
-            return false
+            return nil
         } catch {
             lastError = error.localizedDescription
             Haptics.error()
-            return false
+            return nil
         }
     }
 
@@ -245,7 +260,11 @@ final class PasswordManagerService: ObservableObject {
     func exportCSV() -> String {
         guard isUnlocked else { return "" }
         func csvEscape(_ raw: String) -> String {
-            let escaped = raw.replacingOccurrences(of: "\"", with: "\"\"")
+            var safe = raw
+            if let first = safe.first, "=+-@\t\r".contains(first) {
+                safe = "'" + safe
+            }
+            let escaped = safe.replacingOccurrences(of: "\"", with: "\"\"")
             return "\"\(escaped)\""
         }
         var lines = ["name,url,username,password,note"]
@@ -364,24 +383,76 @@ final class PasswordManagerService: ObservableObject {
         return score < 3
     }
 
-    private func loadFromKeychain() -> [SavedCredential]? {
-        let res = KeychainVault.loadDataWithStatus(account: keychainAccount)
-        if res.status == errSecItemNotFound {
-            return []
+    private func loadAndMigrateFromKeychain(context: LAContext) -> [SavedCredential]? {
+        let protectedRes = KeychainVault.loadDataProtected(account: protectedKeychainAccount, context: context)
+        if protectedRes.status == errSecSuccess {
+            guard let sealed = protectedRes.data,
+                  let plain = SecureCryptoBox.open(sealed),
+                  let decoded = try? JSONDecoder().decode([SavedCredential].self, from: plain) else {
+                return nil
+            }
+            activeKeychainAccount = protectedKeychainAccount
+            return decoded
         }
-        guard res.status == errSecSuccess,
-              let sealed = res.data,
-              let plain = SecureCryptoBox.open(sealed),
-              let decoded = try? JSONDecoder().decode([SavedCredential].self, from: plain) else {
+
+        // User cancelled or failed biometric/passcode prompt on protected item
+        if protectedRes.status == errSecUserCanceled || protectedRes.status == errSecAuthFailed {
             return nil
         }
-        return decoded
+
+        let legacyRes = KeychainVault.loadDataWithStatus(account: legacyKeychainAccount)
+        if protectedRes.status == errSecItemNotFound && legacyRes.status == errSecItemNotFound {
+            activeKeychainAccount = protectedKeychainAccount
+            return []
+        }
+
+        if legacyRes.status == errSecSuccess,
+           let legacySealed = legacyRes.data,
+           let plain = SecureCryptoBox.open(legacySealed),
+           let decoded = try? JSONDecoder().decode([SavedCredential].self, from: plain) {
+            // Migrate legacy v1 -> SecAccessControl(.userPresence) v2.ac only if read-back verifies cleanly
+            let migrateStatus = KeychainVault.saveDataProtected(legacySealed, account: protectedKeychainAccount, requireUserPresence: true, context: context)
+            if migrateStatus == errSecSuccess {
+                let verify = KeychainVault.loadDataProtected(account: protectedKeychainAccount, context: context)
+                if verify.status == errSecSuccess,
+                   let vData = verify.data,
+                   let vPlain = SecureCryptoBox.open(vData),
+                   let vDecoded = try? JSONDecoder().decode([SavedCredential].self, from: vPlain),
+                   vDecoded.count == decoded.count {
+                    KeychainVault.delete(account: legacyKeychainAccount)
+                    activeKeychainAccount = protectedKeychainAccount
+                    return vDecoded
+                }
+            }
+            // Fallback (e.g., Sideloadly entitlement restriction or device without passcode): keep v1 intact
+            activeKeychainAccount = legacyKeychainAccount
+            return decoded
+        }
+
+        return nil
     }
 
     @discardableResult
-    private func saveToKeychain() -> Bool {
+    private func saveToKeychain(context: LAContext? = nil) -> Bool {
         guard let plain = try? JSONEncoder().encode(credentials),
               let sealed = SecureCryptoBox.seal(plain) else { return false }
-        return KeychainVault.saveData(sealed, account: keychainAccount)
+        let effectiveCtx = context ?? sessionLAContext
+        if activeKeychainAccount == protectedKeychainAccount {
+            let status = KeychainVault.saveDataProtected(sealed, account: protectedKeychainAccount, requireUserPresence: true, context: effectiveCtx)
+            if status == errSecSuccess {
+                // Only remove legacy copy once protected copy is confirmed saved
+                if KeychainVault.loadDataProtected(account: protectedKeychainAccount, context: effectiveCtx).status == errSecSuccess {
+                    KeychainVault.delete(account: legacyKeychainAccount)
+                }
+                return true
+            }
+            // Sideloadly / unsupported SecAccessControl fallback without losing user's password
+            if status == errSecMissingEntitlement || status == errSecParam || status == errSecUnimplemented || status == errSecNotAvailable {
+                activeKeychainAccount = legacyKeychainAccount
+                return KeychainVault.saveData(sealed, account: legacyKeychainAccount)
+            }
+            return false
+        }
+        return KeychainVault.saveData(sealed, account: legacyKeychainAccount)
     }
 }

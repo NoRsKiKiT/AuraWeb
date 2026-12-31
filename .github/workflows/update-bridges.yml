@@ -18,7 +18,13 @@ jobs:
       - name: Fetch and validate fresh RU Tor bridges
         run: |
           python3 - << 'PY'
-          import urllib.request, os
+          import urllib.request, os, re
+
+          ALLOWED_LINE_RE = re.compile(
+              r"^(?:obfs4\s+\S+:\d+\s+[A-Fa-f0-9]{40}(?:\s+[A-Za-z0-9_+./=-]+)*|"
+              r"webtunnel\s+\[?[A-Fa-f0-9.:]+\]?:\d+\s+[A-Fa-f0-9]{40}(?:\s+[A-Za-z0-9_+./:=-]+)*|"
+              r"\[?[A-Fa-f0-9.:]+\]?:\d+\s+[A-Fa-f0-9]{40})$"
+          )
 
           urls = {
               "WEBTUNNEL": "https://gitlab.com/igareck/vpn-configs-for-russia/-/raw/main/TOR-BRIDGES/TOR_BRIDGES_WEBTUNNEL.txt",
@@ -39,6 +45,10 @@ jobs:
                       continue
                   if s.lower().startswith("bridge "):
                       s = s[7:].strip()
+                  if len(s) > 600 or any(c in s for c in ('"', "'", ";", "\\", "\x00", "\r", "--")):
+                      continue
+                  if not ALLOWED_LINE_RE.match(s):
+                      continue
                   if s not in seen:
                       seen.add(s)
                       out.append(s)

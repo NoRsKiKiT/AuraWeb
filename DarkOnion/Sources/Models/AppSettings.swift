@@ -20,12 +20,12 @@ final class AppSettings: ObservableObject {
     @Published var liveActivityEnabled: Bool { didSet { save(liveActivityEnabled, "liveActivityEnabled") } }
     @Published var exitCountryCode: String { didSet { save(exitCountryCode, "exitCountryCode") } }
     @Published var excludeCountries: String { didSet { save(excludeCountries, "excludeCountries") } }
-    @Published var customSocksHost: String { didSet { save(customSocksHost, "customSocksHost") } }
-    @Published var customSocksPort: String { didSet { save(customSocksPort, "customSocksPort") } }
-    @Published var customSocksUsername: String { didSet { save(customSocksUsername, "customSocksUsername") } }
+    @Published var customSocksHost: String { didSet { SecureCryptoBox.saveEncrypted(customSocksHost, forKey: "customSocksHost"); defaults.removeObject(forKey: "customSocksHost") } }
+    @Published var customSocksPort: String { didSet { SecureCryptoBox.saveEncrypted(customSocksPort, forKey: "customSocksPort"); defaults.removeObject(forKey: "customSocksPort") } }
+    @Published var customSocksUsername: String { didSet { SecureCryptoBox.saveEncrypted(customSocksUsername, forKey: "customSocksUsername"); defaults.removeObject(forKey: "customSocksUsername") } }
     @Published var customSocksPassword: String { didSet { KeychainVault.saveString(customSocksPassword, account: "customSocksPassword") } }
     @Published var offerSavePasswords: Bool { didSet { save(offerSavePasswords, "offerSavePasswords") } }
-    @Published var bridgeFeedURL: String { didSet { save(bridgeFeedURL, "bridgeFeedURL") } }
+    @Published var bridgeFeedURL: String { didSet { SecureCryptoBox.saveEncrypted(bridgeFeedURL, forKey: "bridgeFeedURL"); defaults.removeObject(forKey: "bridgeFeedURL") } }
     @Published var autoUpdateBridges: Bool { didSet { save(autoUpdateBridges, "autoUpdateBridges") } }
     @Published var preferObfs4OverWebTunnel: Bool { didSet { save(preferObfs4OverWebTunnel, "preferObfs4OverWebTunnel") } }
 
@@ -71,6 +71,9 @@ final class AppSettings: ObservableObject {
     @Published var blockPopups: Bool { didSet { save(blockPopups, "blockPopups") } }
     @Published var blockWebRTC: Bool { didSet { save(blockWebRTC, "blockWebRTC") } }
     @Published var httpsOnlyClearnet: Bool { didSet { save(httpsOnlyClearnet, "httpsOnlyClearnet") } }
+    @Published var lockdownModeInTor: Bool { didSet { save(lockdownModeInTor, "lockdownModeInTor") } }
+    @Published var lockdownModeAlways: Bool { didSet { save(lockdownModeAlways, "lockdownModeAlways") } }
+    @Published var blockAirPlayInTor: Bool { didSet { save(blockAirPlayInTor, "blockAirPlayInTor") } }
     @Published var blockAnnoyances: Bool { didSet { save(blockAnnoyances, "blockAnnoyances") } }
     @Published var blockFingerprinting: Bool { didSet { save(blockFingerprinting, "blockFingerprinting") } }
     @Published var sendGPCAndDNT: Bool { didSet { save(sendGPCAndDNT, "sendGPCAndDNT") } }
@@ -166,15 +169,11 @@ final class AppSettings: ObservableObject {
             "torMode": TorMode.auto.rawValue,
             "autoConnectTor": false,
             "autoFailoverBridges": true,
-            "failClosedKillSwitch": false,
+            "failClosedKillSwitch": true,
             "liveActivityEnabled": true,
             "exitCountryCode": "",
             "excludeCountries": "",
-            "customSocksHost": "127.0.0.1",
-            "customSocksPort": "9050",
-            "customSocksUsername": "",
             "offerSavePasswords": true,
-            "bridgeFeedURL": "",
             "autoUpdateBridges": true,
             "preferObfs4OverWebTunnel": true,
             "defaultSearchEngine": SearchEngine.google.rawValue,
@@ -185,7 +184,7 @@ final class AppSettings: ObservableObject {
             "openLinksInBackground": false,
             "openNewTabNextToCurrent": true,
             "showFullURLInBar": false,
-            "dataDetectorsEnabled": true,
+            "dataDetectorsEnabled": false,
             "restoreScrollPosition": true,
             "skipHistoryForOnion": true,
             "showLoadingBarOnCapsule": true,
@@ -214,6 +213,9 @@ final class AppSettings: ObservableObject {
             "blockPopups": true,
             "blockWebRTC": true,
             "httpsOnlyClearnet": false,
+            "lockdownModeInTor": true,
+            "lockdownModeAlways": false,
+            "blockAirPlayInTor": true,
             "blockAnnoyances": true,
             "blockFingerprinting": true,
             "sendGPCAndDNT": true,
@@ -274,13 +276,24 @@ final class AppSettings: ObservableObject {
         torMode = TorMode(rawValue: defaults.string(forKey: "torMode") ?? "") ?? .auto
         autoConnectTor = defaults.bool(forKey: "autoConnectTor")
         autoFailoverBridges = defaults.bool(forKey: "autoFailoverBridges")
-        failClosedKillSwitch = defaults.bool(forKey: "failClosedKillSwitch")
+        failClosedKillSwitch = defaults.object(forKey: "failClosedKillSwitch") as? Bool ?? true
         liveActivityEnabled = defaults.bool(forKey: "liveActivityEnabled")
         exitCountryCode = defaults.string(forKey: "exitCountryCode") ?? ""
         excludeCountries = defaults.string(forKey: "excludeCountries") ?? ""
-        customSocksHost = defaults.string(forKey: "customSocksHost") ?? "127.0.0.1"
-        customSocksPort = defaults.string(forKey: "customSocksPort") ?? "9050"
-        customSocksUsername = defaults.string(forKey: "customSocksUsername") ?? ""
+        func loadEncryptedString(_ key: String, fallback: String) -> String {
+            if let enc = SecureCryptoBox.loadEncrypted(String.self, forKey: key) {
+                return enc
+            }
+            if let legacy = defaults.string(forKey: key) {
+                SecureCryptoBox.saveEncrypted(legacy, forKey: key)
+                defaults.removeObject(forKey: key)
+                return legacy
+            }
+            return fallback
+        }
+        customSocksHost = loadEncryptedString("customSocksHost", fallback: "127.0.0.1")
+        customSocksPort = loadEncryptedString("customSocksPort", fallback: "9050")
+        customSocksUsername = loadEncryptedString("customSocksUsername", fallback: "")
         let legacySocksPass = defaults.string(forKey: "customSocksPassword") ?? ""
         let storedSocksPass = KeychainVault.loadString(account: "customSocksPassword")
         if storedSocksPass.isEmpty && !legacySocksPass.isEmpty {
@@ -291,7 +304,7 @@ final class AppSettings: ObservableObject {
         }
         defaults.removeObject(forKey: "customSocksPassword")
         offerSavePasswords = defaults.bool(forKey: "offerSavePasswords")
-        bridgeFeedURL = defaults.string(forKey: "bridgeFeedURL") ?? ""
+        bridgeFeedURL = loadEncryptedString("bridgeFeedURL", fallback: "")
         autoUpdateBridges = defaults.bool(forKey: "autoUpdateBridges")
         preferObfs4OverWebTunnel = defaults.bool(forKey: "preferObfs4OverWebTunnel")
 
@@ -336,6 +349,9 @@ final class AppSettings: ObservableObject {
         blockPopups = defaults.bool(forKey: "blockPopups")
         blockWebRTC = defaults.bool(forKey: "blockWebRTC")
         httpsOnlyClearnet = defaults.bool(forKey: "httpsOnlyClearnet")
+        lockdownModeInTor = defaults.object(forKey: "lockdownModeInTor") as? Bool ?? true
+        lockdownModeAlways = defaults.bool(forKey: "lockdownModeAlways")
+        blockAirPlayInTor = defaults.object(forKey: "blockAirPlayInTor") as? Bool ?? true
         blockAnnoyances = defaults.bool(forKey: "blockAnnoyances")
         blockFingerprinting = defaults.bool(forKey: "blockFingerprinting")
         sendGPCAndDNT = defaults.bool(forKey: "sendGPCAndDNT")
@@ -496,6 +512,13 @@ final class AppSettings: ObservableObject {
             return .off
         }
         return adBlockMode
+    }
+
+    func effectiveLockdownMode(for host: String?, usingTor: Bool) -> Bool {
+        if let override = preference(for: host).lockdownModeOverride {
+            return override
+        }
+        return lockdownModeAlways || (usingTor && lockdownModeInTor)
     }
 
     func selectAccentPalette(_ palette: AppAccentPalette) {

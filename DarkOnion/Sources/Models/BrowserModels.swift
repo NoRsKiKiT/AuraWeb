@@ -414,6 +414,7 @@ struct SitePreference: Codable, Hashable {
     var geolocationPermission: SitePermissionPolicy = .deny
     var externalAppsPolicy: SitePermissionPolicy = .ask
     var downloadsPolicy: SitePermissionPolicy = .ask
+    var lockdownModeOverride: Bool? = nil
 
     init(
         host: String,
@@ -430,7 +431,8 @@ struct SitePreference: Codable, Hashable {
         microphonePermission: SitePermissionPolicy = .ask,
         geolocationPermission: SitePermissionPolicy = .deny,
         externalAppsPolicy: SitePermissionPolicy = .ask,
-        downloadsPolicy: SitePermissionPolicy = .ask
+        downloadsPolicy: SitePermissionPolicy = .ask,
+        lockdownModeOverride: Bool? = nil
     ) {
         self.host = host
         self.allowJavaScript = allowJavaScript
@@ -447,6 +449,7 @@ struct SitePreference: Codable, Hashable {
         self.geolocationPermission = geolocationPermission
         self.externalAppsPolicy = externalAppsPolicy
         self.downloadsPolicy = downloadsPolicy
+        self.lockdownModeOverride = lockdownModeOverride
     }
 
     init(from decoder: Decoder) throws {
@@ -466,6 +469,7 @@ struct SitePreference: Codable, Hashable {
         geolocationPermission = try c.decodeIfPresent(SitePermissionPolicy.self, forKey: .geolocationPermission) ?? .deny
         externalAppsPolicy = try c.decodeIfPresent(SitePermissionPolicy.self, forKey: .externalAppsPolicy) ?? .ask
         downloadsPolicy = try c.decodeIfPresent(SitePermissionPolicy.self, forKey: .downloadsPolicy) ?? .ask
+        lockdownModeOverride = try c.decodeIfPresent(Bool.self, forKey: .lockdownModeOverride)
     }
 }
 

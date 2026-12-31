@@ -173,6 +173,9 @@ struct PrivacySettingsView: View {
                 iconToggle("checkmark.message.fill", [Color(hex: "28CD41"), Color(hex: "34C759")], L10n.t("Global Privacy Control и DNT", "Global Privacy Control & DNT"), isOn: $settings.sendGPCAndDNT)
                 iconToggle("link.badge.plus", [Color(hex: "0EA5E9"), Color(hex: "22D3EE")], L10n.t("Чистить трекинг в ссылках", "Strip tracking params"), isOn: $settings.stripTrackingParams)
                 iconToggle("network.badge.shield.half.filled", [Color(hex: "0284C7"), Color(hex: "38BDF8")], L10n.t("Защита WebRTC (утечка IP)", "Block WebRTC IP leak"), isOn: $settings.blockWebRTC)
+                iconToggle("lock.shield.fill", [Color(hex: "7C3AED"), Color(hex: "A855F7")], L10n.t("Режим блокировки WebKit в Tor", "WebKit Lockdown Mode in Tor"), isOn: $settings.lockdownModeInTor)
+                iconToggle("shield.lefthalf.filled.badge.checkmark", [Color(hex: "6366F1"), Color(hex: "818CF8")], L10n.t("Режим блокировки всегда", "WebKit Lockdown Mode always"), isOn: $settings.lockdownModeAlways)
+                iconToggle("airplayvideo", [Color(hex: "F97316"), Color(hex: "FB923C")], L10n.t("Блок AirPlay / PiP в Tor", "Block AirPlay / PiP in Tor"), isOn: $settings.blockAirPlayInTor)
                 iconToggle("lock.fill", [Color(hex: "16A34A"), Color(hex: "4ADE80")], L10n.t("Только HTTPS (кроме .onion)", "HTTPS-Only (except .onion)"), isOn: $settings.httpsOnlyClearnet)
                 iconToggle("person.crop.circle.badge.questionmark", [Color(hex: "636366"), Color(hex: "8E8E93")], L10n.t("Маскировать User-Agent", "Randomize User-Agent"), isOn: $settings.randomizeUserAgent)
             }

@@ -558,11 +558,7 @@ struct BridgesView: View {
                 bridgeStore.selectOnly(bridge)
             }
             Button(L10n.t("Копировать строку", "Copy bridge line"), systemImage: "doc.on.doc") {
-                UIPasteboard.general.setItems(
-                    [["public.utf8-plain-text": bridge.rawLine]],
-                    options: [.localOnly: true]
-                )
-                Haptics.light()
+                ClipboardGuard.copySensitive(bridge.rawLine, expiresIn: 60)
             }
             Divider()
             Button(L10n.t("Удалить", "Delete"), systemImage: "trash", role: .destructive) {

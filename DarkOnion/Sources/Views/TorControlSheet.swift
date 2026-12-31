@@ -272,12 +272,9 @@ struct TorControlSheet: View {
                             .padding(.vertical, 4)
 
                             Button {
-                                UIPasteboard.general.setItems(
-                                    [["public.utf8-plain-text": tor.logs.joined(separator: "\n")]],
-                                    options: [.localOnly: true]
-                                )
+                                ClipboardGuard.copySensitive(tor.logs.joined(separator: "\n"), expiresIn: 60)
                                 Haptics.success()
-                                browser.showToast(L10n.t("Лог скопирован", "Log copied"), symbol: "doc.on.doc", style: .success)
+                                browser.showToast(L10n.t("Лог скопирован (60с)", "Log copied (60s)"), symbol: "doc.on.doc", style: .success)
                             } label: {
                                 Label(L10n.t("Копировать лог", "Copy log"), systemImage: "doc.on.doc")
                                     .font(ThemePalette.uiFont(13.5, weight: .medium))
@@ -569,6 +566,12 @@ struct TorControlSheet: View {
                 Divider().frame(height: 18)
                 SecureField(L10n.t("Пароль", "Password"), text: $settings.customSocksPassword)
                     .font(.system(size: 13.5))
+            }
+            if tor.isCustomSocksNonLoopback && (!settings.customSocksUsername.isEmpty || !settings.customSocksPassword.isEmpty) {
+                Text(L10n.t("Внимание: SOCKS5 передаёт логин и пароль без шифрования (RFC 1929).", "Warning: SOCKS5 sends credentials in plaintext (RFC 1929)."))
+                    .font(ThemePalette.uiFont(11.5))
+                    .foregroundStyle(ThemePalette.warning)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             Button(L10n.t("Подключить SOCKS5", "Connect SOCKS5")) {
                 guard settings.parsedCustomSocksPort != nil,

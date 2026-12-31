@@ -45,7 +45,7 @@ final class ContentBlockerService {
         guard mode != .off else { return nil }
         if let existing = cachedLists[mode] { return existing }
         guard let store = WKContentRuleListStore.default() else { return nil }
-        let identifier = "DarkOnionBlocker_\(mode.rawValue)_v4"
+        let identifier = "DarkOnionBlocker_\(mode.rawValue)_v5"
         if let compiled = try? await store.contentRuleList(forIdentifier: identifier) {
             cachedLists[mode] = compiled
             return compiled
@@ -62,15 +62,30 @@ final class ContentBlockerService {
 
     private static func domainBlockRules(domain: String, loadType: [String]? = nil) -> [[String: Any]] {
         let escaped = NSRegularExpression.escapedPattern(for: domain)
-        let filters = [
+        let httpFilters = [
             "^https?://([^/]+\\.)?\(escaped)[:/?#]",
             "^https?://([^/]+\\.)?\(escaped)$"
         ]
-        return filters.map { filter in
+        // Separate ws/wss rules because WebKit's WKContentRuleList regex compiler rejects (https?|wss?) alternation
+        let wsFilters = [
+            "^wss?://([^/]+\\.)?\(escaped)[:/?#]",
+            "^wss?://([^/]+\\.)?\(escaped)$"
+        ]
+        var rules: [[String: Any]] = []
+        for filter in httpFilters {
             var trigger: [String: Any] = ["url-filter": filter]
             if let loadType { trigger["load-type"] = loadType }
-            return ["trigger": trigger, "action": ["type": "block"]]
+            rules.append(["trigger": trigger, "action": ["type": "block"]])
         }
+        for filter in wsFilters {
+            var trigger: [String: Any] = [
+                "url-filter": filter,
+                "resource-type": ["websocket"]
+            ]
+            if let loadType { trigger["load-type"] = loadType }
+            rules.append(["trigger": trigger, "action": ["type": "block"]])
+        }
+        return rules
     }
 
     private func loadDomainRuleList(identifier: String, domains: [String]) async -> WKContentRuleList? {
@@ -86,28 +101,28 @@ final class ContentBlockerService {
 
     func loadMinerRuleList() async -> WKContentRuleList? {
         if let existing = minerRuleList { return existing }
-        let compiled = await loadDomainRuleList(identifier: "DarkOnionCryptoMiners_v2", domains: Self.cryptoMinerDomains)
+        let compiled = await loadDomainRuleList(identifier: "DarkOnionCryptoMiners_v3", domains: Self.cryptoMinerDomains)
         minerRuleList = compiled
         return compiled
     }
 
     func loadSocialRuleList() async -> WKContentRuleList? {
         if let existing = socialRuleList { return existing }
-        let compiled = await loadDomainRuleList(identifier: "DarkOnionSocial_v2", domains: Self.socialTrackerDomains)
+        let compiled = await loadDomainRuleList(identifier: "DarkOnionSocial_v3", domains: Self.socialTrackerDomains)
         socialRuleList = compiled
         return compiled
     }
 
     func loadMalwareRuleList() async -> WKContentRuleList? {
         if let existing = malwareRuleList { return existing }
-        let compiled = await loadDomainRuleList(identifier: "DarkOnionMalware_v2", domains: Self.malwareAndScamDomains)
+        let compiled = await loadDomainRuleList(identifier: "DarkOnionMalware_v3", domains: Self.malwareAndScamDomains)
         malwareRuleList = compiled
         return compiled
     }
 
     func reloadUserBlocklist(domains: [String]) async -> WKContentRuleList? {
         guard let store = WKContentRuleListStore.default() else { return nil }
-        let identifier = "DarkOnionUserBlocklist_v2"
+        let identifier = "DarkOnionUserBlocklist_v3"
         let clean = domains.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }
         guard !clean.isEmpty else {
             userBlocklist = nil
@@ -137,7 +152,8 @@ final class ContentBlockerService {
                 "DarkOnionBlocker_standard_v5", "DarkOnionBlocker_premium_v5",
                 "DarkOnionCryptoMiners_v1", "DarkOnionSocial_v1", "DarkOnionMalware_v1",
                 "DarkOnionCryptoMiners_v2", "DarkOnionSocial_v2", "DarkOnionMalware_v2",
-                "DarkOnionUserBlocklist_v1", "DarkOnionUserBlocklist_v2"
+                "DarkOnionCryptoMiners_v3", "DarkOnionSocial_v3", "DarkOnionMalware_v3",
+                "DarkOnionUserBlocklist_v1", "DarkOnionUserBlocklist_v2", "DarkOnionUserBlocklist_v3"
             ] {
                 try? await store.removeContentRuleList(forIdentifier: oldID)
             }
@@ -260,7 +276,7 @@ final class ContentBlockerService {
                 rules.append([
                     "trigger": [
                         "url-filter": kw,
-                        "resource-type": ["script", "popup", "raw", "document"]
+                        "resource-type": ["script", "popup", "raw", "document", "websocket"]
                     ],
                     "action": ["type": "block"]
                 ])
@@ -474,13 +490,45 @@ final class ContentBlockerService {
         """
     }
 
-    // In-Player Video Download Button & Exact Stream Binder (always on, no floating HUD capsule)
+    // Tiny unprivileged page-world probe that observes fetch/XHR media URLs without access to native messageHandlers
+    static let streamUrlProbePageScriptSource: String = #"""
+    (function() {
+      if (window.__doStreamProbe) return;
+      window.__doStreamProbe = true;
+      var hintRe = /(\.mp4|\.m3u8|\.webm|\.mov|\.m4v|\/videoplayback|\/hls\/|\/manifest\.m3u8|\/master\.m3u8|\/get_file\/)/i;
+      function emit(raw) {
+        try {
+          if (!raw || typeof raw !== 'string') return;
+          var abs = new URL(raw, location.href).href;
+          if (/^https?:\/\//i.test(abs) && hintRe.test(abs)) {
+            window.dispatchEvent(new CustomEvent('__doMediaHint', { detail: abs }));
+          }
+        } catch(e) {}
+      }
+      var origFetch = window.fetch;
+      if (typeof origFetch === 'function') {
+        window.fetch = function(input) {
+          try { emit(typeof input === 'string' ? input : (input && input.url ? input.url : '')); } catch(e) {}
+          return origFetch.apply(this, arguments);
+        };
+      }
+      var origOpen = XMLHttpRequest.prototype.open;
+      if (typeof origOpen === 'function') {
+        XMLHttpRequest.prototype.open = function(method, url) {
+          try { emit(String(url || '')); } catch(e) {}
+          return origOpen.apply(this, arguments);
+        };
+      }
+    })();
+    """#
+
+    // In-Player Video Download Button & Exact Stream Binder (isolated defaultClient world)
     static let videoEnhancerScriptSource: String = #"""
     (function() {
       if (window.__darkOnionVideoHUD) return;
       window.__darkOnionVideoHUD = true;
       function notifyVideo(kind) {
-        try { window.webkit.messageHandlers.darkOnionStats.postMessage(kind); } catch(e) {}
+        try { window.webkit.messageHandlers.darkOnionClient.postMessage(kind); } catch(e) {}
       }
       // Per-video exact binding (never mix sibling/recommended videos from the page!)
       var lastActiveVideo = null;
@@ -720,21 +768,11 @@ final class ContentBlockerService {
       if (document.documentElement) attachObserver();
       else document.addEventListener('DOMContentLoaded', attachObserver, { once: true });
 
-      var origFetch = window.fetch;
-      if (origFetch) {
-        window.fetch = function(input) {
-          try {
-            var u = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
-            rememberStreamUrl(u);
-          } catch(e) {}
-          return origFetch.apply(this, arguments);
-        };
-      }
-      var origOpen = XMLHttpRequest.prototype.open;
-      XMLHttpRequest.prototype.open = function(method, url) {
-        try { rememberStreamUrl(String(url || '')); } catch(e) {}
-        return origOpen.apply(this, arguments);
-      };
+      window.addEventListener('__doMediaHint', function(e) {
+        try {
+          if (e && typeof e.detail === 'string') rememberStreamUrl(e.detail);
+        } catch(err) {}
+      }, false);
       document.addEventListener('play', function(e) {
         if (e.target && e.target.tagName === 'VIDEO') {
           lastActiveVideo = e.target;
@@ -760,7 +798,15 @@ final class ContentBlockerService {
           btn.className = '__do-dl-btn';
           btn.setAttribute('aria-label', 'Download video');
           btn.style.cssText = 'position:absolute;top:10px;right:10px;z-index:2147483000;width:34px;height:34px;border-radius:17px;border:0.75px solid rgba(255,255,255,0.24);background:rgba(16,16,20,0.68);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer;opacity:0.90;';
-          btn.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M12 4.5v10.5M7.8 11.2l4.2 4.2 4.2-4.2M5.5 19.2h13" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+          var svgNS = 'http://www.w3.org/2000/svg';
+          var svg = document.createElementNS(svgNS, 'svg');
+          svg.setAttribute('width', '17'); svg.setAttribute('height', '17'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none');
+          var path = document.createElementNS(svgNS, 'path');
+          path.setAttribute('d', 'M12 4.5v10.5M7.8 11.2l4.2 4.2 4.2-4.2M5.5 19.2h13');
+          path.setAttribute('stroke', '#FFFFFF'); path.setAttribute('stroke-width', '2');
+          path.setAttribute('stroke-linecap', 'round'); path.setAttribute('stroke-linejoin', 'round');
+          svg.appendChild(path);
+          btn.appendChild(svg);
           btn.addEventListener('click', function(ev) {
             ev.preventDefault();
             ev.stopPropagation();
@@ -922,14 +968,101 @@ final class ContentBlockerService {
       if (window.__doWebRTCBlocked) return;
       window.__doWebRTCBlocked = true;
       var noop = function() { return Promise.reject(new DOMException('WebRTC blocked', 'NotAllowedError')); };
+      var emptyList = function() { return Promise.resolve([]); };
       try {
-        Object.defineProperty(window, 'RTCPeerConnection', { value: undefined, configurable: true, writable: false });
-        Object.defineProperty(window, 'webkitRTCPeerConnection', { value: undefined, configurable: true, writable: false });
-        Object.defineProperty(window, 'mozRTCPeerConnection', { value: undefined, configurable: true, writable: false });
-        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-          navigator.mediaDevices.getUserMedia = noop;
+        ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection',
+         'RTCSessionDescription', 'RTCIceCandidate', 'RTCDataChannel'].forEach(function(name) {
+          try {
+            Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false });
+          } catch(e) {
+            try { Object.defineProperty(window, name, { value: undefined, configurable: true, writable: false }); } catch(e2) {}
+          }
+        });
+        if (navigator.mediaDevices) {
+          if (navigator.mediaDevices.getUserMedia) {
+            navigator.mediaDevices.getUserMedia = noop;
+          }
+          if (navigator.mediaDevices.getDisplayMedia) {
+            navigator.mediaDevices.getDisplayMedia = noop;
+          }
+          if (navigator.mediaDevices.enumerateDevices) {
+            navigator.mediaDevices.enumerateDevices = emptyList;
+          }
         }
       } catch(e) {}
+    })();
+    """#
+
+    // Defense-in-depth page-world hardening for Tor / Kill-Switch sessions (WebTransport & WebAuthn)
+    static let torHardeningPageScriptSource: String = #"""
+    (function() {
+      if (window.__doTorHardened) return;
+      window.__doTorHardened = true;
+      var deny = function() { return Promise.reject(new DOMException('Blocked in Tor mode', 'NotAllowedError')); };
+      try {
+        if ('WebTransport' in window) {
+          Object.defineProperty(window, 'WebTransport', { value: undefined, configurable: false, writable: false });
+        }
+      } catch(e) {}
+      try {
+        if ('PublicKeyCredential' in window) {
+          Object.defineProperty(window, 'PublicKeyCredential', { value: undefined, configurable: false, writable: false });
+        }
+      } catch(e) {}
+      try {
+        if (navigator.credentials) {
+          if (navigator.credentials.get) navigator.credentials.get = deny;
+          if (navigator.credentials.create) navigator.credentials.create = deny;
+        }
+      } catch(e) {}
+    })();
+    """#
+
+    // Isolated-world DNS prefetch / preconnect / prerender blocker
+    static let dnsPrefetchBlockScriptSource: String = #"""
+    (function() {
+      if (window.__doDNSPrefetchBlocked) return;
+      window.__doDNSPrefetchBlocked = true;
+      try {
+        var meta = document.createElement('meta');
+        meta.setAttribute('http-equiv', 'x-dns-prefetch-control');
+        meta.setAttribute('content', 'off');
+        var root = document.head || document.documentElement;
+        if (root) root.insertBefore(meta, root.firstChild);
+      } catch(e) {}
+      function stripHint(el) {
+        if (!el || el.tagName !== 'LINK') return;
+        var rel = (el.getAttribute('rel') || '').toLowerCase();
+        if (rel.indexOf('dns-prefetch') !== -1 || rel.indexOf('preconnect') !== -1 || rel.indexOf('prerender') !== -1 || rel.indexOf('prefetch') !== -1) {
+          if (el.parentNode) el.parentNode.removeChild(el);
+        }
+      }
+      function stripAll() {
+        try {
+          var links = document.querySelectorAll('link[rel]');
+          for (var i = 0; i < links.length; i++) stripHint(links[i]);
+        } catch(e) {}
+      }
+      stripAll();
+      if (window.MutationObserver) {
+        try {
+          var obs = new MutationObserver(function(muts) {
+            for (var i = 0; i < muts.length; i++) {
+              var added = muts[i].addedNodes;
+              for (var j = 0; j < added.length; j++) {
+                var n = added[j];
+                if (n.nodeType !== 1) continue;
+                if (n.tagName === 'LINK') stripHint(n);
+                else if (n.querySelectorAll) {
+                  var inner = n.querySelectorAll('link[rel]');
+                  for (var k = 0; k < inner.length; k++) stripHint(inner[k]);
+                }
+              }
+            }
+          });
+          obs.observe(document.documentElement, { childList: true, subtree: true });
+        } catch(e) {}
+      }
     })();
     """#
 
@@ -970,7 +1103,7 @@ final class ContentBlockerService {
           window.__doBatchMap = {};
 
           function notify(payload) {
-            try { window.webkit.messageHandlers.darkOnionStats.postMessage(payload); } catch(e) {}
+            try { window.webkit.messageHandlers.darkOnionClient.postMessage(payload); } catch(e) {}
           }
 
           function isImgOnScreen(img) {
@@ -1467,20 +1600,8 @@ final class ContentBlockerService {
             }, 220);
           }
           window.__doPopstateHandler = rescanForSPARoute;
+          window.__doOnRouteChange = rescanForSPARoute;
           window.addEventListener('popstate', rescanForSPARoute);
-          if (!window.__doHistoryHooked && window.history) {
-            window.__doHistoryHooked = true;
-            ['pushState', 'replaceState'].forEach(function(fn) {
-              var orig = history[fn];
-              if (typeof orig === 'function') {
-                history[fn] = function() {
-                  var ret = orig.apply(this, arguments);
-                  rescanForSPARoute();
-                  return ret;
-                };
-              }
-            });
-          }
 
           if (window.MutationObserver) {
             var pendingRoots = [];
@@ -1637,13 +1758,13 @@ final class ContentBlockerService {
         var touch = (e.touches && e.touches[0]) ? e.touches[0] : null;
         if (isVideoOrControl(t, touch ? touch.clientX : e.clientX, touch ? touch.clientY : e.clientY)) {
           window.__darkOnionLastTouchedImage = null;
-          try { window.webkit.messageHandlers.darkOnionStats.postMessage({ touchedImage: '' }); } catch(err) {}
+          try { window.webkit.messageHandlers.darkOnionClient.postMessage({ touchedImage: '' }); } catch(err) {}
           return;
         }
         var res = resolveBestImage(t, e.type === 'contextmenu');
         window.__darkOnionLastTouchedImage = res ? res.url : null;
         if (res && res.url) {
-          try { window.webkit.messageHandlers.darkOnionStats.postMessage({ touchedImage: res.url }); } catch(err) {}
+          try { window.webkit.messageHandlers.darkOnionClient.postMessage({ touchedImage: res.url }); } catch(err) {}
         }
       }
       document.addEventListener('touchstart', track, { capture: true, passive: true });
@@ -1657,7 +1778,12 @@ final class ContentBlockerService {
       if (window.__darkOnionPwdHook) return;
       window.__darkOnionPwdHook = true;
       function send(payload) {
-        try { window.webkit.messageHandlers.darkOnionStats.postMessage(payload); } catch(e) {}
+        try { window.webkit.messageHandlers.darkOnionClient.postMessage(payload); } catch(e) {}
+      }
+      function isSecureSubmitOrigin() {
+        var proto = (location.protocol || '').toLowerCase();
+        var host = (location.hostname || '').toLowerCase();
+        return proto === 'https:' || host.endsWith('.onion');
       }
       function findUserField(root, pwInput) {
         var inputs = (root || document).querySelectorAll('input');
@@ -1700,6 +1826,7 @@ final class ContentBlockerService {
       }, true);
       document.addEventListener('submit', function(e) {
         try {
+          if (!isSecureSubmitOrigin()) return;
           var form = e.target;
           if (!form || !form.querySelector) return;
           var pw = form.querySelector('input[type="password"]');
@@ -2056,7 +2183,7 @@ final class ContentBlockerService {
 
           function notifyCount() {
             try {
-              window.webkit.messageHandlers.darkOnionStats.postMessage({
+              window.webkit.messageHandlers.darkOnionClient.postMessage({
                 hideElementsCount: st.hiddenStack ? st.hiddenStack.length : 0
               });
             } catch(e) {}

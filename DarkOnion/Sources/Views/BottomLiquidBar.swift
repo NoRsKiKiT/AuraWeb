@@ -236,6 +236,22 @@ struct BottomLiquidBar: View {
                         }
                     } label: {
                         HStack(spacing: 5) {
+                            if !isOnHomePage, let scheme = store.activeTab?.url?.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                                let isOnion = store.activeTab?.url?.host?.lowercased().hasSuffix(".onion") == true
+                                if isOnion {
+                                    Image(systemName: "lock.shield.fill")
+                                        .font(.system(size: collapsed ? 10 : 11, weight: .semibold))
+                                        .foregroundStyle(Color(hex: "9B7BFF"))
+                                } else if scheme == "https" && store.activePageHasOnlySecureContent {
+                                    Image(systemName: "lock.fill")
+                                        .font(.system(size: collapsed ? 10 : 11, weight: .semibold))
+                                        .foregroundStyle(ThemePalette.secondaryText(highContrast: settings.highContrastText).opacity(0.85))
+                                } else {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.system(size: collapsed ? 10 : 11, weight: .semibold))
+                                        .foregroundStyle(ThemePalette.warning)
+                                }
+                            }
                             Text(displayAddressText)
                                 .font(ThemePalette.uiFont(collapsed ? 13.5 : (metrics.isCompact ? 15 : 16), weight: isOnHomePage ? .regular : .medium))
                                 .foregroundStyle(isOnHomePage ? ThemePalette.secondaryText(highContrast: settings.highContrastText) : iconTint)
@@ -260,7 +276,7 @@ struct BottomLiquidBar: View {
                         if let rawURL = store.activeTab?.url {
                             Button(L10n.t("Скопировать ссылку", "Copy Clean Link"), systemImage: "doc.on.doc") {
                                 let clean = settings.stripTrackingParams ? URLSanitizer.stripTrackingParameters(from: rawURL) : rawURL
-                                UIPasteboard.general.string = clean.absoluteString
+                                ClipboardGuard.copySensitive(clean.absoluteString, expiresIn: 60)
                                 Haptics.success()
                                 store.showToast(L10n.t("Ссылка скопирована", "Link copied"), symbol: "doc.on.doc", style: .success)
                             }

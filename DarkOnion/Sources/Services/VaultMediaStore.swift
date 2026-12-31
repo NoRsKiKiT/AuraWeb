@@ -200,14 +200,14 @@ final class VaultMediaStore: ObservableObject {
             let fm = FileManager.default
             items = decoded.filter { fm.fileExists(atPath: fileURL(for: $0).path) }
             indexLoadFailed = false
-        } else if UserDefaults.standard.data(forKey: indexKey) != nil {
+        } else if UserDefaults.standard.data(forKey: indexKey + ".enc") != nil || UserDefaults.standard.data(forKey: indexKey) != nil {
             // Encrypted index exists on disk but failed to decrypt right now — never overwrite it with []
             indexLoadFailed = true
         }
         if let decodedSites = SecureCryptoBox.loadEncrypted([VaultSavedSite].self, forKey: sitesKey) {
             savedSites = decodedSites
             sitesLoadFailed = false
-        } else if UserDefaults.standard.data(forKey: sitesKey) != nil {
+        } else if UserDefaults.standard.data(forKey: sitesKey + ".enc") != nil || UserDefaults.standard.data(forKey: sitesKey) != nil {
             sitesLoadFailed = true
         }
         var loadedTags = SecureCryptoBox.loadEncrypted([String].self, forKey: tagsKey) ?? []

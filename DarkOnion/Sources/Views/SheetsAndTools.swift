@@ -500,6 +500,7 @@ struct DownloadsView: View {
     var isEmbedded: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var previewURL: URL?
+    @State private var shareURL: URL?
 
     private func isVideoFile(_ name: String) -> Bool {
         let lower = name.lowercased()
@@ -520,7 +521,7 @@ struct DownloadsView: View {
     private var downloadsContent: some View {
         List {
             if manager.items.isEmpty {
-                Text(L10n.t("Загрузок пока нет. Видео и файлы также доступны в приложении «Файлы» → Aura Web.", "No downloads yet. Videos and files are also available in Files."))
+                Text(L10n.t("Загрузок пока нет. Скачанные файлы изолированы внутри приложения — выгрузить их можно вручную через кнопку «Поделиться».", "No downloads yet. Files stay isolated inside the app — export manually via Share."))
                     .font(ThemePalette.uiFont(13.5))
                     .foregroundStyle(.secondary)
                     .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
@@ -568,7 +569,19 @@ struct DownloadsView: View {
                             }
                             .buttonStyle(.plain)
 
-                            if !item.isCompleted {
+                            if item.isCompleted {
+                                Button {
+                                    Haptics.light()
+                                    shareURL = manager.fileURL(for: item)
+                                } label: {
+                                    Image(systemName: "square.and.arrow.up")
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundStyle(ThemePalette.accent)
+                                        .frame(width: 32, height: 32)
+                                        .background(Circle().fill(ThemePalette.accent.opacity(0.14)))
+                                }
+                                .buttonStyle(.plain)
+                            } else {
                                 if item.isPaused || item.errorMessage != nil {
                                     Button {
                                         Haptics.light()
@@ -604,6 +617,14 @@ struct DownloadsView: View {
                     }
                     .listRowBackground(ThemePalette.surface(mode: settings.themeMode))
                     .swipeActions(edge: .leading) {
+                        if item.isCompleted {
+                            Button {
+                                shareURL = manager.fileURL(for: item)
+                            } label: {
+                                Label(L10n.t("Поделиться", "Share"), systemImage: "square.and.arrow.up")
+                            }
+                            .tint(ThemePalette.accent)
+                        }
                         if item.isCompleted && isVid {
                             Button(L10n.t("В Фото", "Photos")) {
                                 VideoDownloadService.shared.saveToPhotos(fileURL: manager.fileURL(for: item)) { ok, msg in
@@ -636,6 +657,12 @@ struct DownloadsView: View {
             set: { previewURL = $0?.url }
         )) { wrapper in
             QuickLookPreview(url: wrapper.url)
+        }
+        .sheet(item: Binding(
+            get: { shareURL.map { URLWrapper(url: $0) } },
+            set: { shareURL = $0?.url }
+        )) { wrapper in
+            ShareSheet(items: [wrapper.url])
         }
     }
 }
@@ -724,8 +751,9 @@ struct SiteSecuritySheet: View {
             List {
                 Section(L10n.t("Соединение", "Connection")) {
                     row(L10n.t("Адрес", "Host"), url?.host ?? "—")
-                    row(L10n.t("Протокол", "Protocol"), isOnion ? "Tor v3 Onion (E2EE)" : (isHTTPS ? "HTTPS TLS" : "HTTP"))
-                    row(L10n.t("Маршрут", "Route"), tor.phase.isConnected ? tor.activeTransportLabel : L10n.t("Без Tor", "Direct"))
+                    row(L10n.t("Протокол", "Protocol"), isOnion ? "Tor v3 Onion (E2EE)" : (isHTTPS ? (store.activePageHasOnlySecureContent ? "HTTPS TLS" : L10n.t("HTTPS (смешанный контент)", "HTTPS (mixed content)")) : "HTTP"))
+                    row(L10n.t("Режим блокировки", "Lockdown Mode"), settings.effectiveLockdownMode(for: url?.host, usingTor: tor.torSessionWanted || tor.phase.isConnected || isOnion) ? L10n.t("Вкл", "On") : L10n.t("Выкл", "Off"))
+                    row(L10n.t("Маршрут", "Route"), tor.hasLiveProxy ? tor.activeTransportLabel : (tor.torSessionWanted ? L10n.t("Блокировано (Kill Switch)", "Blocked (Kill Switch)") : L10n.t("Без Tor", "Direct")))
                     row(L10n.t("Пинг", "Ping"), tor.currentLatencyMs > 0 ? TorManager.formatLatency(tor.currentLatencyMs) : "—")
                 }
             }

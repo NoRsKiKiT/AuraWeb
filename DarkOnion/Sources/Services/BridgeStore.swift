@@ -449,7 +449,7 @@ final class BridgeStore: ObservableObject {
 
     func updateFromNetwork(customURLString: String? = nil, silent: Bool = false) async {
         guard !isUpdating else { return }
-        if TorManager.shared.shouldBlockClearnetRequests && !TorManager.shared.phase.isConnected {
+        if TorManager.shared.shouldBlockClearnetRequests && !TorManager.shared.hasLiveProxy {
             if !silent {
                 lastStatusMessage = "Включён Kill-Switch — обновление мостов отложено до подключения Tor."
                 Haptics.warning()
@@ -463,7 +463,7 @@ final class BridgeStore: ObservableObject {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 15
-        if TorManager.shared.phase.isConnected, let proxy = TorManager.shared.activeProxyConfiguration {
+        if TorManager.shared.hasLiveProxy, let proxy = TorManager.shared.activeProxyConfiguration {
             config.proxyConfigurations = [proxy]
         }
         let session = URLSession(configuration: config)

@@ -604,16 +604,23 @@ final class VideoDownloadService: NSObject, ObservableObject {
     private func makeSessionConfiguration(useTorProxy: Bool) throws -> URLSessionConfiguration {
         let cfg = URLSessionConfiguration.ephemeral
         if useTorProxy {
-            guard let proxy = TorManager.shared.activeProxyConfiguration else {
+            guard TorManager.shared.hasLiveProxy,
+                  let proxy = TorManager.shared.activeProxyConfiguration else {
                 throw NSError(domain: "DarkOnionVideo", code: 503, userInfo: [NSLocalizedDescriptionKey: L10n.t("Tor не подключён — загрузка остановлена", "Tor is not connected — download blocked")])
             }
             cfg.proxyConfigurations = [proxy]
+        } else if TorManager.shared.shouldBlockClearnetRequests {
+            throw NSError(domain: "DarkOnionVideo", code: 503, userInfo: [NSLocalizedDescriptionKey: L10n.t("Kill Switch заблокировал прямое соединение", "Kill Switch blocked direct connection")])
         }
         return cfg
     }
 
     private func makeSession(useTorProxy: Bool) throws -> URLSession {
-        URLSession(configuration: try makeSessionConfiguration(useTorProxy: useTorProxy))
+        URLSession(
+            configuration: try makeSessionConfiguration(useTorProxy: useTorProxy),
+            delegate: SafeCrossHostRedirectDelegate.shared,
+            delegateQueue: nil
+        )
     }
 
     private func sanitizeFilename(_ raw: String) -> String {
@@ -692,6 +699,10 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDownloadDeleg
         let task = downloadTask
         lock.unlock()
         task?.cancel()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(SafeCrossHostRedirectDelegate.sanitizeRedirectRequest(original: task.originalRequest, target: request))
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {

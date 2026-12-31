@@ -58,8 +58,21 @@ final class VoiceSearchService: ObservableObject {
             return
         }
 
+        let torProtected = TorManager.shared.torSessionWanted || TorManager.shared.shouldBlockClearnetRequests
+        if torProtected && !recognizer.supportsOnDeviceRecognition {
+            errorText = L10n.t(
+                "Голосовой ввод недоступен в режиме Tor без локальной модели распознавания.",
+                "Voice search is disabled in Tor mode without an on-device speech model."
+            )
+            Haptics.warning()
+            return
+        }
+
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
+        if recognizer.supportsOnDeviceRecognition || torProtected {
+            request.requiresOnDeviceRecognition = true
+        }
         recognitionRequest = request
 
         let inputNode = audioEngine.inputNode

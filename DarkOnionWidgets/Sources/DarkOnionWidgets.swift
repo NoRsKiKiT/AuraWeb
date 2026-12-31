@@ -23,7 +23,7 @@ struct DarkOnionLiveActivity: Widget {
                         .foregroundStyle(.white.opacity(0.76))
                 }
                 Spacer()
-                Link(destination: URL(string: "darkonion://tor-new-circuit")!) {
+                Link(destination: URL(string: "darkonion://tor-open")!) {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
@@ -60,7 +60,7 @@ struct DarkOnionLiveActivity: Widget {
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            Link("Новый IP", destination: URL(string: "darkonion://tor-new-circuit")!)
+                            Link("Новый IP", destination: URL(string: "darkonion://tor-open")!)
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(.green)
                         }
