@@ -175,8 +175,8 @@ struct WebViewContainer: UIViewRepresentable {
         let pagePrefs = WKWebpagePreferences()
         pagePrefs.allowsContentJavaScript = allowJS
         pagePrefs.preferredContentMode = desktop ? .desktop : .mobile
-        pagePrefs.upgradeKnownHostsToHTTPS = true
         pagePrefs.isLockdownModeEnabled = settings.effectiveLockdownMode(for: url.host, usingTor: torProtected)
+        config.upgradeKnownHostsToHTTPS = true
         config.defaultWebpagePreferences = pagePrefs
         config.preferences.isFraudulentWebsiteWarningEnabled = true
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -1178,7 +1178,6 @@ struct WebViewContainer: UIViewRepresentable {
                 || (targetHost?.lowercased().hasSuffix(".onion") == true)
             preferences.preferredContentMode = desktop ? .desktop : .mobile
             preferences.allowsContentJavaScript = (targetScheme != "file") && (parent.settings.securityLevel != .paranoid) && pref.allowJavaScript
-            preferences.upgradeKnownHostsToHTTPS = true
             preferences.isLockdownModeEnabled = parent.settings.effectiveLockdownMode(for: targetHost, usingTor: torProtected)
             self.webView(webView, decidePolicyFor: navigationAction) { policy in
                 decisionHandler(policy, preferences)
