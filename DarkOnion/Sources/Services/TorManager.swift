@@ -64,6 +64,9 @@ final class TorManager: ObservableObject {
     private var failoverWatchdog: Task<Void, Never>?
     private var torHealthWatchdog: Task<Void, Never>?
     private var vpnRecheckTask: Task<Void, Never>?
+    private var networkTransitionTask: Task<Void, Never>?
+    private var lastStableNetworkKey: String = ""
+    private var lastStableVPNActive: Bool = false
     private var ptRestartGeneration: Int = 0
     private var attemptedBridges: [TorBridge] = []
     private var failoverAttempts = 0
@@ -97,6 +100,8 @@ final class TorManager: ObservableObject {
         }
         startNetworkMonitor()
         refreshVPNStatus()
+        lastStableNetworkKey = currentAutoNetworkKey()
+        lastStableVPNActive = isExternalVPNActive
     }
 
     private func currentAutoNetworkKey() -> String {
@@ -128,7 +133,7 @@ final class TorManager: ObservableObject {
 
     private func isDeadVPNDirectRemembered(interface: String) -> Bool {
         guard !interface.isEmpty, vpnDirectFailedForInterface == interface, let at = vpnDirectFailedAt else { return false }
-        return Date().timeIntervalSince(at) < 24 * 3600
+        return Date().timeIntervalSince(at) < 30 * 60
     }
 
     /// Dead loopback SOCKS5 port (RFC 863 discard port 9) used to fail closed before Tor is ready or after a crash.
@@ -211,23 +216,39 @@ final class TorManager: ObservableObject {
                 : nil
             Task { @MainActor in
                 guard let self else { return }
-                let previousKind = self.currentNetworkKind
                 self.currentNetworkKind = kind
                 self.refreshVPNStatus(pathVPNInterface: pathVPN)
-                if previousKind != kind && self.phase.isConnected && AppSettings.shared.torMode != .customSocks5 {
-                    self.appendLog("Смена сети (\(previousKind.title) → \(kind.title)) — проверка Tor…")
-                    if self.torController?.isConnected != true {
-                        self.handleUnexpectedTorLoss(reason: "ControlPort потерян при смене сети")
-                    } else {
-                        self.proxyGeneration = UUID()
-                        Task { await self.verifyTorExit(autoRotateIfDead: true) }
-                    }
-                }
                 self.vpnRecheckTask?.cancel()
                 self.vpnRecheckTask = Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: 800_000_000)
                     guard !Task.isCancelled else { return }
                     self?.refreshVPNStatus()
+                }
+                self.networkTransitionTask?.cancel()
+                self.networkTransitionTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    guard !Task.isCancelled, let self else { return }
+                    self.refreshVPNStatus()
+                    let newKey = self.currentAutoNetworkKey()
+                    let newVPN = self.isExternalVPNActive
+                    guard newKey != self.lastStableNetworkKey else { return }
+                    let prevKey = self.lastStableNetworkKey
+                    let vpnChanged = (newVPN != self.lastStableVPNActive)
+                    self.lastStableNetworkKey = newKey
+                    self.lastStableVPNActive = newVPN
+                    guard self.phase.isConnected, AppSettings.shared.torMode != .customSocks5 else { return }
+                    if self.torController?.isConnected != true {
+                        self.handleUnexpectedTorLoss(reason: "ControlPort потерян при смене сети")
+                        return
+                    }
+                    if vpnChanged && AppSettings.shared.torMode == .auto {
+                        self.appendLog("Смена VPN (\(prevKey) → \(newKey)) — пересборка маршрута Tor")
+                        self.connect(resetFailover: true)
+                    } else {
+                        self.appendLog("Смена сети (\(prevKey) → \(newKey)) — обновление proxyConfiguration")
+                        self.proxyGeneration = UUID()
+                        Task { await self.verifyTorExit(autoRotateIfDead: true) }
+                    }
                 }
             }
         }
@@ -423,6 +444,7 @@ final class TorManager: ObservableObject {
     private var isControllerAuthenticated = false
     private var forceBridgesFallback = false
     private var forceWebTunnelFallback = false
+    private var forceObfs4Fallback = false
     @Published private(set) var isUsingSnowflake = false
     private var forceSnowflakeMode = false
     private var lastBootstrapLogKey = ""
@@ -432,6 +454,7 @@ final class TorManager: ObservableObject {
         failoverAttempts = 0
         forceBridgesFallback = true
         forceWebTunnelFallback = false
+        forceObfs4Fallback = false
         forceSnowflakeMode = true
         lastBootstrapLogKey = ""
         connectTask?.cancel()
@@ -448,6 +471,7 @@ final class TorManager: ObservableObject {
             failoverAttempts = 0
             forceBridgesFallback = false
             forceWebTunnelFallback = false
+            forceObfs4Fallback = false
             forceSnowflakeMode = false
             lastBootstrapLogKey = ""
             BridgeStore.shared.resetFailoverMemory()
@@ -512,13 +536,13 @@ final class TorManager: ObservableObject {
             forceSnowflakeMode = true
             useBridges = true
         case .auto:
-            let cached = cachedBestAutoRoute()
             if forceSnowflakeMode {
                 useBridges = true
             } else {
+                // With an active system VPN (Wi-Fi or LTE), try Direct first unless this VPN interface
+                // recently dropped raw Tor handshakes (30 min memory) or failover already pivoted to bridges.
                 let vpnFailed = isExternalVPNActive && isDeadVPNDirectRemembered(interface: detectedVPNInterface)
-                let preferBridgesByHistory = (cached == "bridges")
-                useBridges = !isExternalVPNActive || forceBridgesFallback || vpnFailed || preferBridgesByHistory
+                useBridges = !isExternalVPNActive || forceBridgesFallback || vpnFailed
             }
         case .customSocks5:
             useBridges = forceSnowflakeMode
@@ -706,6 +730,7 @@ final class TorManager: ObservableObject {
         let excluded = Self.formattedExcludedCountries(from: settings.excludeCountries)
         let wantSnowflake = forceSnowflakeMode
 
+        socksPort = 0
         phase = .connecting(progress: 20, summary: wantSnowflake ? "Переключение на Snowflake…" : "Переподключение Tor…")
         syncLiveActivity()
 
@@ -773,12 +798,24 @@ final class TorManager: ObservableObject {
         if useBridges {
             let selected = BridgeStore.deduplicatedByFingerprint(BridgeStore.shared.selectedBridges(for: currentNetworkKind))
             let forceWT = forceWebTunnelFallback
-            let preferObfs4 = forceWT ? false : AppSettings.shared.preferObfs4OverWebTunnel
-            // Prioritize online/fastest + custom + WebTunnel when forced on failover (or obfs4 when preferred), capped to 6 distinct servers.
+            let forceO4 = forceObfs4Fallback
+            let lteNoVPN = (currentNetworkKind == .cellular && !isExternalVPNActive)
+            let useWebTunnelFirst = !forceO4 && (forceWT || lteNoVPN)
+            let preferObfs4 = forceO4 ? true : (useWebTunnelFirst ? false : AppSettings.shared.preferObfs4OverWebTunnel)
+            // LTE without VPN: WebTunnel first (then Snowflake -> obfs4 via watchdog).
+            // Wi-Fi / VPN fallback: WebTunnel + working obfs4 mix -> WebTunnel -> Snowflake.
             let prioritized = selected.sorted { a, b in
                 let rank: (TorBridge) -> Int = { x in
                     let isIPv4 = !x.testHost.contains(":") && x.testHost.contains(".")
-                    if forceWT {
+                    if forceO4 {
+                        if x.transport == .obfs4 && x.lastStatus == .online && isIPv4 { return 0 }
+                        if x.transport == .obfs4 && x.lastStatus == .online { return 1 }
+                        if x.transport == .obfs4 && isIPv4 { return 2 }
+                        if x.transport == .obfs4 { return 3 }
+                        if x.isCustom { return 4 }
+                        return 5
+                    }
+                    if useWebTunnelFirst {
                         if x.transport == .webtunnel && x.lastStatus == .online { return 0 }
                         if x.transport == .webtunnel { return 1 }
                         if x.isCustom { return 2 }
@@ -803,16 +840,19 @@ final class TorManager: ObservableObject {
             let primaries = prioritized.filter { $0.isCustom || $0.transport == primaryTrans }
             let secondaries = prioritized.filter { !$0.isCustom && $0.transport == secondaryTrans }
             var mixed: [TorBridge] = []
-            if forceWebTunnelFallback {
+            if forceO4 {
+                let o4Only = prioritized.filter { $0.transport == .obfs4 }
+                mixed.append(contentsOf: (o4Only.isEmpty ? primaries : o4Only).prefix(6))
+            } else if useWebTunnelFirst {
                 let wtOnly = prioritized.filter { $0.transport == .webtunnel }
                 mixed.append(contentsOf: (wtOnly.isEmpty ? primaries : wtOnly).prefix(6))
             } else {
-                // On LTE/cellular keep 3 primary + 3 secondary so WebTunnel is immediately ready alongside obfs4
-                let primaryCap = secondaries.isEmpty ? 6 : (currentNetworkKind == .cellular ? 3 : 4)
+                // On Wi-Fi / VPN keep a healthy WebTunnel + working obfs4 mix
+                let primaryCap = secondaries.isEmpty ? 6 : 3
                 mixed.append(contentsOf: primaries.prefix(primaryCap))
                 mixed.append(contentsOf: secondaries.prefix(max(0, 6 - mixed.count)))
             }
-            if mixed.count < 6 && !forceWebTunnelFallback {
+            if mixed.count < 6 && !useWebTunnelFirst && !forceO4 {
                 let used = Set(mixed.map(\.id))
                 mixed.append(contentsOf: prioritized.filter { !used.contains($0.id) }.prefix(6 - mixed.count))
             }
@@ -858,8 +898,9 @@ final class TorManager: ObservableObject {
                     }
                     if let firstUsable = usable.first {
                         let wtOnly = usable.allSatisfy { $0.transport == .webtunnel }
+                        let o4Only = usable.allSatisfy { $0.transport == .obfs4 }
                         chosenLabel = usable.count > 1
-                            ? (wtOnly ? "WebTunnel (\(usable.count))" : "Мосты (\(usable.count))")
+                            ? (wtOnly ? "WebTunnel (\(usable.count))" : (o4Only ? "obfs4 (\(usable.count))" : "Мосты (\(usable.count))"))
                             : "Мост \(firstUsable.transport.title)"
                         if let ping = firstUsable.latencyMs { recordLatency(ping) }
                     }
@@ -873,10 +914,14 @@ final class TorManager: ObservableObject {
 
     private func scheduleFailoverWatchdogIfNeeded(useBridges: Bool, settings: AppSettings, attemptID: UUID) {
         failoverWatchdog?.cancel()
-        if forceSnowflakeMode { return }
+        let lteNoVPN = (currentNetworkKind == .cellular && !isExternalVPNActive)
+        // On LTE without VPN, Snowflake can fall back once to obfs4 if stalled; everywhere else Snowflake is final.
+        if forceSnowflakeMode && !(lteNoVPN && settings.autoFailoverBridges && !forceObfs4Fallback && failoverAttempts < 2 && (settings.torMode == .auto || settings.torMode == .bridges)) {
+            return
+        }
         if !useBridges && settings.torMode == .auto {
             // Commercial VPNs often drop raw Tor relay handshakes. Wait 9s (or instant switch on TLS storm);
-            // if still stuck below 25%, silently pivot to bridges and remember this VPN interface.
+            // if still stuck below 25%, silently pivot to bridges and remember this VPN interface for 30 min.
             failoverWatchdog = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 9_000_000_000)
                 guard !Task.isCancelled else { return }
@@ -895,29 +940,74 @@ final class TorManager: ObservableObject {
             return
         }
         guard useBridges && settings.autoFailoverBridges else { return }
-        let waitSeconds: Int = (currentNetworkKind == .cellular && failoverAttempts == 0) ? 12 : 16
+        let waitSeconds: Int
+        if lteNoVPN {
+            waitSeconds = forceSnowflakeMode ? 18 : (failoverAttempts == 0 ? 12 : 16)
+        } else {
+            waitSeconds = 14
+        }
         failoverWatchdog = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(waitSeconds) * 1_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.connectAttemptID == attemptID, !self.phase.isConnected else { return }
-                // If bootstrap is actively progressing past 50% within the last 10s, let it finish!
+                // If bootstrap is actively progressing past 35%/65% recently, let it finish!
                 let stalledSeconds = Date().timeIntervalSince(self.lastBootstrapProgressAt)
                 if case .connecting(let p, _) = self.phase, (p >= 65 && stalledSeconds < 12) || (p >= 35 && stalledSeconds < 8) {
                     self.scheduleFailoverWatchdogIfNeeded(useBridges: true, settings: settings, attemptID: attemptID)
                     return
                 }
                 self.syncTorLogFile()
-                if self.failoverAttempts == 0 {
-                    // Attempt #1: strictly override preferObfs4OverWebTunnel and pivot to WebTunnel (essential on LTE!)
+                guard settings.torMode == .auto || settings.torMode == .bridges else { return }
+
+                if lteNoVPN {
+                    // Strict LTE order without VPN: WebTunnel -> Snowflake -> obfs4 (then stop cleanly)
+                    if self.failoverAttempts == 0 && !self.forceSnowflakeMode && !self.forceObfs4Fallback {
+                        self.failoverAttempts = 1
+                        self.forceWebTunnelFallback = false
+                        self.forceObfs4Fallback = false
+                        self.forceSnowflakeMode = true
+                        self.forceBridgesFallback = true
+                        self.phase = .connecting(progress: 16, summary: "Переключаемся на Snowflake…")
+                        self.syncLiveActivity()
+                        self.appendLog("LTE: WebTunnel не ответил за \(waitSeconds)с → переключение на Snowflake")
+                        self.connect(resetFailover: false)
+                        return
+                    }
+                    if self.failoverAttempts == 1 && self.forceSnowflakeMode {
+                        let nextO4 = BridgeStore.shared.pickFailoverBridges(
+                            afterFailed: self.attemptedBridges,
+                            network: self.currentNetworkKind,
+                            preferWebTunnel: false,
+                            preferredTransport: .obfs4
+                        )
+                        if !nextO4.isEmpty {
+                            self.failoverAttempts = 2
+                            self.forceSnowflakeMode = false
+                            self.forceWebTunnelFallback = false
+                            self.forceObfs4Fallback = true
+                            self.forceBridgesFallback = true
+                            self.phase = .connecting(progress: 18, summary: "Пробуем obfs4…")
+                            self.syncLiveActivity()
+                            self.appendLog("LTE: Snowflake не ответил за \(waitSeconds)с → резерв obfs4")
+                            self.connect(resetFailover: false)
+                        }
+                        return
+                    }
+                    return
+                }
+
+                // Wi-Fi / VPN fallback order: WebTunnel/working obfs4 -> WebTunnel -> Snowflake (then stop cleanly)
+                if self.failoverAttempts == 0 && !self.forceWebTunnelFallback {
                     self.forceWebTunnelFallback = true
+                    self.forceObfs4Fallback = false
                     let next = BridgeStore.shared.pickFailoverBridges(
                         afterFailed: self.attemptedBridges,
                         network: self.currentNetworkKind,
                         preferWebTunnel: true
                     )
                     if !next.isEmpty {
-                        self.failoverAttempts += 1
+                        self.failoverAttempts = 1
                         self.phase = .connecting(progress: 16, summary: "Пробуем WebTunnel…")
                         self.syncLiveActivity()
                         self.appendLog("Мосты не ответили за \(waitSeconds)с → переключение на WebTunnel")
@@ -925,9 +1015,10 @@ final class TorManager: ObservableObject {
                         return
                     }
                 }
-                if self.failoverAttempts < 2 && (settings.torMode == .auto || settings.torMode == .bridges) {
-                    self.failoverAttempts += 1
+                if self.failoverAttempts < 2 && !self.forceSnowflakeMode {
+                    self.failoverAttempts = 2
                     self.forceWebTunnelFallback = false
+                    self.forceObfs4Fallback = false
                     self.phase = .connecting(progress: 18, summary: "Переключаемся на Snowflake…")
                     self.syncLiveActivity()
                     self.appendLog("WebTunnel/obfs4 не ответили за \(waitSeconds)с → авто-переключение на Snowflake")
@@ -1326,7 +1417,7 @@ final class TorManager: ObservableObject {
     }
 
     private func applyResolvedSocks(host: String?, port: UInt16, label: String, attemptID: UUID) {
-        guard connectAttemptID == attemptID, !phase.isConnected, port > 0 else { return }
+        guard connectAttemptID == attemptID, !phase.isConnected, port > 0, port != 9 else { return }
         let trimmed = (host ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if trimmed.isEmpty || trimmed == "localhost" || trimmed == "0.0.0.0" || trimmed == "::1" || trimmed == "[::1]" {
             socksHost = "127.0.0.1"
@@ -1407,7 +1498,7 @@ final class TorManager: ObservableObject {
         controller.getSocks5Address { [weak self] host, portNum, error in
             Task { @MainActor in
                 guard let self, self.connectAttemptID == attemptID, !self.phase.isConnected else { return }
-                if error == nil, let portValue = portNum?.uint16Value, portValue > 0 {
+                if error == nil, let portValue = portNum?.uint16Value, portValue > 0, portValue != 9 {
                     self.applyResolvedSocks(host: host, port: portValue, label: label, attemptID: attemptID)
                     return
                 }
@@ -1417,7 +1508,7 @@ final class TorManager: ObservableObject {
                         guard let self, self.connectAttemptID == attemptID, !self.phase.isConnected else { return }
                         if let entry = values.first?.trimmingCharacters(in: CharacterSet(charactersIn: "\" \n\t")),
                            let colon = entry.lastIndex(of: ":"),
-                           let portVal = UInt16(entry[entry.index(after: colon)...]), portVal > 0 {
+                           let portVal = UInt16(entry[entry.index(after: colon)...]), portVal > 0, portVal != 9 {
                             let hostPart = String(entry[..<colon])
                             self.applyResolvedSocks(host: hostPart, port: portVal, label: label, attemptID: attemptID)
                         } else {
@@ -1546,7 +1637,10 @@ final class TorManager: ObservableObject {
         isUsingSnowflake = false
         forceBridgesFallback = false
         forceWebTunnelFallback = false
+        forceObfs4Fallback = false
         forceSnowflakeMode = false
+        networkTransitionTask?.cancel()
+        networkTransitionTask = nil
         lastBootstrapProgress = 0
         lastBootstrapProgressAt = .distantPast
         ntorMismatchCount = 0
@@ -1868,7 +1962,7 @@ final class TorManager: ObservableObject {
         return f
     }()
 
-    private func appendLog(_ line: String) {
+    func appendLog(_ line: String) {
         logs.append("[\(Self.logTimeFormatter.string(from: Date()))] \(line)")
         if logs.count > 80 { logs.removeFirst(logs.count - 80) }
     }

@@ -40,7 +40,7 @@ struct RootBrowserView: View {
                                 tor: tor,
                                 settings: settings
                             )
-                            .id("\(tab.id.uuidString)-\(tor.proxyGeneration.uuidString)")
+                            .id("\(tab.id.uuidString)-\(tor.proxyGeneration.uuidString)-\(tor.socksPort)")
                         }
                         .ignoresSafeArea(edges: .bottom)
                         .overlay {

@@ -28,6 +28,7 @@ actor LiveTranslationService {
     }()
     private var cachedTorGen: UUID?
     private var cachedTorSession: URLSession?
+    private var lastFallbackWarningAt: Date = .distantPast
 
     func clearCache() {
         cache.removeAll()
@@ -72,8 +73,17 @@ actor LiveTranslationService {
         let normalizedOrder = uniqueOrder.map { Self.normalizeComicCase($0) }
         var origByNormalizedIndex: [String] = uniqueOrder
 
+        let (blockClearnet, torWanted, killSwitchOn) = await MainActor.run {
+            (
+                TorManager.shared.shouldBlockClearnetRequests,
+                TorManager.shared.torSessionWanted || TorManager.shared.phase.isConnected || TorManager.shared.phase.isConnecting,
+                AppSettings.shared.failClosedKillSwitch
+            )
+        }
+        let protectedMode = useTor || torWanted || blockClearnet || killSwitchOn
+
         // Always prefer Apple's native on-device Neural Engine Translation when language pack is installed (zero network leak!)
-        if accurate,
+        if accurate || protectedMode,
            let nativeTranslated = await AppleTranslationBridge.shared.translateIfInstalled(
                normalizedOrder,
                sourceHint: detectedBatchSource == "auto" ? nil : detectedBatchSource,
@@ -99,9 +109,21 @@ actor LiveTranslationService {
             origByNormalizedIndex = remainingIndices.map { uniqueOrder[$0] }
         }
 
-        // Fail closed if Kill-Switch forbids clearnet fallback while Tor proxy isn't active
-        let blockClearnet = await MainActor.run { TorManager.shared.shouldBlockClearnetRequests }
-        if blockClearnet && !useTor {
+        // In Tor or Kill Switch mode, never silently leak page text to external HTTP translation APIs when Apple's offline pack is absent.
+        if protectedMode {
+            if Date().timeIntervalSince(lastFallbackWarningAt) > 20 {
+                lastFallbackWarningAt = Date()
+                await MainActor.run {
+                    BrowserStore.shared.showToast(
+                        L10n.t(
+                            "Нет офлайн-пакета Apple — внешний перевод отключён в Tor/Kill Switch",
+                            "Apple offline pack missing — external translation blocked in Tor/Kill Switch"
+                        ),
+                        symbol: "translate",
+                        style: .warning
+                    )
+                }
+            }
             return output
         }
 

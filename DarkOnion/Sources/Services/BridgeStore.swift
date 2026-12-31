@@ -278,7 +278,12 @@ final class BridgeStore: ObservableObject {
         return removed
     }
 
-    func pickFailoverBridges(afterFailed current: [TorBridge], network: NetworkKind, preferWebTunnel: Bool = false) -> [TorBridge] {
+    func pickFailoverBridges(
+        afterFailed current: [TorBridge],
+        network: NetworkKind,
+        preferWebTunnel: Bool = false,
+        preferredTransport: BridgeTransport? = nil
+    ) -> [TorBridge] {
         for b in current { failedBridgeIDs.insert(b.id) }
         let pool = bridges.filter { $0.isEnabled && !failedBridgeIDs.contains($0.id) && $0.lastStatus != .offline }
         let fallbackPool = pool.isEmpty ? bridges.filter { $0.isEnabled && !failedBridgeIDs.contains($0.id) && $0.lastStatus != .offline } : pool
@@ -288,17 +293,24 @@ final class BridgeStore: ObservableObject {
         case .cellular: preferred = fallbackPool.filter(\.workedOnCellular)
         case .other: preferred = []
         }
-        // When explicitly pivoting to WebTunnel (e.g. LTE carrier throttling obfs4), search the full pool
-        // so previously-working Wi-Fi/LTE obfs4 entries never mask available WebTunnel bridges.
         let base: [TorBridge]
-        if preferWebTunnel {
+        if let preferredTransport {
+            let filtered = fallbackPool.filter { $0.transport == preferredTransport }
+            base = filtered.isEmpty ? (preferred.isEmpty ? fallbackPool : preferred) : filtered
+        } else if preferWebTunnel {
+            // When explicitly pivoting to WebTunnel (e.g. LTE carrier throttling obfs4), search the full pool
+            // so previously-working Wi-Fi/LTE obfs4 entries never mask available WebTunnel bridges.
             let wtPool = fallbackPool.filter { $0.transport == .webtunnel }
             base = wtPool.isEmpty ? (preferred.isEmpty ? fallbackPool : preferred) : wtPool
         } else {
             base = preferred.isEmpty ? fallbackPool : preferred
         }
         let sorted = base.sorted { a, b in
-            if preferWebTunnel {
+            if let preferredTransport {
+                let aMatch = a.transport == preferredTransport
+                let bMatch = b.transport == preferredTransport
+                if aMatch != bMatch { return aMatch && !bMatch }
+            } else if preferWebTunnel {
                 let aWT = a.transport == .webtunnel
                 let bWT = b.transport == .webtunnel
                 if aWT != bWT { return aWT && !bWT }
@@ -571,13 +583,38 @@ final class BridgeStore: ObservableObject {
 
     func quickSelectReachableBridges(limit: Int = 18, pick: Int = 6) async -> [TorBridge] {
         let isCellular = (TorManager.shared.currentNetworkKind == .cellular)
-        let wtTarget = isCellular ? 3 : 2
-        let obfs4Target = isCellular ? 3 : 4
-        let currentKey = "\(TorManager.shared.currentNetworkKind.rawValue)|\(TorManager.shared.detectedVPNInterface)|\(TorManager.shared.isExternalVPNActive)"
+        let vpnActive = TorManager.shared.isExternalVPNActive
+        let lteNoVPN = isCellular && !vpnActive
+        // Never emit direct clearnet pre-flight TCP/HTTPS probes when Kill Switch is enabled or Tor is connected.
+        if AppSettings.shared.failClosedKillSwitch || TorManager.shared.shouldBlockClearnetRequests || TorManager.shared.phase.isConnected {
+            let enabled = Self.deduplicatedByFingerprint(bridges.filter { $0.isEnabled && $0.lastStatus != .offline })
+            let ranked = enabled.sorted { a, b in
+                let rank: (TorBridge) -> Int = { x in
+                    if lteNoVPN {
+                        if x.transport == .webtunnel && x.lastStatus == .online { return 0 }
+                        if x.transport == .webtunnel { return 1 }
+                        if x.isCustom { return 2 }
+                        if x.transport == .snowflake { return 3 }
+                        return 4
+                    }
+                    if x.lastStatus == .online { return 0 }
+                    if x.isCustom { return 1 }
+                    if x.transport == .webtunnel { return 2 }
+                    if x.transport == .obfs4 { return 3 }
+                    return 4
+                }
+                let ra = rank(a), rb = rank(b)
+                return ra != rb ? ra < rb : (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
+            }
+            return Array(ranked.prefix(pick))
+        }
+
+        let wtTarget = lteNoVPN ? pick : (isCellular ? 3 : 2)
+        let obfs4Target = lteNoVPN ? 0 : (isCellular ? 3 : 4)
+        let currentKey = "\(TorManager.shared.currentNetworkKind.rawValue)|\(TorManager.shared.detectedVPNInterface)|\(vpnActive)"
         if lastQuickTestNetworkKey == currentKey {
             // Reuse recent verified results (under 5 min) only on the exact same network/VPN interface
             let freshCutoff = Date().addingTimeInterval(-300)
-            let vpnActive = TorManager.shared.isExternalVPNActive
             let recentlyOnline = bridges.filter {
                 $0.isEnabled && $0.lastStatus == .online && ($0.lastTestedAt ?? .distantPast) > freshCutoff
             }.sorted { a, b in
@@ -618,7 +655,7 @@ final class BridgeStore: ObservableObject {
             .sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
         let wtPool = bridges.filter { $0.isEnabled && !$0.isCustom && $0.transport == .webtunnel }
             .sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
-        let wtTake = min(isCellular ? 8 : 6, wtPool.count)
+        let wtTake = min(lteNoVPN ? 10 : (isCellular ? 8 : 6), wtPool.count)
         let obfs4Take = max(4, limit - customPool.count - wtTake)
         let sample = Self.deduplicatedByFingerprint(
             customPool + Array(obfs4Pool.prefix(obfs4Take)) + Array(wtPool.prefix(wtTake))
@@ -656,7 +693,6 @@ final class BridgeStore: ObservableObject {
                 bridges[idx].lastStatus = .offline
             }
         }
-        let vpnActive = TorManager.shared.isExternalVPNActive
         liveResults.sort { a, b in
             let aFake = a.2 < 15 && vpnActive
             let bFake = b.2 < 15 && vpnActive

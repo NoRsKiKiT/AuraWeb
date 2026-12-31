@@ -42,19 +42,66 @@ final class ContentBlockerService {
             + malwareAndScamDomains.count
     }
 
-    private func deduplicatedCompile(identifier: String, work: @escaping @MainActor () async -> WKContentRuleList?) async -> WKContentRuleList? {
+    private final class CompileOnceFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var finished = false
+        func claim() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !finished else { return false }
+            finished = true
+            return true
+        }
+    }
+
+    private func awaitWithTimeout(
+        task: Task<WKContentRuleList?, Never>,
+        timeoutSeconds: TimeInterval
+    ) async -> (list: WKContentRuleList?, timedOut: Bool) {
+        await withCheckedContinuation { continuation in
+            let once = CompileOnceFlag()
+            Task { @MainActor in
+                let value = await task.value
+                if once.claim() {
+                    continuation.resume(returning: (value, false))
+                }
+            }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeoutSeconds) {
+                if once.claim() {
+                    continuation.resume(returning: (nil, true))
+                }
+            }
+        }
+    }
+
+    private func deduplicatedCompile(
+        identifier: String,
+        timeoutSeconds: TimeInterval = 4.0,
+        work: @escaping @MainActor () async -> WKContentRuleList?
+    ) async -> WKContentRuleList? {
+        let task: Task<WKContentRuleList?, Never>
         if let existing = inFlightRuleTasks[identifier] {
-            return await existing.value
+            task = existing
+        } else {
+            let created = Task<WKContentRuleList?, Never> { @MainActor in
+                await work()
+            }
+            inFlightRuleTasks[identifier] = created
+            task = created
         }
-        let task = Task<WKContentRuleList?, Never> { @MainActor in
-            await work()
+        let outcome = await awaitWithTimeout(task: task, timeoutSeconds: timeoutSeconds)
+        if outcome.timedOut {
+            task.cancel()
+            if inFlightRuleTasks[identifier] == task {
+                inFlightRuleTasks.removeValue(forKey: identifier)
+            }
+            TorManager.shared.appendLog("Aura Block: таймаут компиляции \(identifier) (>\(Int(timeoutSeconds))с), продолжаем без блокировки")
+            return nil
         }
-        inFlightRuleTasks[identifier] = task
-        let result = await task.value
         if inFlightRuleTasks[identifier] == task {
             inFlightRuleTasks.removeValue(forKey: identifier)
         }
-        return result
+        return outcome.list
     }
 
     func loadRuleList(mode: AdBlockMode) async -> WKContentRuleList? {

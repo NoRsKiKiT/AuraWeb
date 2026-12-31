@@ -74,7 +74,7 @@ final class UpdateCheckerService: ObservableObject {
 
     private init() {}
 
-    func checkForUpdates(useTorProxy: Bool = false, silent: Bool = false) async {
+    func checkForUpdates(useTorProxy: Bool = true, silent: Bool = false) async {
         guard state != .checking else { return }
         if useTorProxy && !TorManager.shared.phase.isConnected {
             if !silent {
@@ -82,9 +82,13 @@ final class UpdateCheckerService: ObservableObject {
             }
             return
         }
-        if !useTorProxy && TorManager.shared.shouldBlockClearnetRequests {
+        let torActiveOrWanted = TorManager.shared.shouldBlockClearnetRequests
+            || TorManager.shared.torSessionWanted
+            || TorManager.shared.phase.isConnected
+            || TorManager.shared.phase.isConnecting
+        if !useTorProxy && torActiveOrWanted {
             if !silent {
-                state = .failed(L10n.t("Включён Kill-Switch. Подключите Tor.", "Kill-Switch is active. Connect Tor."))
+                state = .failed(L10n.t("Tor или Kill-Switch активны — прямая проверка заблокирована.", "Tor or Kill-Switch is active — direct check blocked."))
             }
             return
         }

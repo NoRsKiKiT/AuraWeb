@@ -26,7 +26,22 @@ struct DarkOnionApp: App {
     @StateObject private var wpTheme = WallpaperThemeEngine.shared
     @Environment(\.scenePhase) private var scenePhase
 
+    private static let bootCrashKey = "AuraWeb.BootCrashStreak"
+    private let recoveredFromCrashLoop: Bool
+
     init() {
+        let defaults = UserDefaults.standard
+        let priorStreak = defaults.integer(forKey: Self.bootCrashKey)
+        defaults.set(priorStreak + 1, forKey: Self.bootCrashKey)
+        // Flush immediately so a SIGABRT during _firstCommitBlock (e.g. 0.2s after launch) persists the streak
+        defaults.synchronize()
+
+        let recovered = (priorStreak >= 2)
+        self.recoveredFromCrashLoop = recovered
+        if recovered {
+            TorManager.shared.recoverCorruptStateForSafeBoot()
+            BrowserStore.shared.recoverToSafeStartTab()
+        }
         configureAudioSession(allowAirPlay: !(AppSettings.shared.blockAirPlayInTor && TorManager.shared.torSessionWanted))
     }
 
@@ -72,15 +87,7 @@ struct DarkOnionApp: App {
                 configureAudioSession(allowAirPlay: !(block && tor.torSessionWanted))
             }
             .task {
-                let crashKey = "AuraWeb.BootCrashStreak"
-                let defaults = UserDefaults.standard
-                let priorStreak = defaults.integer(forKey: crashKey)
-                defaults.set(priorStreak + 1, forKey: crashKey)
-
-                let recoveredFromCrashLoop = (priorStreak >= 2)
                 if recoveredFromCrashLoop {
-                    tor.recoverCorruptStateForSafeBoot()
-                    browser.recoverToSafeStartTab()
                     browser.showToast(
                         L10n.t("Восстановление после сбоя (защита активна)", "Recovered safely (protection active)"),
                         symbol: "checkmark.shield.fill",
@@ -88,7 +95,7 @@ struct DarkOnionApp: App {
                     )
                 }
 
-                // Pre-compile all Aura Block rule lists once on launch (deduplicated against WebViewContainer)
+                // Pre-compile all Aura Block rule lists once on launch (deduplicated & timeout-guarded)
                 _ = await ContentBlockerService.shared.loadRuleList(mode: .standard)
                 _ = await ContentBlockerService.shared.loadRuleList(mode: .premium)
                 _ = await ContentBlockerService.shared.loadMinerRuleList()
@@ -118,7 +125,7 @@ struct DarkOnionApp: App {
                 // Clear crash-loop streak after surviving 4s stably
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 4_000_000_000)
-                    UserDefaults.standard.set(0, forKey: crashKey)
+                    UserDefaults.standard.set(0, forKey: Self.bootCrashKey)
                 }
             }
             .onOpenURL { url in

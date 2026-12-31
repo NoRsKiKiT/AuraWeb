@@ -200,7 +200,7 @@ final class AppSettings: ObservableObject {
             "vaultName": "porno",
             "vaultFaceIDEnabled": true,
             "vaultAutoLockTimeout": AutoLockTimeout.immediate.rawValue,
-            "vaultPersistCookies": true,
+            "vaultPersistCookies": false,
             "vaultViewStyle": VaultViewStyle.grid.rawValue,
             "vaultBlurPreviews": false,
             "appSwitcherPrivacyBlur": true,
@@ -264,7 +264,7 @@ final class AppSettings: ObservableObject {
             "reducedMotionOverride": false,
             "showTorReportCard": false,
             "videoHUDEnabled": true,
-            "updateCheckViaTor": false,
+            "updateCheckViaTor": true,
             "totalBlockedTrackers": 0,
             "totalBlockedRedirects": 0
         ])

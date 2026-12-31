@@ -283,7 +283,10 @@ struct SettingsView: View {
                     guard let last = checker.lastCheckedAt else { return true }
                     return Date().timeIntervalSince(last) > 300
                 }()
-                if shouldCheck && checker.state != .checking {
+                let allowSilentCheck = settings.updateCheckViaTor
+                    ? tor.hasLiveProxy
+                    : (!tor.shouldBlockClearnetRequests && !tor.torSessionWanted && !tor.phase.isConnected && !tor.phase.isConnecting)
+                if shouldCheck && checker.state != .checking && allowSilentCheck {
                     await checker.checkForUpdates(useTorProxy: settings.updateCheckViaTor, silent: true)
                 }
             }

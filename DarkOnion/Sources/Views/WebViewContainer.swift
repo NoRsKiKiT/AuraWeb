@@ -24,10 +24,23 @@ struct WebViewContainer: UIViewRepresentable {
         SafeCrossHostRedirectDelegate.isSafeFetchTarget(url, activeHost: activeHost)
     }
 
+    private static var lockdownModeDisabledByOSException = false
+
+    @MainActor
+    static func applyLockdownModeSafely(to preferences: WKWebpagePreferences, enabled: Bool) {
+        guard !lockdownModeDisabledByOSException else { return }
+        if let err = DarkOnionSafeSetLockdownMode(preferences, enabled) {
+            lockdownModeDisabledByOSException = true
+            TorManager.shared.appendLog("WebKit setLockdownModeEnabled: NSException (\(err)) — защита Tor активна через JS/RuleList/Kill-Switch")
+        }
+    }
+
     func makeUIView(context: Context) -> WKWebView {
         let (webView, pendingRules) = buildWebView(coordinator: context.coordinator)
         let initPref = settings.preference(for: url.host)
         context.coordinator.currentTabID = tab.id
+        context.coordinator.lastProxyGeneration = proxyGeneration
+        context.coordinator.lastSocksPort = tor.socksPort
         context.coordinator.lastDesktopState = initPref.desktopMode ?? tab.desktopMode
         context.coordinator.lastMobileAdaptState = !(initPref.desktopMode ?? tab.desktopMode)
         context.coordinator.attachHandlers(to: webView)
@@ -38,6 +51,7 @@ struct WebViewContainer: UIViewRepresentable {
                 wv.configuration.defaultWebpagePreferences.allowsContentJavaScript = false
                 wv.loadFileURL(targetURL, allowingReadAccessTo: targetURL)
             } else {
+                guard !context.coordinator.parent.tor.shouldBlockClearnetRequests else { return }
                 wv.load(URLRequest(url: targetURL))
             }
         }
@@ -48,9 +62,14 @@ struct WebViewContainer: UIViewRepresentable {
             let expectedTabID = tab.id
             Task { @MainActor [weak webView, weak ucc] in
                 guard let webView, let ucc else { return }
-                for loader in pendingRules {
-                    if let list = await loader() {
-                        ucc.add(list)
+                await withTaskGroup(of: WKContentRuleList?.self) { group in
+                    for loader in pendingRules {
+                        group.addTask { await loader() }
+                    }
+                    for await list in group {
+                        if let list {
+                            ucc.add(list)
+                        }
                     }
                 }
                 if webView.navigationDelegate != nil && context.coordinator.currentTabID == expectedTabID {
@@ -71,6 +90,17 @@ struct WebViewContainer: UIViewRepresentable {
                         webView.configuration.defaultWebpagePreferences.allowsContentJavaScript = false
                         webView.loadFileURL(url, allowingReadAccessTo: url)
                     }
+                } else if !tor.shouldBlockClearnetRequests {
+                    webView.load(URLRequest(url: url))
+                }
+            }
+        }
+        if tor.hasLiveProxy && (context.coordinator.lastProxyGeneration != proxyGeneration || context.coordinator.lastSocksPort != tor.socksPort) {
+            context.coordinator.lastProxyGeneration = proxyGeneration
+            context.coordinator.lastSocksPort = tor.socksPort
+            if !url.isFileURL && !tor.shouldBlockClearnetRequests {
+                if webView.url != nil {
+                    webView.reload()
                 } else {
                     webView.load(URLRequest(url: url))
                 }
@@ -155,7 +185,6 @@ struct WebViewContainer: UIViewRepresentable {
         let pagePrefs = WKWebpagePreferences()
         pagePrefs.allowsContentJavaScript = allowJS
         pagePrefs.preferredContentMode = desktop ? .desktop : .mobile
-        pagePrefs.isLockdownModeEnabled = settings.effectiveLockdownMode(for: url.host, usingTor: torProtected)
         config.upgradeKnownHostsToHTTPS = true
         config.defaultWebpagePreferences = pagePrefs
         config.preferences.isFraudulentWebsiteWarningEnabled = true
@@ -307,6 +336,8 @@ struct WebViewContainer: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var parent: WebViewContainer
         var currentTabID: UUID?
+        var lastProxyGeneration: UUID?
+        var lastSocksPort: UInt16 = 0
         var lastDesktopState = false
         var lastMobileAdaptState = true
         private var progressObs: NSKeyValueObservation?
@@ -1158,7 +1189,10 @@ struct WebViewContainer: UIViewRepresentable {
                 || (targetHost?.lowercased().hasSuffix(".onion") == true)
             preferences.preferredContentMode = desktop ? .desktop : .mobile
             preferences.allowsContentJavaScript = (targetScheme != "file") && (parent.settings.securityLevel != .paranoid) && pref.allowJavaScript
-            preferences.isLockdownModeEnabled = parent.settings.effectiveLockdownMode(for: targetHost, usingTor: torProtected)
+            WebViewContainer.applyLockdownModeSafely(
+                to: preferences,
+                enabled: parent.settings.effectiveLockdownMode(for: targetHost, usingTor: torProtected)
+            )
             self.webView(webView, decidePolicyFor: navigationAction) { policy in
                 decisionHandler(policy, preferences)
             }
