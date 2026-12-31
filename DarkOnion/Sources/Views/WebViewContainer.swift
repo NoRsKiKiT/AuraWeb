@@ -25,13 +25,24 @@ struct WebViewContainer: UIViewRepresentable {
     }
 
     private static var lockdownModeDisabledByOSException = false
+    private static var lockdownModeProbeCompleted = false
 
     @MainActor
     static func applyLockdownModeSafely(to preferences: WKWebpagePreferences, enabled: Bool) {
         guard !lockdownModeDisabledByOSException else { return }
+        if !lockdownModeProbeCompleted {
+            lockdownModeProbeCompleted = true
+            let probe = WKWebpagePreferences()
+            if let probeErr = DarkOnionSafeSetLockdownMode(probe, true) {
+                lockdownModeDisabledByOSException = true
+                TorManager.shared.appendLog("LockdownMode NSException (\(probeErr)) — защита Tor активна через JS/RuleList/Kill-Switch")
+                return
+            }
+            TorManager.shared.appendLog("LockdownMode probe OK")
+        }
         if let err = DarkOnionSafeSetLockdownMode(preferences, enabled) {
             lockdownModeDisabledByOSException = true
-            TorManager.shared.appendLog("WebKit setLockdownModeEnabled: NSException (\(err)) — защита Tor активна через JS/RuleList/Kill-Switch")
+            TorManager.shared.appendLog("LockdownMode NSException (\(err)) — защита Tor активна через JS/RuleList/Kill-Switch")
         }
     }
 
@@ -39,7 +50,7 @@ struct WebViewContainer: UIViewRepresentable {
         let (webView, pendingRules) = buildWebView(coordinator: context.coordinator)
         let initPref = settings.preference(for: url.host)
         context.coordinator.currentTabID = tab.id
-        context.coordinator.lastProxyGeneration = proxyGeneration
+        context.coordinator.lastCircuitResetEpoch = tor.circuitResetEpoch
         context.coordinator.lastSocksPort = tor.socksPort
         context.coordinator.lastDesktopState = initPref.desktopMode ?? tab.desktopMode
         context.coordinator.lastMobileAdaptState = !(initPref.desktopMode ?? tab.desktopMode)
@@ -51,7 +62,12 @@ struct WebViewContainer: UIViewRepresentable {
                 wv.configuration.defaultWebpagePreferences.allowsContentJavaScript = false
                 wv.loadFileURL(targetURL, allowingReadAccessTo: targetURL)
             } else {
-                guard !context.coordinator.parent.tor.shouldBlockClearnetRequests else { return }
+                let blocked = context.coordinator.parent.tor.shouldBlockClearnetRequests
+                guard !blocked else {
+                    TorManager.shared.appendLog("WKWebView loadTarget skipped (kill-switch)")
+                    return
+                }
+                TorManager.shared.appendLog("WKWebView loadTarget issued (port=\(context.coordinator.parent.tor.socksPort))")
                 wv.load(URLRequest(url: targetURL))
             }
         }
@@ -60,8 +76,11 @@ struct WebViewContainer: UIViewRepresentable {
         } else {
             let ucc = webView.configuration.userContentController
             let expectedTabID = tab.id
+            let totalRules = pendingRules.count
+            let startAt = CFAbsoluteTimeGetCurrent()
             Task { @MainActor [weak webView, weak ucc] in
                 guard let webView, let ucc else { return }
+                var attached = 0
                 await withTaskGroup(of: WKContentRuleList?.self) { group in
                     for loader in pendingRules {
                         group.addTask { await loader() }
@@ -69,9 +88,12 @@ struct WebViewContainer: UIViewRepresentable {
                     for await list in group {
                         if let list {
                             ucc.add(list)
+                            attached += 1
                         }
                     }
                 }
+                let elapsedMs = Int(((CFAbsoluteTimeGetCurrent() - startAt) * 1000.0).rounded())
+                TorManager.shared.appendLog("pendingRules done (attached=\(attached)/\(totalRules), \(elapsedMs)ms)")
                 if webView.navigationDelegate != nil && context.coordinator.currentTabID == expectedTabID {
                     loadTarget(webView)
                 }
@@ -95,10 +117,11 @@ struct WebViewContainer: UIViewRepresentable {
                 }
             }
         }
-        if tor.hasLiveProxy && (context.coordinator.lastProxyGeneration != proxyGeneration || context.coordinator.lastSocksPort != tor.socksPort) {
-            context.coordinator.lastProxyGeneration = proxyGeneration
+        if tor.hasLiveProxy && (context.coordinator.lastCircuitResetEpoch != tor.circuitResetEpoch || context.coordinator.lastSocksPort != tor.socksPort) {
+            context.coordinator.lastCircuitResetEpoch = tor.circuitResetEpoch
             context.coordinator.lastSocksPort = tor.socksPort
             if !url.isFileURL && !tor.shouldBlockClearnetRequests {
+                TorManager.shared.appendLog("WKWebView reload (port=\(tor.socksPort), epoch=\(tor.circuitResetEpoch))")
                 if webView.url != nil {
                     webView.reload()
                 } else {
@@ -163,6 +186,10 @@ struct WebViewContainer: UIViewRepresentable {
             }
         }
         config.websiteDataStore = dataStore
+        let proxyLabel: String = tor.hasLiveProxy
+            ? "\(tor.socksPort)"
+            : (proxyCfg != nil ? "9(fail-closed)" : "none")
+        TorManager.shared.appendLog("WKWebView proxyPort=\(proxyLabel) nonPersistent=\(!dataStore.isPersistent) blockClearnet=\(tor.shouldBlockClearnetRequests)")
 
         let torProtected = tor.torSessionWanted
             || tor.phase.isConnected
@@ -336,7 +363,7 @@ struct WebViewContainer: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var parent: WebViewContainer
         var currentTabID: UUID?
-        var lastProxyGeneration: UUID?
+        var lastCircuitResetEpoch: Int = 0
         var lastSocksPort: UInt16 = 0
         var lastDesktopState = false
         var lastMobileAdaptState = true
@@ -1199,27 +1226,36 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard let url = navigationAction.request.url else { decisionHandler(.allow); return }
+            guard let url = navigationAction.request.url else {
+                TorManager.shared.appendLog("decidePolicy -> allow (nil-url)")
+                decisionHandler(.allow)
+                return
+            }
             let scheme = url.scheme?.lowercased() ?? ""
             let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
             // Hard block dangerous script schemes and app-internal control scheme from web content
             if ["javascript", "vbscript", "darkonion"].contains(scheme) {
+                TorManager.shared.appendLog("decidePolicy -> cancel (blocked-scheme:\(scheme))")
                 decisionHandler(.cancel)
                 return
             }
             // Block top-level data:/blob: navigations (phishing / HTML-SVG XSS vector)
             if (scheme == "data" || scheme == "blob") && isMainFrame {
+                TorManager.shared.appendLog("decidePolicy -> cancel (top-level-\(scheme))")
                 decisionHandler(.cancel)
                 return
             }
             // Restrict file: URLs strictly to app's OfflineArchive and Downloads directories
             if scheme == "file" {
-                decisionHandler(WebViewContainer.isAllowedLocalFileURL(url) ? .allow : .cancel)
+                let ok = WebViewContainer.isAllowedLocalFileURL(url)
+                TorManager.shared.appendLog("decidePolicy -> \(ok ? "allow" : "cancel") (file)")
+                decisionHandler(ok ? .allow : .cancel)
                 return
             }
             if ["http", "https", "about", "blob", "data"].contains(scheme) {
                 // Defense-in-depth fail-closed Kill-Switch enforcement
                 if (scheme == "http" || scheme == "https"), parent.tor.shouldBlockClearnetRequests {
+                    TorManager.shared.appendLog("decidePolicy -> cancel (kill-switch)")
                     decisionHandler(.cancel)
                     return
                 }
@@ -1236,6 +1272,7 @@ struct WebViewContainer: UIViewRepresentable {
                     comps.scheme = "https"
                     if let upgraded = comps.url {
                         upgradedHTTPURLs.insert(url.absoluteString)
+                        TorManager.shared.appendLog("decidePolicy -> cancel (https-upgrade)")
                         decisionHandler(.cancel)
                         webView.load(URLRequest(url: upgraded))
                         return
@@ -1250,14 +1287,19 @@ struct WebViewContainer: UIViewRepresentable {
                         self.parent.store.shieldPulseSeq += 1
                         Haptics.soft()
                     }
+                    TorManager.shared.appendLog("decidePolicy -> cancel (adblock)")
                     decisionHandler(.cancel)
                     return
+                }
+                if isMainFrame {
+                    TorManager.shared.appendLog("decidePolicy -> allow (\(scheme), main)")
                 }
                 decisionHandler(.allow)
                 return
             }
             let pref = parent.settings.preference(for: webView.url?.host)
             if pref.externalAppsPolicy == .deny {
+                TorManager.shared.appendLog("decidePolicy -> cancel (ext-denied)")
                 decisionHandler(.cancel)
                 return
             }
@@ -1265,6 +1307,7 @@ struct WebViewContainer: UIViewRepresentable {
             if !scheme.isEmpty {
                 Task { @MainActor in self.parent.store.pendingExternalURL = url }
             }
+            TorManager.shared.appendLog("decidePolicy -> cancel (ext-prompt)")
             decisionHandler(.cancel)
         }
 
@@ -1273,10 +1316,17 @@ struct WebViewContainer: UIViewRepresentable {
                 isLoadingErrorPage = false
                 return
             }
+            TorManager.shared.appendLog("didStartProvisional (port=\(parent.tor.socksPort))")
             errorPageNonce = nil
             errorPageFailingURL = nil
             if parent.store.showScrollEdgeButton { parent.store.showScrollEdgeButton = false }
             if parent.store.isNearPageBottom { parent.store.isNearPageBottom = false }
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            if !isLoadingErrorPage {
+                TorManager.shared.appendLog("didCommit")
+            }
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
@@ -1284,6 +1334,7 @@ struct WebViewContainer: UIViewRepresentable {
                let scheme = respURL.scheme?.lowercased(),
                scheme == "http" || scheme == "https" {
                 if parent.tor.shouldBlockClearnetRequests {
+                    TorManager.shared.appendLog("decideResponse -> cancel (kill-switch)")
                     decisionHandler(.cancel)
                     return
                 }
@@ -1325,6 +1376,7 @@ struct WebViewContainer: UIViewRepresentable {
                     self.parent.store.activePageHasOnlySecureContent = true
                     return
                 }
+                TorManager.shared.appendLog("didFinish (\(finishedScheme), secure=\(webView.hasOnlySecureContent))")
                 self.parent.store.activePageHasOnlySecureContent = webView.hasOnlySecureContent && finishedScheme == "https"
                 if let urlStr = webView.url?.absoluteString {
                     self.retriedOnionURLs.remove(urlStr)
@@ -1373,11 +1425,22 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            let nsErr = error as NSError
+            TorManager.shared.appendLog("didFailProvisional (domain=\(nsErr.domain), code=\(nsErr.code))")
             renderErrorPage(in: webView, error: error)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            let nsErr = error as NSError
+            TorManager.shared.appendLog("didFail (domain=\(nsErr.domain), code=\(nsErr.code))")
             renderErrorPage(in: webView, error: error)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            TorManager.shared.appendLog("webContentProcessDidTerminate")
+            if !parent.tor.shouldBlockClearnetRequests, !parent.url.isFileURL {
+                webView.reload()
+            }
         }
 
         private func renderErrorPage(in webView: WKWebView, error: Error) {

@@ -1105,6 +1105,17 @@ private final class SecureContainerView: UIView {
         scheduleAttachIfReady()
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        if let target = currentHostParent, target !== self {
+            let desired = secureField.bounds.width > 0 ? secureField.bounds : bounds
+            if target.frame != desired {
+                target.frame = desired
+            }
+        }
+    }
+
     func scheduleAttachIfReady() {
         guard !pendingAttachScheduled else { return }
         pendingAttachScheduled = true
@@ -1126,6 +1137,10 @@ private final class SecureContainerView: UIView {
         if target !== self {
             target.isUserInteractionEnabled = true
             target.backgroundColor = .clear
+            let desired = secureField.bounds.width > 0 ? secureField.bounds : bounds
+            if desired.width > 0 && desired.height > 0 && target.frame != desired {
+                target.frame = desired
+            }
         }
 
         if hostedView.superview !== target || currentHostParent !== target {

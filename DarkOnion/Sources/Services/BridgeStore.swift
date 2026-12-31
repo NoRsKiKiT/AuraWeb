@@ -469,9 +469,9 @@ final class BridgeStore: ObservableObject {
 
     func updateFromNetwork(customURLString: String? = nil, silent: Bool = false) async {
         guard !isUpdating else { return }
-        if TorManager.shared.shouldBlockClearnetRequests && !TorManager.shared.hasLiveProxy {
+        if (TorManager.shared.shouldBlockClearnetRequests || AppSettings.shared.failClosedKillSwitch) && !TorManager.shared.hasLiveProxy {
             if !silent {
-                lastStatusMessage = "Включён Kill-Switch — обновление мостов отложено до подключения Tor."
+                lastStatusMessage = "Включён Kill-Switch — обновление мостов выполнится через Tor после подключения."
                 Haptics.warning()
             }
             return

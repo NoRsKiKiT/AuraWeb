@@ -22,6 +22,7 @@ final class TorManager: ObservableObject {
     @Published private(set) var socksHost: String = "127.0.0.1"
     @Published private(set) var socksPort: UInt16 = 0
     @Published private(set) var proxyGeneration: UUID = UUID()
+    @Published private(set) var circuitResetEpoch: Int = 0
     @Published private(set) var activeTransportLabel: String = "Ожидание"
     @Published private(set) var currentLatencyMs: Int = 0
     @Published private(set) var latencySamples: [Double] = [48, 52, 46, 54, 42, 45, 41]
@@ -167,10 +168,14 @@ final class TorManager: ObservableObject {
             }
             return cfg
         case .auto, .vpnDirect, .bridges, .snowflake:
-            guard phase.isConnected, socksPort > 0 else {
+            guard phase.isConnected, socksPort > 0, socksPort != 9, let nwPort = NWEndpoint.Port(rawValue: socksPort) else {
                 return protectSession ? Self.failClosedProxyConfiguration : nil
             }
-            return ProxyConfiguration(socksv5Proxy: NWEndpoint.hostPort(host: Self.makeNWHost(socksHost), port: NWEndpoint.Port(integerLiteral: socksPort)))
+            let cleanHost = socksHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let nwHost: NWEndpoint.Host = (cleanHost.isEmpty || cleanHost == "127.0.0.1" || cleanHost == "localhost")
+                ? .ipv4(.loopback)
+                : Self.makeNWHost(cleanHost)
+            return ProxyConfiguration(socksv5Proxy: NWEndpoint.hostPort(host: nwHost, port: nwPort))
         }
     }
 
@@ -179,7 +184,7 @@ final class TorManager: ObservableObject {
         if settings.torMode == .customSocks5 {
             return phase.isConnected && settings.parsedCustomSocksPort != nil && !settings.customSocksHost.trimmingCharacters(in: .whitespaces).isEmpty
         }
-        return phase.isConnected && socksPort > 0
+        return phase.isConnected && socksPort > 0 && socksPort != 9
     }
 
     var shouldBlockClearnetRequests: Bool {
@@ -245,8 +250,8 @@ final class TorManager: ObservableObject {
                         self.appendLog("Смена VPN (\(prevKey) → \(newKey)) — пересборка маршрута Tor")
                         self.connect(resetFailover: true)
                     } else {
-                        self.appendLog("Смена сети (\(prevKey) → \(newKey)) — обновление proxyConfiguration")
-                        self.proxyGeneration = UUID()
+                        // Keep live WKWebView & pooled connections intact while Tor stays on the same socksPort.
+                        self.appendLog("Смена сети (\(prevKey) → \(newKey)) — Tor активен на :\(self.socksPort), WKWebView сохранён")
                         Task { await self.verifyTorExit(autoRotateIfDead: true) }
                     }
                 }
@@ -504,7 +509,7 @@ final class TorManager: ObservableObject {
             syncLiveActivity()
             if let ping = await BridgeStore.measureTCPLatency(host: socksHost, port: port, timeout: 3.0) {
                 guard connectAttemptID == attemptID, !Task.isCancelled else { return }
-                recordLatency(ping); phase = .connected; connectedSince = Date(); proxyGeneration = UUID()
+                recordLatency(ping); phase = .connected; connectedSince = Date(); proxyGeneration = UUID(); circuitResetEpoch += 1
                 appendLog("Подключено к SOCKS5 \(socksHost):\(port) (\(ping) мс)")
                 syncLiveActivity(); Haptics.success()
             } else {
@@ -624,15 +629,16 @@ final class TorManager: ObservableObject {
         options.setObject((!ipSupport.hasIPv4 && ipSupport.hasIPv6) ? "1" : "0", forKey: "ClientPreferIPv6ORPort" as NSString)
         options.setObject("1", forKey: "UseEntryGuards" as NSString)
         options.setObject("3", forKey: "NumEntryGuards" as NSString)
-        // Disable aggressive CBT learning so 6-hop .onion v3 rendezvous circuits are not aborted early
-        options.setObject("0", forKey: "LearnCircuitBuildTimeout" as NSString)
-        options.setObject("60", forKey: "CircuitBuildTimeout" as NSString)
+        // Adaptive circuit timeouts with OptimisticData cut page-load RTT across bridges and .onion v3
+        options.setObject("1", forKey: "LearnCircuitBuildTimeout" as NSString)
+        options.setObject("30", forKey: "CircuitBuildTimeout" as NSString)
+        options.setObject("1", forKey: "OptimisticData" as NSString)
         options.setObject("45", forKey: "CircuitStreamTimeout" as NSString)
-        options.setObject("48", forKey: "MaxClientCircuitsPending" as NSString)
+        options.setObject("64", forKey: "MaxClientCircuitsPending" as NSString)
         options.setObject("1", forKey: "ExcludeSingleHopRelays" as NSString)
         options.setObject("1", forKey: "EnforceDistinctSubnets" as NSString)
-        options.setObject("30", forKey: "KeepalivePeriod" as NSString)
-        options.setObject("120", forKey: "SocksTimeout" as NSString)
+        options.setObject("25", forKey: "KeepalivePeriod" as NSString)
+        options.setObject("90", forKey: "SocksTimeout" as NSString)
         options.setObject("auto", forKey: "ConnectionPadding" as NSString)
         options.setObject("900", forKey: "MaxCircuitDirtiness" as NSString)
 
@@ -800,10 +806,11 @@ final class TorManager: ObservableObject {
             let forceWT = forceWebTunnelFallback
             let forceO4 = forceObfs4Fallback
             let lteNoVPN = (currentNetworkKind == .cellular && !isExternalVPNActive)
-            let useWebTunnelFirst = !forceO4 && (forceWT || lteNoVPN)
+            let useWebTunnelFirst = !forceO4 && (forceWT || lteNoVPN || isExternalVPNActive)
             let preferObfs4 = forceO4 ? true : (useWebTunnelFirst ? false : AppSettings.shared.preferObfs4OverWebTunnel)
-            // LTE without VPN: WebTunnel first (then Snowflake -> obfs4 via watchdog).
-            // Wi-Fi / VPN fallback: WebTunnel + working obfs4 mix -> WebTunnel -> Snowflake.
+            // LTE without VPN: WebTunnel -> Snowflake -> obfs4.
+            // Active VPN fallback: Direct (9s) -> WebTunnel -> Snowflake.
+            // Wi-Fi without VPN: WebTunnel + working obfs4 mix -> WebTunnel -> Snowflake.
             let prioritized = selected.sorted { a, b in
                 let rank: (TorBridge) -> Int = { x in
                     let isIPv4 = !x.testHost.contains(":") && x.testHost.contains(".")
@@ -943,6 +950,8 @@ final class TorManager: ObservableObject {
         let waitSeconds: Int
         if lteNoVPN {
             waitSeconds = forceSnowflakeMode ? 18 : (failoverAttempts == 0 ? 12 : 16)
+        } else if isExternalVPNActive {
+            waitSeconds = 12
         } else {
             waitSeconds = 14
         }
@@ -997,8 +1006,9 @@ final class TorManager: ObservableObject {
                     return
                 }
 
-                // Wi-Fi / VPN fallback order: WebTunnel/working obfs4 -> WebTunnel -> Snowflake (then stop cleanly)
-                if self.failoverAttempts == 0 && !self.forceWebTunnelFallback {
+                // Active VPN fallback: Direct (9s) -> WebTunnel (12s) -> Snowflake (skip redundant 2nd WebTunnel round).
+                // Wi-Fi without VPN: WebTunnel + working obfs4 -> WebTunnel -> Snowflake.
+                if self.failoverAttempts == 0 && !self.forceWebTunnelFallback && !self.isExternalVPNActive {
                     self.forceWebTunnelFallback = true
                     self.forceObfs4Fallback = false
                     let next = BridgeStore.shared.pickFailoverBridges(
@@ -1818,8 +1828,11 @@ final class TorManager: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if ok {
-                    Haptics.success(); self.proxyGeneration = UUID()
-                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    Haptics.success()
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    guard self.phase.isConnected else { completion?(false); return }
+                    self.proxyGeneration = UUID()
+                    self.circuitResetEpoch += 1
                     self.circuitCountryRetried = false
                     self.refreshCircuits(); await self.measureLocalTorRTT()
                     self.syncLiveActivity()
@@ -1964,7 +1977,7 @@ final class TorManager: ObservableObject {
 
     func appendLog(_ line: String) {
         logs.append("[\(Self.logTimeFormatter.string(from: Date()))] \(line)")
-        if logs.count > 80 { logs.removeFirst(logs.count - 80) }
+        if logs.count > 160 { logs.removeFirst(logs.count - 160) }
     }
 
     private static func makeNWHost(_ raw: String) -> NWEndpoint.Host {
