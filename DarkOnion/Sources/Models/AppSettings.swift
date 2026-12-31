@@ -280,20 +280,21 @@ final class AppSettings: ObservableObject {
         liveActivityEnabled = defaults.bool(forKey: "liveActivityEnabled")
         exitCountryCode = defaults.string(forKey: "exitCountryCode") ?? ""
         excludeCountries = defaults.string(forKey: "excludeCountries") ?? ""
-        func loadEncryptedString(_ key: String, fallback: String) -> String {
+        let store = defaults
+        func loadEncryptedString(_ key: String, fallback: String, in store: UserDefaults) -> String {
             if let enc = SecureCryptoBox.loadEncrypted(String.self, forKey: key) {
                 return enc
             }
-            if let legacy = defaults.string(forKey: key) {
+            if let legacy = store.string(forKey: key) {
                 SecureCryptoBox.saveEncrypted(legacy, forKey: key)
-                defaults.removeObject(forKey: key)
+                store.removeObject(forKey: key)
                 return legacy
             }
             return fallback
         }
-        customSocksHost = loadEncryptedString("customSocksHost", fallback: "127.0.0.1")
-        customSocksPort = loadEncryptedString("customSocksPort", fallback: "9050")
-        customSocksUsername = loadEncryptedString("customSocksUsername", fallback: "")
+        customSocksHost = loadEncryptedString("customSocksHost", fallback: "127.0.0.1", in: store)
+        customSocksPort = loadEncryptedString("customSocksPort", fallback: "9050", in: store)
+        customSocksUsername = loadEncryptedString("customSocksUsername", fallback: "", in: store)
         let legacySocksPass = defaults.string(forKey: "customSocksPassword") ?? ""
         let storedSocksPass = KeychainVault.loadString(account: "customSocksPassword")
         if storedSocksPass.isEmpty && !legacySocksPass.isEmpty {
@@ -304,7 +305,7 @@ final class AppSettings: ObservableObject {
         }
         defaults.removeObject(forKey: "customSocksPassword")
         offerSavePasswords = defaults.bool(forKey: "offerSavePasswords")
-        bridgeFeedURL = loadEncryptedString("bridgeFeedURL", fallback: "")
+        bridgeFeedURL = loadEncryptedString("bridgeFeedURL", fallback: "", in: store)
         autoUpdateBridges = defaults.bool(forKey: "autoUpdateBridges")
         preferObfs4OverWebTunnel = defaults.bool(forKey: "preferObfs4OverWebTunnel")
 
