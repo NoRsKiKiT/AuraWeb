@@ -772,12 +772,13 @@ final class TorManager: ObservableObject {
 
         if useBridges {
             let selected = BridgeStore.deduplicatedByFingerprint(BridgeStore.shared.selectedBridges(for: currentNetworkKind))
-            let preferObfs4 = forceWebTunnelFallback ? false : AppSettings.shared.preferObfs4OverWebTunnel
+            let forceWT = forceWebTunnelFallback
+            let preferObfs4 = forceWT ? false : AppSettings.shared.preferObfs4OverWebTunnel
             // Prioritize online/fastest + custom + WebTunnel when forced on failover (or obfs4 when preferred), capped to 6 distinct servers.
             let prioritized = selected.sorted { a, b in
                 let rank: (TorBridge) -> Int = { x in
                     let isIPv4 = !x.testHost.contains(":") && x.testHost.contains(".")
-                    if forceWebTunnelFallback {
+                    if forceWT {
                         if x.transport == .webtunnel && x.lastStatus == .online { return 0 }
                         if x.transport == .webtunnel { return 1 }
                         if x.isCustom { return 2 }
