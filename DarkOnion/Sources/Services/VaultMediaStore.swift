@@ -151,7 +151,8 @@ final class VaultMediaStore: ObservableObject {
     private let legacyPresetTags: Set<String> = ["Любимое", "Коллекция", "Важное"]
 
     let directory: URL = {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
         let dir = support.appendingPathComponent("AuraVaultMedia", isDirectory: true)
         FileProtectionHelper.hardenDirectory(dir, excludeFromBackup: true, protection: .complete)
         return dir

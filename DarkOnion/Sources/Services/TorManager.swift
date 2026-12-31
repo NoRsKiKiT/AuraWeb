@@ -134,7 +134,7 @@ final class TorManager: ObservableObject {
     /// Dead loopback SOCKS5 port (RFC 863 discard port 9) used to fail closed before Tor is ready or after a crash.
     static let failClosedProxyConfiguration: ProxyConfiguration = {
         let endpoint = NWEndpoint.hostPort(
-            host: .ipv4(IPv4Address("127.0.0.1")!),
+            host: .ipv4(.loopback),
             port: NWEndpoint.Port(integerLiteral: 9)
         )
         return ProxyConfiguration(socksv5Proxy: endpoint)
@@ -206,7 +206,7 @@ final class TorManager: ObservableObject {
             let kind: NetworkKind = path.usesInterfaceType(.wifi) ? .wifi : (path.usesInterfaceType(.cellular) ? .cellular : .other)
             let pathVPN: String? = path.usesInterfaceType(.other)
                 ? path.availableInterfaces.first(where: {
-                    $0.type == .other && Self.isVPNInterfaceName($0.name) && $0.name != "utun0" && $0.name != "ipsec0"
+                    $0.type == .other && Self.isVPNInterfaceName($0.name) && !Self.isSystemReservedTunnel($0.name)
                 })?.name
                 : nil
             Task { @MainActor in
@@ -244,7 +244,7 @@ final class TorManager: ObservableObject {
         var ptr: UnsafeMutablePointer<ifaddrs>? = first
         while let current = ptr {
             let name = String(cString: current.pointee.ifa_name).lowercased()
-            let isInternal = name.hasPrefix("awdl") || name.hasPrefix("llw") || name == "utun0" || name == "ipsec0"
+            let isInternal = name.hasPrefix("awdl") || name.hasPrefix("llw") || isSystemReservedTunnel(name)
             let flags = Int32(current.pointee.ifa_flags)
             let isUp = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0 && (flags & IFF_LOOPBACK) == 0
             if isUp, !isInternal, let addr = current.pointee.ifa_addr {
@@ -268,11 +268,14 @@ final class TorManager: ObservableObject {
         return (hasV4, hasV6)
     }
 
-    private nonisolated static func isVPNInterfaceName(_ name: String) -> Bool {
+    private nonisolated static func isSystemReservedTunnel(_ name: String) -> Bool {
         let lower = name.lowercased()
-        return lower.hasPrefix("utun")
-            || lower.hasPrefix("ipsec")
-            || lower.hasPrefix("ppp")
+        return lower == "utun0" || lower == "ipsec0"
+    }
+
+    private nonisolated static func isExplicitThirdPartyVPNName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower.hasPrefix("ppp")
             || lower.hasPrefix("wg")
             || lower.hasPrefix("awg")
             || lower.hasPrefix("tun")
@@ -283,23 +286,35 @@ final class TorManager: ObservableObject {
             || lower.hasPrefix("zt")
     }
 
-    private nonisolated static func isRealTunnelAddress(_ ip: String) -> Bool {
+    private nonisolated static func isVPNInterfaceName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower.hasPrefix("utun")
+            || lower.hasPrefix("ipsec")
+            || isExplicitThirdPartyVPNName(lower)
+    }
+
+    private nonisolated static func isRealTunnelIPv4(_ ip: String) -> Bool {
         if ip.isEmpty { return false }
         // Exclude loopback, link-local, and RFC 7335 cellular CLAT/464XLAT (192.0.0.x)
         if ip.hasPrefix("127.") || ip.hasPrefix("169.254.") || ip.hasPrefix("192.0.0.") || ip.hasPrefix("0.") {
             return false
         }
+        return true
+    }
+
+    private nonisolated static func isRealTunnelIPv6(_ ip: String) -> Bool {
         let lower = ip.lowercased()
-        if lower == "::1" || lower.hasPrefix("fe80:") || lower == "::" {
+        if lower.isEmpty || lower == "::1" || lower == "::" || lower.hasPrefix("fe80:") {
             return false
         }
         return true
     }
 
-    private func collectActiveTunnelInterfaces() -> Set<String> {
-        var result: Set<String> = []
+    private func collectActiveTunnelInterfaces() -> (all: Set<String>, ipv4: Set<String>) {
+        var all: Set<String> = []
+        var ipv4: Set<String> = []
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return result }
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return (all, ipv4) }
         defer { freeifaddrs(ifaddr) }
         var ptr: UnsafeMutablePointer<ifaddrs>? = first
         while let current = ptr {
@@ -312,31 +327,46 @@ final class TorManager: ObservableObject {
                     var hostBuffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
                     if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &hostBuffer, socklen_t(hostBuffer.count), nil, 0, NI_NUMERICHOST) == 0 {
                         let ip = String(cString: hostBuffer)
-                        if Self.isRealTunnelAddress(ip) {
-                            result.insert(name)
+                        if family == UInt8(AF_INET), Self.isRealTunnelIPv4(ip) {
+                            all.insert(name)
+                            ipv4.insert(name)
+                        } else if family == UInt8(AF_INET6), Self.isRealTunnelIPv6(ip) {
+                            all.insert(name)
                         }
                     }
                 }
             }
             ptr = current.pointee.ifa_next
         }
-        return result
+        return (all, ipv4)
+    }
+
+    private nonisolated static func hasNonLoopbackProxy(in dict: [String: Any]) -> Bool {
+        let isNonLoopback: (String?) -> Bool = { host in
+            guard let h = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !h.isEmpty else { return false }
+            return h != "127.0.0.1" && h != "localhost" && h != "::1" && h != "[::1]"
+        }
+        return ((dict["HTTPEnable"] as? Int) == 1 && isNonLoopback(dict["HTTPProxy"] as? String))
+            || ((dict["SOCKSEnable"] as? Int) == 1 && isNonLoopback(dict["SOCKSProxy"] as? String))
     }
 
     func refreshVPNStatus(pathVPNInterface: String? = nil) {
         let activeTunnels = collectActiveTunnelInterfaces()
         let livePath = monitor?.currentPath
-        let resolvedPathVPN = pathVPNInterface ?? livePath?.availableInterfaces.first(where: {
-            $0.type == .other && Self.isVPNInterfaceName($0.name)
-        })?.name
+        let pathUsesOther = (livePath?.usesInterfaceType(.other) == true)
+        let resolvedPathVPN: String? = pathVPNInterface ?? (pathUsesOther
+            ? livePath?.availableInterfaces.first(where: {
+                $0.type == .other && Self.isVPNInterfaceName($0.name) && !Self.isSystemReservedTunnel($0.name)
+            })?.name
+            : nil)
 
         var foundVPN = false
         var matchedName = ""
         var reason = "нет"
 
-        // Layer 1: NWPath actively routes internet traffic over a VPN tunnel interface.
-        // Zero false positives from idle iOS system utun0/IDS/Push/Wi-Fi Calling tunnels!
-        if let iface = resolvedPathVPN, activeTunnels.contains(iface) {
+        // Layer 1: NWPath actively routes traffic over a non-system VPN tunnel interface.
+        // Strictly requires usesInterfaceType(.other) so idle iOS utun/ipsec interfaces never trigger false positives.
+        if let iface = resolvedPathVPN, !Self.isSystemReservedTunnel(iface), activeTunnels.all.contains(iface) {
             foundVPN = true
             matchedName = iface
             reason = "path"
@@ -344,14 +374,19 @@ final class TorManager: ObservableObject {
 
         // Layer 2: Cross-check CFNetworkCopySystemProxySettings()["__SCOPED__"] for Split-Tunnel VPNs
         // (WireGuard, OpenVPN, IKEv2, AmneziaWG, VLESS/Happ/Shadowrocket/v2ray, Tailscale, WARP).
-        // Skip utun0 (iOS internal services) and ipsec0 (carrier Wi-Fi Calling / VoWiFi) unless NWPath confirms them.
+        // Apple system utun1..N/ipsec1..N carry only IPv6 link-local/ULA IDS/Push/VoWiFi routes;
+        // require either an explicit third-party tunnel prefix, an active IPv4 tunnel address, or scoped proxy.
         let proxyDict = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any]
         if !foundVPN, let scoped = proxyDict?["__SCOPED__"] as? [String: Any] {
             for key in scoped.keys.sorted() {
                 let lower = key.lowercased()
-                guard Self.isVPNInterfaceName(lower) else { continue }
-                if lower == "utun0" || lower == "ipsec0" { continue }
-                if activeTunnels.contains(key) {
+                guard Self.isVPNInterfaceName(lower), !Self.isSystemReservedTunnel(lower) else { continue }
+                let entryDict = scoped[key] as? [String: Any]
+                let hasProxy = entryDict.map { Self.hasNonLoopbackProxy(in: $0) } ?? false
+                let isRealSplitTunnel = Self.isExplicitThirdPartyVPNName(lower)
+                    ? activeTunnels.all.contains(key)
+                    : (activeTunnels.ipv4.contains(key) || hasProxy)
+                if isRealSplitTunnel {
                     foundVPN = true
                     matchedName = key
                     reason = "scoped"
@@ -361,17 +396,10 @@ final class TorManager: ObservableObject {
         }
 
         // Layer 3: Non-loopback system HTTP/SOCKS proxy (proxy-mode DPI/VPN apps like Shadowrocket/Happ/Karing).
-        if !foundVPN, let proxyDict {
-            let isNonLoopback: (String?) -> Bool = { host in
-                guard let h = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !h.isEmpty else { return false }
-                return h != "127.0.0.1" && h != "localhost" && h != "::1"
-            }
-            if ((proxyDict["HTTPEnable"] as? Int) == 1 && isNonLoopback(proxyDict["HTTPProxy"] as? String))
-                || ((proxyDict["SOCKSEnable"] as? Int) == 1 && isNonLoopback(proxyDict["SOCKSProxy"] as? String)) {
-                foundVPN = true
-                matchedName = "proxy"
-                reason = "proxy"
-            }
+        if !foundVPN, let proxyDict, Self.hasNonLoopbackProxy(in: proxyDict) {
+            foundVPN = true
+            matchedName = "proxy"
+            reason = "proxy"
         }
 
         if isExternalVPNActive != foundVPN {
@@ -394,6 +422,7 @@ final class TorManager: ObservableObject {
     private var connectAttemptID = UUID()
     private var isControllerAuthenticated = false
     private var forceBridgesFallback = false
+    private var forceWebTunnelFallback = false
     @Published private(set) var isUsingSnowflake = false
     private var forceSnowflakeMode = false
     private var lastBootstrapLogKey = ""
@@ -402,6 +431,7 @@ final class TorManager: ObservableObject {
         torSessionWanted = true
         failoverAttempts = 0
         forceBridgesFallback = true
+        forceWebTunnelFallback = false
         forceSnowflakeMode = true
         lastBootstrapLogKey = ""
         connectTask?.cancel()
@@ -417,6 +447,7 @@ final class TorManager: ObservableObject {
         if resetFailover {
             failoverAttempts = 0
             forceBridgesFallback = false
+            forceWebTunnelFallback = false
             forceSnowflakeMode = false
             lastBootstrapLogKey = ""
             BridgeStore.shared.resetFailoverMemory()
@@ -498,7 +529,7 @@ final class TorManager: ObservableObject {
         lastBootstrapProgressAt = Date()
         isUsingSnowflake = forceSnowflakeMode
 
-        if !forceSnowflakeMode && settings.torMode == .auto && useBridges {
+        if !forceSnowflakeMode && !forceWebTunnelFallback && settings.torMode == .auto && useBridges {
             phase = .connecting(progress: 4, summary: "Подбор быстрых мостов…")
             syncLiveActivity()
             let best = await BridgeStore.shared.quickSelectReachableBridges(limit: 18, pick: 6)
@@ -513,7 +544,10 @@ final class TorManager: ObservableObject {
         Haptics.light()
 
         let fm = FileManager.default
-        let supportDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        guard let supportDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            phase = .error("Недоступна папка данных Tor")
+            syncLiveActivity(); Haptics.error(); return
+        }
         let torDir = activeTorDir ?? supportDir.appendingPathComponent("DarkOnionTor", isDirectory: true)
         let authDir = supportDir.appendingPathComponent("DarkOnionTorAuth", isDirectory: true)
         let ptDir = supportDir.appendingPathComponent("DarkOnionPT", isDirectory: true)
@@ -529,13 +563,16 @@ final class TorManager: ObservableObject {
             return
         }
 
-        // Clean stale controlport / cookie / log files from prior app launches before first boot
+        // Clean stale lock / controlport / cookie / log files from prior app launches before first boot
         let controlPortURL = torDir.appendingPathComponent("controlport")
         let cookieURL = torDir.appendingPathComponent("control_auth_cookie")
         let logFileURL = torDir.appendingPathComponent("tor.log")
+        let lockURL = torDir.appendingPathComponent("lock")
+        try? fm.removeItem(at: lockURL)
         try? fm.removeItem(at: controlPortURL)
         try? fm.removeItem(at: cookieURL)
         try? fm.removeItem(at: logFileURL)
+        fm.createFile(atPath: logFileURL.path, contents: nil, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
 
         let ipSupport = Self.detectIPSupport()
         let config = TorConfiguration()
@@ -735,11 +772,18 @@ final class TorManager: ObservableObject {
 
         if useBridges {
             let selected = BridgeStore.deduplicatedByFingerprint(BridgeStore.shared.selectedBridges(for: currentNetworkKind))
-            let preferObfs4 = AppSettings.shared.preferObfs4OverWebTunnel
-            // Prioritize online/fastest + custom + obfs4 IPv4 (or WebTunnel if preferred), capped to 6 distinct servers
+            let preferObfs4 = forceWebTunnelFallback ? false : AppSettings.shared.preferObfs4OverWebTunnel
+            // Prioritize online/fastest + custom + WebTunnel when forced on failover (or obfs4 when preferred), capped to 6 distinct servers.
             let prioritized = selected.sorted { a, b in
                 let rank: (TorBridge) -> Int = { x in
                     let isIPv4 = !x.testHost.contains(":") && x.testHost.contains(".")
+                    if forceWebTunnelFallback {
+                        if x.transport == .webtunnel && x.lastStatus == .online { return 0 }
+                        if x.transport == .webtunnel { return 1 }
+                        if x.isCustom { return 2 }
+                        if x.transport == .snowflake { return 3 }
+                        return isIPv4 ? 4 : 5
+                    }
                     if x.lastStatus == .online && isIPv4 { return 0 }
                     if x.lastStatus == .online { return 1 }
                     if x.isCustom { return 2 }
@@ -758,9 +802,16 @@ final class TorManager: ObservableObject {
             let primaries = prioritized.filter { $0.isCustom || $0.transport == primaryTrans }
             let secondaries = prioritized.filter { !$0.isCustom && $0.transport == secondaryTrans }
             var mixed: [TorBridge] = []
-            mixed.append(contentsOf: primaries.prefix(secondaries.isEmpty ? 6 : 4))
-            mixed.append(contentsOf: secondaries.prefix(max(0, 6 - mixed.count)))
-            if mixed.count < 6 {
+            if forceWebTunnelFallback {
+                let wtOnly = prioritized.filter { $0.transport == .webtunnel }
+                mixed.append(contentsOf: (wtOnly.isEmpty ? primaries : wtOnly).prefix(6))
+            } else {
+                // On LTE/cellular keep 3 primary + 3 secondary so WebTunnel is immediately ready alongside obfs4
+                let primaryCap = secondaries.isEmpty ? 6 : (currentNetworkKind == .cellular ? 3 : 4)
+                mixed.append(contentsOf: primaries.prefix(primaryCap))
+                mixed.append(contentsOf: secondaries.prefix(max(0, 6 - mixed.count)))
+            }
+            if mixed.count < 6 && !forceWebTunnelFallback {
                 let used = Set(mixed.map(\.id))
                 mixed.append(contentsOf: prioritized.filter { !used.contains($0.id) }.prefix(6 - mixed.count))
             }
@@ -805,8 +856,9 @@ final class TorManager: ObservableObject {
                         bridgeLines.append(line)
                     }
                     if let firstUsable = usable.first {
+                        let wtOnly = usable.allSatisfy { $0.transport == .webtunnel }
                         chosenLabel = usable.count > 1
-                            ? "Мосты (\(usable.count))"
+                            ? (wtOnly ? "WebTunnel (\(usable.count))" : "Мосты (\(usable.count))")
                             : "Мост \(firstUsable.transport.title)"
                         if let ping = firstUsable.latencyMs { recordLatency(ping) }
                     }
@@ -842,8 +894,9 @@ final class TorManager: ObservableObject {
             return
         }
         guard useBridges && settings.autoFailoverBridges else { return }
+        let waitSeconds: Int = (currentNetworkKind == .cellular && failoverAttempts == 0) ? 12 : 16
         failoverWatchdog = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 22_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(waitSeconds) * 1_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.connectAttemptID == attemptID, !self.phase.isConnected else { return }
@@ -854,28 +907,29 @@ final class TorManager: ObservableObject {
                     return
                 }
                 self.syncTorLogFile()
-                if self.failoverAttempts < 2 {
-                    let preferWT = (self.failoverAttempts == 0)
+                if self.failoverAttempts == 0 {
+                    // Attempt #1: strictly override preferObfs4OverWebTunnel and pivot to WebTunnel (essential on LTE!)
+                    self.forceWebTunnelFallback = true
                     let next = BridgeStore.shared.pickFailoverBridges(
                         afterFailed: self.attemptedBridges,
                         network: self.currentNetworkKind,
-                        preferWebTunnel: preferWT
+                        preferWebTunnel: true
                     )
                     if !next.isEmpty {
                         self.failoverAttempts += 1
-                        let hint = preferWT ? "WebTunnel" : "резервные мосты"
-                        self.phase = .connecting(progress: 16, summary: "Пробуем \(hint) (#\(self.failoverAttempts))…")
+                        self.phase = .connecting(progress: 16, summary: "Пробуем WebTunnel…")
                         self.syncLiveActivity()
-                        self.appendLog("Мосты не ответили за 22с → \(hint) (#\(self.failoverAttempts))")
+                        self.appendLog("Мосты не ответили за \(waitSeconds)с → переключение на WebTunnel")
                         self.connect(resetFailover: false)
                         return
                     }
                 }
-                if settings.torMode == .auto {
+                if self.failoverAttempts < 2 && (settings.torMode == .auto || settings.torMode == .bridges) {
                     self.failoverAttempts += 1
+                    self.forceWebTunnelFallback = false
                     self.phase = .connecting(progress: 18, summary: "Переключаемся на Snowflake…")
                     self.syncLiveActivity()
-                    self.appendLog("Мосты недоступны → авто-переключение на Snowflake (WebRTC)")
+                    self.appendLog("WebTunnel/obfs4 не ответили за \(waitSeconds)с → авто-переключение на Snowflake")
                     self.forceSnowflakeMode = true
                     self.forceBridgesFallback = true
                     self.connect(resetFailover: false)
@@ -1292,7 +1346,7 @@ final class TorManager: ObservableObject {
         if AppSettings.shared.torMode == .auto {
             if isUsingSnowflake {
                 saveBestAutoRoute("snowflake")
-            } else if !attemptedBridges.isEmpty || label.contains("Мост") {
+            } else if !attemptedBridges.isEmpty || label.contains("Мост") || label.contains("WebTunnel") {
                 saveBestAutoRoute("bridges")
             } else {
                 saveBestAutoRoute("direct")
@@ -1304,6 +1358,12 @@ final class TorManager: ObservableObject {
         startHealthWatchdog(attemptID: attemptID)
         Task { await measureLocalTorRTT() }
         Task { await verifyTorExit(autoRotateIfDead: !isUsingSnowflake) }
+        if AppSettings.shared.autoUpdateBridges {
+            let stale = BridgeStore.shared.lastUpdatedAt.map { Date().timeIntervalSince($0) > 6 * 3600 } ?? true
+            if stale {
+                Task { await BridgeStore.shared.updateFromNetwork(silent: true) }
+            }
+        }
     }
 
     private func startHealthWatchdog(attemptID: UUID) {
@@ -1385,7 +1445,7 @@ final class TorManager: ObservableObject {
         cfg.proxyConfigurations = [proxy]
         cfg.timeoutIntervalForRequest = 14
         cfg.timeoutIntervalForResource = 20
-        let session = URLSession(configuration: cfg)
+        let session = URLSession(configuration: cfg, delegate: SafeCrossHostRedirectDelegate.shared, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
         var lastErrorMsg = ""
@@ -1400,6 +1460,7 @@ final class TorManager: ObservableObject {
                     guard connectAttemptID == attemptID, phase.isConnected else { return }
                     let ms = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
                     if let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                       data.count <= 64 * 1024,
                        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                         let isTor = (json["IsTor"] as? Bool) ?? false
                         let ip = (json["IP"] as? String) ?? "?"
@@ -1482,6 +1543,9 @@ final class TorManager: ObservableObject {
         lastExitIP = ""
         isVerifyingExit = false
         isUsingSnowflake = false
+        forceBridgesFallback = false
+        forceWebTunnelFallback = false
+        forceSnowflakeMode = false
         lastBootstrapProgress = 0
         lastBootstrapProgressAt = .distantPast
         ntorMismatchCount = 0
@@ -1498,8 +1562,31 @@ final class TorManager: ObservableObject {
         lastSyncedTorLogLines.removeAll()
         if let dir = activeTorDir {
             let logURL = dir.appendingPathComponent("tor.log")
-            try? Data().write(to: logURL, options: .atomic)
+            try? Data().write(to: logURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
+    }
+
+    /// Cleans potentially corrupted Tor cache/lock files after repeated early crashes
+    /// WITHOUT disabling torSessionWanted, Kill-Switch, Lockdown Mode, or screenshot shields.
+    func recoverCorruptStateForSafeBoot() {
+        let fm = FileManager.default
+        guard let supportDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        let torDir = supportDir.appendingPathComponent("DarkOnionTor", isDirectory: true)
+        let disposable = [
+            "lock", "controlport", "control_auth_cookie", "tor.log", "state",
+            "cached-certs", "cached-consensus", "cached-microdesc-consensus",
+            "cached-microdescs", "cached-microdescs.new", "unverified-microdesc-consensus"
+        ]
+        for name in disposable {
+            try? fm.removeItem(at: torDir.appendingPathComponent(name))
+        }
+        let ptDir = supportDir.appendingPathComponent("DarkOnionPT", isDirectory: true)
+        if let ptEntries = try? fm.contentsOfDirectory(at: ptDir, includingPropertiesForKeys: nil) {
+            for entry in ptEntries {
+                try? fm.removeItem(at: entry)
+            }
+        }
+        appendLog("Безопасное восстановление: очищены lock/кэш Tor (Kill-Switch сохранён)")
     }
 
     private func removeObservers() {
@@ -1575,7 +1662,7 @@ final class TorManager: ObservableObject {
         cfg.timeoutIntervalForRequest = 16
         cfg.timeoutIntervalForResource = 24
         cfg.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"]
-        let session = URLSession(configuration: cfg)
+        let session = URLSession(configuration: cfg, delegate: SafeCrossHostRedirectDelegate.shared, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
         let candidates: [(String, Int)] = [
@@ -1738,7 +1825,8 @@ final class TorManager: ObservableObject {
             openTabsCount: openTabs,
             exitLabel: currentExitLabel()
         )
-        if let existing = liveActivity {
+        if let existing = liveActivity ?? Activity<TorActivityAttributes>.activities.first {
+            liveActivity = existing
             Task { await existing.update(.init(state: state, staleDate: nil)) }
         } else {
             let attr = TorActivityAttributes(modeTitle: AppSettings.shared.torMode.shortLabel)
@@ -1747,9 +1835,17 @@ final class TorManager: ObservableObject {
     }
 
     private func endLiveActivity() {
-        guard let existing = liveActivity else { return }
+        let tracked = liveActivity
         liveActivity = nil
-        Task { await existing.end(nil, dismissalPolicy: .immediate) }
+        let allActive = Activity<TorActivityAttributes>.activities
+        Task {
+            if let tracked {
+                await tracked.end(nil, dismissalPolicy: .immediate)
+            }
+            for act in allActive where act.id != tracked?.id {
+                await act.end(nil, dismissalPolicy: .immediate)
+            }
+        }
     }
 
     private func ensurePTController(stateDir: String) -> IPtProxyController? {

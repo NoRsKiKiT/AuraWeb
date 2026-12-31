@@ -16,7 +16,7 @@ actor LiveTranslationService {
         cfg.timeoutIntervalForResource = 6.0
         cfg.httpMaximumConnectionsPerHost = 10
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: cfg)
+        return URLSession(configuration: cfg, delegate: SafeCrossHostRedirectDelegate.shared, delegateQueue: nil)
     }()
     private let directSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
@@ -24,7 +24,7 @@ actor LiveTranslationService {
         cfg.timeoutIntervalForResource = 15.0
         cfg.httpMaximumConnectionsPerHost = 8
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: cfg)
+        return URLSession(configuration: cfg, delegate: SafeCrossHostRedirectDelegate.shared, delegateQueue: nil)
     }()
     private var cachedTorGen: UUID?
     private var cachedTorSession: URLSession?

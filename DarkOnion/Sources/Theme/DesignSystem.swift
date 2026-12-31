@@ -1064,8 +1064,18 @@ struct SecureScreenshotProtectedView<Content: View>: View {
 
 private final class SecureContainerView: UIView {
     let secureField = UITextField()
+    private weak var currentHostParent: UIView?
+    private var hostConstraints: [NSLayoutConstraint] = []
+    private var isAttaching = false
+    private var pendingAttachScheduled = false
+
     var hostedView: UIView? {
-        didSet { attachHostIfReady() }
+        didSet {
+            if oldValue !== hostedView {
+                detachHost(oldValue)
+                scheduleAttachIfReady()
+            }
+        }
     }
 
     override init(frame: CGRect) {
@@ -1075,7 +1085,14 @@ private final class SecureContainerView: UIView {
         secureField.isUserInteractionEnabled = false
         secureField.backgroundColor = .clear
         secureField.borderStyle = .none
+        secureField.translatesAutoresizingMaskIntoConstraints = false
         addSubview(secureField)
+        NSLayoutConstraint.activate([
+            secureField.topAnchor.constraint(equalTo: topAnchor),
+            secureField.bottomAnchor.constraint(equalTo: bottomAnchor),
+            secureField.leadingAnchor.constraint(equalTo: leadingAnchor),
+            secureField.trailingAnchor.constraint(equalTo: trailingAnchor)
+        ])
     }
 
     required init?(coder: NSCoder) {
@@ -1084,58 +1101,81 @@ private final class SecureContainerView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        setNeedsLayout()
-        layoutIfNeeded()
-        attachHostIfReady()
+        guard window != nil else { return }
+        scheduleAttachIfReady()
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        if secureField.frame != bounds {
-            secureField.frame = bounds
-        }
-        attachHostIfReady()
-        if let canvas = secureCanvasView() {
-            canvas.isUserInteractionEnabled = true
-            if canvas.frame != secureField.bounds {
-                canvas.frame = secureField.bounds
-            }
-            if let hostedView, hostedView.frame != canvas.bounds {
-                hostedView.frame = canvas.bounds
-            }
-        } else if let hostedView, hostedView.frame != bounds {
-            hostedView.frame = bounds
+    func scheduleAttachIfReady() {
+        guard !pendingAttachScheduled else { return }
+        pendingAttachScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingAttachScheduled = false
+            self.attachHostIfReady()
         }
     }
 
     func attachHostIfReady() {
-        guard let hostedView else { return }
-        if let canvas = secureCanvasView() {
-            canvas.isUserInteractionEnabled = true
-            canvas.backgroundColor = .clear
-            if hostedView.superview !== canvas {
-                hostedView.removeFromSuperview()
-                canvas.addSubview(hostedView)
-            }
-            if canvas.frame != secureField.bounds {
-                canvas.frame = secureField.bounds
-            }
-            if hostedView.frame != canvas.bounds {
-                hostedView.frame = canvas.bounds
-            }
-        } else if hostedView.superview == nil {
-            addSubview(hostedView)
-            hostedView.frame = bounds
+        guard !isAttaching, let hostedView else { return }
+        isAttaching = true
+        defer { isAttaching = false }
+
+        let target: UIView = secureCanvasView(excluding: hostedView) ?? self
+        guard target !== hostedView, !target.isDescendant(of: hostedView) else { return }
+
+        if target !== self {
+            target.isUserInteractionEnabled = true
+            target.backgroundColor = .clear
+        }
+
+        if hostedView.superview !== target || currentHostParent !== target {
+            NSLayoutConstraint.deactivate(hostConstraints)
+            hostConstraints.removeAll()
+            hostedView.removeFromSuperview()
+            hostedView.translatesAutoresizingMaskIntoConstraints = false
+            target.addSubview(hostedView)
+            let constraints = [
+                hostedView.topAnchor.constraint(equalTo: target.topAnchor),
+                hostedView.bottomAnchor.constraint(equalTo: target.bottomAnchor),
+                hostedView.leadingAnchor.constraint(equalTo: target.leadingAnchor),
+                hostedView.trailingAnchor.constraint(equalTo: target.trailingAnchor)
+            ]
+            NSLayoutConstraint.activate(constraints)
+            hostConstraints = constraints
+            currentHostParent = target
         }
     }
 
-    private func secureCanvasView() -> UIView? {
-        secureField.subviews.first(where: { String(describing: type(of: $0)).contains("Canvas") })
+    func detachHost(_ view: UIView? = nil) {
+        NSLayoutConstraint.deactivate(hostConstraints)
+        hostConstraints.removeAll()
+        let target = view ?? hostedView
+        target?.removeFromSuperview()
+        currentHostParent = nil
+        if view == nil {
+            hostedView = nil
+        }
+    }
+
+    private func secureCanvasView(excluding excluded: UIView) -> UIView? {
+        for sub in secureField.subviews where sub !== excluded && !sub.isDescendant(of: excluded) {
+            let name = String(describing: type(of: sub))
+            if name.contains("Canvas") || name.contains("TextLayout") {
+                return sub
+            }
+            for nested in sub.subviews where nested !== excluded && !nested.isDescendant(of: excluded) {
+                let nestedName = String(describing: type(of: nested))
+                if nestedName.contains("Canvas") || nestedName.contains("TextLayout") {
+                    return nested
+                }
+            }
+        }
+        return nil
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, alpha > 0.01, isUserInteractionEnabled, bounds.contains(point) else { return nil }
-        if let hostedView {
+        if let hostedView, hostedView.window === window, hostedView.superview != nil {
             let converted = convert(point, to: hostedView)
             if let hit = hostedView.hitTest(converted, with: event) {
                 return hit
@@ -1158,20 +1198,30 @@ private struct SecureCanvasRepresentable<Content: View>: UIViewRepresentable {
         let container = SecureContainerView()
         let host = context.coordinator.hostingController
         host.view.backgroundColor = .clear
-        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.hostedView = host.view
+        container.attachHostIfReady()
         return container
     }
 
     func updateUIView(_ uiView: SecureContainerView, context: Context) {
         context.coordinator.hostingController.rootView = content
-        uiView.attachHostIfReady()
+        if uiView.hostedView !== context.coordinator.hostingController.view {
+            uiView.hostedView = context.coordinator.hostingController.view
+        }
+        uiView.scheduleAttachIfReady()
+    }
+
+    static func dismantleUIView(_ uiView: SecureContainerView, coordinator: Coordinator) {
+        uiView.detachHost(coordinator.hostingController.view)
     }
 
     final class Coordinator {
         let hostingController: UIHostingController<Content>
         init(content: Content) {
-            self.hostingController = UIHostingController(rootView: content)
+            let hc = UIHostingController(rootView: content)
+            hc.safeAreaRegions = []
+            hc.view.backgroundColor = .clear
+            self.hostingController = hc
         }
     }
 }

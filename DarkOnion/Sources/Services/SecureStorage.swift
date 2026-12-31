@@ -276,7 +276,7 @@ final class SafeCrossHostRedirectDelegate: NSObject, URLSessionTaskDelegate, @un
         return true
     }
 
-    private static func isPrivateOrLoopbackHost(_ host: String) -> Bool {
+    static func isPrivateOrLoopbackHost(_ host: String) -> Bool {
         if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") {
             return true
         }

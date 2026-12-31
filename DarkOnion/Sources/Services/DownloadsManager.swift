@@ -16,7 +16,8 @@ final class DownloadsManager: ObservableObject {
     private var resumeHandlers: [UUID: () -> Void] = [:]
 
     private init() {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
         let dir = docs.appendingPathComponent("Downloads", isDirectory: true)
         FileProtectionHelper.hardenDirectory(dir)
         self.downloadsDirectory = dir

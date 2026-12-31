@@ -34,7 +34,8 @@ final class OfflineArchiveManager: ObservableObject {
     let directory: URL
 
     private init() {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
         let dir = docs.appendingPathComponent("OfflineArchive", isDirectory: true)
         FileProtectionHelper.hardenDirectory(dir)
         self.directory = dir

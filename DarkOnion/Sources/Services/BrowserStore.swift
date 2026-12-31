@@ -123,7 +123,7 @@ final class BrowserStore: ObservableObject {
     var scrollToEdgeCommand: ((Bool) -> Void)?
 
     // Isolated persistent datastore ID for Vault (`porno`) so comics keep login/chapter while isolated from regular tabs
-    let vaultDataStoreUUID = UUID(uuidString: "D48B0A10-1234-4B9E-8F55-2026DA091000")!
+    let vaultDataStoreUUID = UUID(uuidString: "D48B0A10-1234-4B9E-8F55-2026DA091000") ?? UUID()
 
     private let tabsKey = "DarkOnion.Tabs.v1"
     private let legacyFavoritesKeyV1 = "DarkOnion.Favorites.v1"
@@ -789,9 +789,8 @@ final class BrowserStore: ObservableObject {
     }
 
     func moveTabToVault(_ url: URL, title: String? = nil) {
-        let label = (title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            ? title!
-            : (url.host ?? url.absoluteString)
+        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let label = !trimmed.isEmpty ? trimmed : (url.host ?? url.absoluteString)
         if let res = VaultMediaStore.shared.saveWebsite(title: label, urlString: url.absoluteString) {
             showToast(
                 res.created
@@ -1080,6 +1079,33 @@ final class BrowserStore: ObservableObject {
         }
         Haptics.warning()
         showToast(L10n.t("Защита активирована", "Panic shield activated"), symbol: "shield.slash.fill", style: .warning)
+    }
+
+    func purgeSensitiveSnapshots(scopes: Set<TabScope>) {
+        let sensitiveIDs = tabs.filter { scopes.contains($0.scope) }.map(\.id)
+        for id in sensitiveIDs {
+            tabSnapshots.removeValue(forKey: id)
+        }
+    }
+
+    func recoverToSafeStartTab() {
+        showTabsOverview = false
+        showSettings = false
+        showTorSheet = false
+        showBridgesSheet = false
+        showPasswordManager = false
+        showShieldMenu = false
+        isEditingAddress = false
+        activeScope = .regular
+        if let clean = tabs(for: .regular).first(where: { $0.urlString == nil }) {
+            activeTabID = clean.id
+        } else {
+            let fresh = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
+            tabs.insert(fresh, at: 0)
+            activeTabID = fresh.id
+        }
+        syncActiveAddress()
+        saveTabs()
     }
 
     // MARK: - Persistence

@@ -64,7 +64,13 @@ final class VideoDownloadService: NSObject, ObservableObject {
         defer { session.invalidateAndCancel() }
         var req = URLRequest(url: playlistURL)
         req.timeoutInterval = 20
-        if let referer, !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
+        if let referer, !referer.isEmpty {
+            let refIsOnion = URL(string: referer)?.host?.lowercased().hasSuffix(".onion") == true
+            let dstIsOnion = playlistURL.host?.lowercased().hasSuffix(".onion") == true
+            if !refIsOnion || dstIsOnion {
+                req.setValue(referer, forHTTPHeaderField: "Referer")
+            }
+        }
         if let cookieHeader, !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
         if let userAgent, !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
         guard let scheme = playlistURL.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
@@ -374,7 +380,13 @@ final class VideoDownloadService: NSObject, ObservableObject {
     ) async throws -> Int64 {
         var req = URLRequest(url: url)
         req.timeoutInterval = 90
-        if let referer, !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
+        if let referer, !referer.isEmpty {
+            let refIsOnion = URL(string: referer)?.host?.lowercased().hasSuffix(".onion") == true
+            let dstIsOnion = url.host?.lowercased().hasSuffix(".onion") == true
+            if !refIsOnion || dstIsOnion {
+                req.setValue(referer, forHTTPHeaderField: "Referer")
+            }
+        }
         if let cookieHeader, !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
         if let userAgent, !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
 
@@ -453,7 +465,13 @@ final class VideoDownloadService: NSObject, ObservableObject {
                 do {
                     var req = URLRequest(url: url)
                     req.timeoutInterval = 30
-                    if let referer, !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
+                    if let referer, !referer.isEmpty {
+                        let refIsOnion = URL(string: referer)?.host?.lowercased().hasSuffix(".onion") == true
+                        let dstIsOnion = url.host?.lowercased().hasSuffix(".onion") == true
+                        if !refIsOnion || dstIsOnion {
+                            req.setValue(referer, forHTTPHeaderField: "Referer")
+                        }
+                    }
                     if let cookieHeader, !cookieHeader.isEmpty, (url.host?.lowercased() ?? "") == playlistHost {
                         req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
                     }

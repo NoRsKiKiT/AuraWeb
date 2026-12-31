@@ -105,7 +105,7 @@ final class UpdateCheckerService: ObservableObject {
             }
             cfg.proxyConfigurations = [proxy]
         }
-        let session = URLSession(configuration: cfg)
+        let session = URLSession(configuration: cfg, delegate: SafeCrossHostRedirectDelegate.shared, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
         do {
@@ -117,7 +117,7 @@ final class UpdateCheckerService: ObservableObject {
             relReq.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             relReq.setValue("AuraWeb-iOS/1.0", forHTTPHeaderField: "User-Agent")
             let (relData, relResp) = try await session.data(for: relReq)
-            guard let http = relResp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            guard let http = relResp as? HTTPURLResponse, (200...299).contains(http.statusCode), relData.count <= 2 * 1024 * 1024 else {
                 state = .failed(L10n.t("GitHub недоступен. Попробуйте с VPN или Tor.", "GitHub unreachable. Try with VPN or Tor."))
                 return
             }

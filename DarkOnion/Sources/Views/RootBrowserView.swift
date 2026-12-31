@@ -596,7 +596,7 @@ struct RootBrowserView: View {
         let fg: Color = isLight ? Color(hex: "1C1C1E") : .white
         let subFg: Color = isLight ? Color.black.opacity(0.48) : Color.white.opacity(0.58)
         let divColor: Color = isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.11)
-        let isTorWaiting = tor.shouldBlockClearnetRequests || (store.activeTab?.isOnion == true && !tor.phase.isConnected && settings.torMode != .customSocks5)
+        let isTorWaiting = tor.shouldBlockClearnetRequests || (store.activeTab?.isOnion == true && !tor.hasLiveProxy)
         let hasWebPage = store.activeTab?.url != nil && !isTorWaiting
         let statusColor: Color = tor.phase.isConnected
             ? ThemePalette.online

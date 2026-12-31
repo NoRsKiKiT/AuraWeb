@@ -72,7 +72,23 @@ struct DarkOnionApp: App {
                 configureAudioSession(allowAirPlay: !(block && tor.torSessionWanted))
             }
             .task {
-                // Pre-compile all Aura Block rule lists once on launch
+                let crashKey = "AuraWeb.BootCrashStreak"
+                let defaults = UserDefaults.standard
+                let priorStreak = defaults.integer(forKey: crashKey)
+                defaults.set(priorStreak + 1, forKey: crashKey)
+
+                let recoveredFromCrashLoop = (priorStreak >= 2)
+                if recoveredFromCrashLoop {
+                    tor.recoverCorruptStateForSafeBoot()
+                    browser.recoverToSafeStartTab()
+                    browser.showToast(
+                        L10n.t("Восстановление после сбоя (защита активна)", "Recovered safely (protection active)"),
+                        symbol: "checkmark.shield.fill",
+                        style: .warning
+                    )
+                }
+
+                // Pre-compile all Aura Block rule lists once on launch (deduplicated against WebViewContainer)
                 _ = await ContentBlockerService.shared.loadRuleList(mode: .standard)
                 _ = await ContentBlockerService.shared.loadRuleList(mode: .premium)
                 _ = await ContentBlockerService.shared.loadMinerRuleList()
@@ -80,14 +96,15 @@ struct DarkOnionApp: App {
                 _ = await ContentBlockerService.shared.loadMalwareRuleList()
                 _ = await ContentBlockerService.shared.reloadUserBlocklist(domains: settings.customBlockedDomains)
 
-                // Refresh RU bridges in background if stale
-                if settings.autoUpdateBridges {
+                // Never emit unrequested third-party bridge refresh traffic before Tor is connected;
+                // auto-refresh silently only over a live Tor proxy.
+                if settings.autoUpdateBridges && tor.hasLiveProxy {
                     let stale = bridgeStore.lastUpdatedAt.map { Date().timeIntervalSince($0) > 6 * 3600 } ?? true
                     if stale {
                         Task { await bridgeStore.updateFromNetwork(silent: true) }
                     }
                 }
-                if settings.hasCompletedOnboarding && settings.autoConnectTor && tor.phase == .disconnected {
+                if !recoveredFromCrashLoop && settings.hasCompletedOnboarding && settings.autoConnectTor && tor.phase == .disconnected {
                     tor.connect()
                 }
                 // Pre-warm lightweight stores & icon asset after first frame so tapping Settings opens instantaneously
@@ -97,6 +114,11 @@ struct DarkOnionApp: App {
                     _ = VaultMediaStore.shared
                     _ = UpdateCheckerService.shared
                     _ = UIImage(named: settings.selectedAppIcon.previewAsset)?.preparingForDisplay()
+                }
+                // Clear crash-loop streak after surviving 4s stably
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    UserDefaults.standard.set(0, forKey: crashKey)
                 }
             }
             .onOpenURL { url in

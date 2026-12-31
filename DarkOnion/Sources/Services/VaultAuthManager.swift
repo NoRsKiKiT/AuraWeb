@@ -23,17 +23,20 @@ final class VaultAuthManager: ObservableObject {
         isUnlocked = false
         isIncognitoUnlocked = false
         lastError = nil
+        BrowserStore.shared.purgeSensitiveSnapshots(scopes: [.incognito, .vault])
         NotificationCenter.default.post(name: .darkOnionLockLocalStorage, object: nil)
     }
 
     func lockVaultOnly() {
         isUnlocked = false
         lastError = nil
+        BrowserStore.shared.purgeSensitiveSnapshots(scopes: [.vault])
     }
 
     func lockIncognitoOnly() {
         isIncognitoUnlocked = false
         lastError = nil
+        BrowserStore.shared.purgeSensitiveSnapshots(scopes: [.incognito])
     }
 
     func unlockIncognitoFromAuthorizedVault() {

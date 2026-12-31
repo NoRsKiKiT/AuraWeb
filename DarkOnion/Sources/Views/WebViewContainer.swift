@@ -53,7 +53,7 @@ struct WebViewContainer: UIViewRepresentable {
                         ucc.add(list)
                     }
                 }
-                if context.coordinator.currentTabID == expectedTabID {
+                if webView.navigationDelegate != nil && context.coordinator.currentTabID == expectedTabID {
                     loadTarget(webView)
                 }
             }
@@ -931,13 +931,13 @@ struct WebViewContainer: UIViewRepresentable {
             // Privileged isolated-world channel (.defaultClient only — unreachable by site JS)
             guard message.name == "darkOnionClient" else { return }
             let mainOriginMatches = isMainFrame
-                && (currentHost == nil || currentHost!.isEmpty || (originHost == currentHost && originProtocol == currentScheme))
+                && ((currentHost ?? "").isEmpty || (originHost == currentHost && originProtocol == currentScheme))
             let allowedTranslateTargets: Set<String> = ["ru", "en", "uk", "de", "fr", "es", "it", "pt", "ja", "ko", "zh-Hans", "zh-Hant", "tr", "pl", "ar"]
             Task { @MainActor in
                 if mainOriginMatches, let hc = dict["hideElementsCount"] as? Int {
                     self.parent.store.hideElementsHiddenCount = max(0, hc)
                 }
-                if let mp = dict["mediaPlaybackState"] as? [String: Any] {
+                if isMainFrame, let mp = dict["mediaPlaybackState"] as? [String: Any] {
                     MediaNowPlayingService.shared.update(
                         title: String(((mp["title"] as? String) ?? "").prefix(180)),
                         host: String(((mp["host"] as? String) ?? "").prefix(120)),
@@ -1193,15 +1193,10 @@ struct WebViewContainer: UIViewRepresentable {
                 if parent.settings.httpsOnlyClearnet,
                    scheme == "http",
                    isMainFrame,
-                   let host = url.host?.lowercased(),
+                   let rawHost = url.host?.lowercased(),
+                   let host = Optional(rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))),
                    !host.hasSuffix(".onion"),
-                   !host.hasSuffix(".local"),
-                   host != "localhost",
-                   host != "127.0.0.1",
-                   host != "::1",
-                   !host.hasPrefix("192.168."),
-                   !host.hasPrefix("10."),
-                   host.range(of: "^172\\.(1[6-9]|2[0-9]|3[0-1])\\.", options: .regularExpression) == nil,
+                   !SafeCrossHostRedirectDelegate.isPrivateOrLoopbackHost(host),
                    !upgradedHTTPURLs.contains(url.absoluteString),
                    var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
                     comps.scheme = "https"
@@ -1580,6 +1575,10 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+            if parent.tor.shouldBlockClearnetRequests {
+                completionHandler(nil)
+                return
+            }
             let unique = DownloadsManager.shared.uniqueFilename(preferred: suggestedFilename)
             let dest = DownloadsManager.shared.downloadsDirectory.appendingPathComponent(unique)
             let id = DownloadsManager.shared.registerInProgress(filename: unique, sourceURL: response.url?.absoluteString ?? "")
@@ -1590,7 +1589,9 @@ struct WebViewContainer: UIViewRepresentable {
         func downloadDidFinish(_ download: WKDownload) {
             guard let id = activeDownloads.removeValue(forKey: ObjectIdentifier(download)),
                   let item = DownloadsManager.shared.items.first(where: { $0.id == id }) else { return }
-            let size = (try? FileManager.default.attributesOfItem(atPath: DownloadsManager.shared.fileURL(for: item).path)[.size] as? Int64) ?? 0
+            let destURL = DownloadsManager.shared.fileURL(for: item)
+            try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: destURL.path)
+            let size = (try? FileManager.default.attributesOfItem(atPath: destURL.path)[.size] as? Int64) ?? 0
             DownloadsManager.shared.markDone(id: id, size: size)
             Task { @MainActor in self.parent.store.showToast("Загружено: \(item.filename)", symbol: "arrow.down.circle.fill", style: .success) }
         }

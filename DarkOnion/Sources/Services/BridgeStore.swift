@@ -28,7 +28,7 @@ final class BridgeStore: ObservableObject {
         ("GitLab RU WebTunnel", "https://gitlab.com/igareck/vpn-configs-for-russia/-/raw/main/TOR-BRIDGES/TOR_BRIDGES_WEBTUNNEL.txt"),
         ("GitHub RU WebTunnel", "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/TOR-BRIDGES/TOR_BRIDGES_WEBTUNNEL.txt")
     ]
-    private let moatBuiltinURL = URL(string: "https://bridges.torproject.org/moat/circumvention/builtin")!
+    private let moatBuiltinURL = URL(string: "https://bridges.torproject.org/moat/circumvention/builtin")
 
     static let maxBestBridges = 30
     private let balancedMigrationKey = "DarkOnion.Bridges.BalancedV5"
@@ -288,7 +288,15 @@ final class BridgeStore: ObservableObject {
         case .cellular: preferred = fallbackPool.filter(\.workedOnCellular)
         case .other: preferred = []
         }
-        let base = preferred.isEmpty ? fallbackPool : preferred
+        // When explicitly pivoting to WebTunnel (e.g. LTE carrier throttling obfs4), search the full pool
+        // so previously-working Wi-Fi/LTE obfs4 entries never mask available WebTunnel bridges.
+        let base: [TorBridge]
+        if preferWebTunnel {
+            let wtPool = fallbackPool.filter { $0.transport == .webtunnel }
+            base = wtPool.isEmpty ? (preferred.isEmpty ? fallbackPool : preferred) : wtPool
+        } else {
+            base = preferred.isEmpty ? fallbackPool : preferred
+        }
         let sorted = base.sorted { a, b in
             if preferWebTunnel {
                 let aWT = a.transport == .webtunnel
@@ -466,7 +474,7 @@ final class BridgeStore: ObservableObject {
         if TorManager.shared.hasLiveProxy, let proxy = TorManager.shared.activeProxyConfiguration {
             config.proxyConfigurations = [proxy]
         }
-        let session = URLSession(configuration: config)
+        let session = URLSession(configuration: config, delegate: SafeCrossHostRedirectDelegate.shared, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         var merged: [TorBridge] = []
         var sourcesHit: [String] = []
@@ -547,7 +555,8 @@ final class BridgeStore: ObservableObject {
     }
 
     private func fetchMoatBuiltin(session: URLSession) async -> [TorBridge]? {
-        guard let (data, resp) = try? await session.data(from: moatBuiltinURL),
+        guard let moatBuiltinURL,
+              let (data, resp) = try? await session.data(from: moatBuiltinURL),
               let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
               data.count <= 512 * 1024,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
@@ -561,6 +570,9 @@ final class BridgeStore: ObservableObject {
     // MARK: - Fast Auto Pre-Flight Selector
 
     func quickSelectReachableBridges(limit: Int = 18, pick: Int = 6) async -> [TorBridge] {
+        let isCellular = (TorManager.shared.currentNetworkKind == .cellular)
+        let wtTarget = isCellular ? 3 : 2
+        let obfs4Target = isCellular ? 3 : 4
         let currentKey = "\(TorManager.shared.currentNetworkKind.rawValue)|\(TorManager.shared.detectedVPNInterface)|\(TorManager.shared.isExternalVPNActive)"
         if lastQuickTestNetworkKey == currentKey {
             // Reuse recent verified results (under 5 min) only on the exact same network/VPN interface
@@ -577,12 +589,21 @@ final class BridgeStore: ObservableObject {
             if recentlyOnline.count >= 3 {
                 var picked: [TorBridge] = []
                 var seenFP = Set<String>()
-                for b in recentlyOnline where b.transport == .obfs4 && picked.count < 4 {
-                    if seenFP.insert(Self.fingerprint(of: b)).inserted { picked.append(b) }
-                }
-                var wt = 0
-                for b in recentlyOnline where b.transport == .webtunnel && wt < 2 {
-                    if seenFP.insert(Self.fingerprint(of: b)).inserted { picked.append(b); wt += 1 }
+                var o4 = 0, wt = 0
+                if isCellular {
+                    for b in recentlyOnline where b.transport == .webtunnel && wt < wtTarget {
+                        if seenFP.insert(Self.fingerprint(of: b)).inserted { picked.append(b); wt += 1 }
+                    }
+                    for b in recentlyOnline where b.transport == .obfs4 && o4 < obfs4Target {
+                        if seenFP.insert(Self.fingerprint(of: b)).inserted { picked.append(b); o4 += 1 }
+                    }
+                } else {
+                    for b in recentlyOnline where b.transport == .obfs4 && o4 < obfs4Target {
+                        if seenFP.insert(Self.fingerprint(of: b)).inserted { picked.append(b); o4 += 1 }
+                    }
+                    for b in recentlyOnline where b.transport == .webtunnel && wt < wtTarget {
+                        if seenFP.insert(Self.fingerprint(of: b)).inserted { picked.append(b); wt += 1 }
+                    }
                 }
                 for b in recentlyOnline where picked.count < pick {
                     if seenFP.insert(Self.fingerprint(of: b)).inserted { picked.append(b) }
@@ -597,7 +618,7 @@ final class BridgeStore: ObservableObject {
             .sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
         let wtPool = bridges.filter { $0.isEnabled && !$0.isCustom && $0.transport == .webtunnel }
             .sorted { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }
-        let wtTake = min(6, wtPool.count)
+        let wtTake = min(isCellular ? 8 : 6, wtPool.count)
         let obfs4Take = max(4, limit - customPool.count - wtTake)
         let sample = Self.deduplicatedByFingerprint(
             customPool + Array(obfs4Pool.prefix(obfs4Take)) + Array(wtPool.prefix(wtTake))
@@ -645,15 +666,28 @@ final class BridgeStore: ObservableObject {
         var pickedIDs: [UUID] = []
         var seenFP = Set<String>()
         let byID = Dictionary(bridges.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        for item in liveResults where item.1 == .obfs4 && pickedIDs.count < 4 {
-            if let b = byID[item.0], seenFP.insert(Self.fingerprint(of: b)).inserted {
-                pickedIDs.append(item.0)
+        var o4Count = 0, wtCount = 0
+        if isCellular {
+            for item in liveResults where item.1 == .webtunnel && wtCount < wtTarget {
+                if let b = byID[item.0], seenFP.insert(Self.fingerprint(of: b)).inserted {
+                    pickedIDs.append(item.0); wtCount += 1
+                }
             }
-        }
-        var wtCount = 0
-        for item in liveResults where item.1 == .webtunnel && wtCount < 2 {
-            if let b = byID[item.0], seenFP.insert(Self.fingerprint(of: b)).inserted {
-                pickedIDs.append(item.0); wtCount += 1
+            for item in liveResults where item.1 == .obfs4 && o4Count < obfs4Target {
+                if let b = byID[item.0], seenFP.insert(Self.fingerprint(of: b)).inserted {
+                    pickedIDs.append(item.0); o4Count += 1
+                }
+            }
+        } else {
+            for item in liveResults where item.1 == .obfs4 && o4Count < obfs4Target {
+                if let b = byID[item.0], seenFP.insert(Self.fingerprint(of: b)).inserted {
+                    pickedIDs.append(item.0); o4Count += 1
+                }
+            }
+            for item in liveResults where item.1 == .webtunnel && wtCount < wtTarget {
+                if let b = byID[item.0], seenFP.insert(Self.fingerprint(of: b)).inserted {
+                    pickedIDs.append(item.0); wtCount += 1
+                }
             }
         }
         for item in liveResults where pickedIDs.count < pick {
@@ -685,6 +719,11 @@ final class BridgeStore: ObservableObject {
 
     func testBridges(filter: BridgeTransport = .all, limit: Int = 35, autoSelectBest: Bool = false) async {
         guard !isTesting else { return }
+        if TorManager.shared.phase.isConnected || TorManager.shared.shouldBlockClearnetRequests || (TorManager.shared.torSessionWanted && !TorManager.shared.hasLiveProxy) {
+            lastStatusMessage = "Для прямого пинга мостов отключите Tor / Kill-Switch (защита от утечки IP)."
+            Haptics.warning()
+            return
+        }
         let candidates = Array(bridges.filter { b in
             switch filter { case .all: return true; case .custom: return b.isCustom; default: return b.transport == filter }
         }.prefix(limit))
@@ -763,11 +802,12 @@ final class BridgeStore: ObservableObject {
     }
 
     private static func measureWebTunnelHTTPS(url: URL, timeout: TimeInterval) async -> Int? {
-        guard url.scheme?.lowercased() == "https" else { return nil }
+        guard url.scheme?.lowercased() == "https",
+              SafeCrossHostRedirectDelegate.isSafeFetchTarget(url, activeHost: nil) else { return nil }
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = timeout
         cfg.timeoutIntervalForResource = timeout
-        let session = URLSession(configuration: cfg)
+        let session = URLSession(configuration: cfg, delegate: SafeCrossHostRedirectDelegate.shared, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let start = CFAbsoluteTimeGetCurrent()
         var req = URLRequest(url: url)

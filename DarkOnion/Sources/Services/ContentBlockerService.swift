@@ -12,6 +12,7 @@ final class ContentBlockerService {
     private var minerRuleList: WKContentRuleList?
     private var socialRuleList: WKContentRuleList?
     private var malwareRuleList: WKContentRuleList?
+    private var inFlightRuleTasks: [String: Task<WKContentRuleList?, Never>] = [:]
 
     func cachedRuleList(mode: AdBlockMode) -> WKContentRuleList? {
         cachedLists[mode]
@@ -41,22 +42,39 @@ final class ContentBlockerService {
             + malwareAndScamDomains.count
     }
 
+    private func deduplicatedCompile(identifier: String, work: @escaping @MainActor () async -> WKContentRuleList?) async -> WKContentRuleList? {
+        if let existing = inFlightRuleTasks[identifier] {
+            return await existing.value
+        }
+        let task = Task<WKContentRuleList?, Never> { @MainActor in
+            await work()
+        }
+        inFlightRuleTasks[identifier] = task
+        let result = await task.value
+        if inFlightRuleTasks[identifier] == task {
+            inFlightRuleTasks.removeValue(forKey: identifier)
+        }
+        return result
+    }
+
     func loadRuleList(mode: AdBlockMode) async -> WKContentRuleList? {
         guard mode != .off else { return nil }
         if let existing = cachedLists[mode] { return existing }
-        guard let store = WKContentRuleListStore.default() else { return nil }
         let identifier = "DarkOnionBlocker_\(mode.rawValue)_v5"
-        if let compiled = try? await store.contentRuleList(forIdentifier: identifier) {
-            cachedLists[mode] = compiled
-            return compiled
-        }
-        guard let json = Self.buildRulesJSON(mode: mode) else { return nil }
-        do {
-            let compiled = try await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
-            cachedLists[mode] = compiled
-            return compiled
-        } catch {
-            return nil
+        return await deduplicatedCompile(identifier: identifier) { [weak self] in
+            guard let store = WKContentRuleListStore.default() else { return nil }
+            if let compiled = try? await store.contentRuleList(forIdentifier: identifier) {
+                self?.cachedLists[mode] = compiled
+                return compiled
+            }
+            guard let json = Self.buildRulesJSON(mode: mode) else { return nil }
+            do {
+                let compiled = try await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
+                self?.cachedLists[mode] = compiled
+                return compiled
+            } catch {
+                return nil
+            }
         }
     }
 
@@ -89,14 +107,16 @@ final class ContentBlockerService {
     }
 
     private func loadDomainRuleList(identifier: String, domains: [String]) async -> WKContentRuleList? {
-        guard let store = WKContentRuleListStore.default() else { return nil }
-        if let compiled = try? await store.contentRuleList(forIdentifier: identifier) {
-            return compiled
+        await deduplicatedCompile(identifier: identifier) {
+            guard let store = WKContentRuleListStore.default() else { return nil }
+            if let compiled = try? await store.contentRuleList(forIdentifier: identifier) {
+                return compiled
+            }
+            let rules: [[String: Any]] = domains.flatMap { Self.domainBlockRules(domain: $0) }
+            guard let data = try? JSONSerialization.data(withJSONObject: rules, options: []),
+                  let json = String(data: data, encoding: .utf8) else { return nil }
+            return try? await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
         }
-        let rules: [[String: Any]] = domains.flatMap { Self.domainBlockRules(domain: $0) }
-        guard let data = try? JSONSerialization.data(withJSONObject: rules, options: []),
-              let json = String(data: data, encoding: .utf8) else { return nil }
-        return try? await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
     }
 
     func loadMinerRuleList() async -> WKContentRuleList? {
@@ -121,23 +141,26 @@ final class ContentBlockerService {
     }
 
     func reloadUserBlocklist(domains: [String]) async -> WKContentRuleList? {
-        guard let store = WKContentRuleListStore.default() else { return nil }
         let identifier = "DarkOnionUserBlocklist_v3"
-        let clean = domains.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }
-        guard !clean.isEmpty else {
-            userBlocklist = nil
-            try? await store.removeContentRuleList(forIdentifier: identifier)
-            return nil
-        }
-        let rules: [[String: Any]] = clean.flatMap { Self.domainBlockRules(domain: $0) }
-        guard let data = try? JSONSerialization.data(withJSONObject: rules, options: []),
-              let json = String(data: data, encoding: .utf8) else { return nil }
-        do {
-            let compiled = try await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
-            userBlocklist = compiled
-            return compiled
-        } catch {
-            return nil
+        let clean = domains.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }.sorted()
+        let dedupeKey = "\(identifier):\(clean.joined(separator: ","))"
+        return await deduplicatedCompile(identifier: dedupeKey) { [weak self] in
+            guard let store = WKContentRuleListStore.default() else { return nil }
+            guard !clean.isEmpty else {
+                self?.userBlocklist = nil
+                try? await store.removeContentRuleList(forIdentifier: identifier)
+                return nil
+            }
+            let rules: [[String: Any]] = clean.flatMap { Self.domainBlockRules(domain: $0) }
+            guard let data = try? JSONSerialization.data(withJSONObject: rules, options: []),
+                  let json = String(data: data, encoding: .utf8) else { return nil }
+            do {
+                let compiled = try await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
+                self?.userBlocklist = compiled
+                return compiled
+            } catch {
+                return nil
+            }
         }
     }
 
