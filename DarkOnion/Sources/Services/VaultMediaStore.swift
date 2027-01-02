@@ -667,7 +667,7 @@ struct VaultMediaStorageView: View {
     @State private var importToast: String?
     @State private var isLocallyUnlocked = false
 
-    private var isLight: Bool { settings.themeMode == .light }
+    private var isLight: Bool { settings.themeMode.resolvedIsLight }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var surface: Color { ThemePalette.surface(mode: settings.themeMode) }
     private var primary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }

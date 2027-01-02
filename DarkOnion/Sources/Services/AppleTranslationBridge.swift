@@ -37,10 +37,17 @@ final class AppleTranslationBridge: ObservableObject {
         let completion: (NativeTranslateOutcome) -> Void
     }
 
+    struct PendingPackPrompt: Identifiable, Equatable {
+        let id = UUID()
+        let source: String
+        let target: String
+    }
+
     @Published var isPackInstalledForCurrentTarget: Bool = false
     @Published var isCheckingPack: Bool = false
     @Published var packStatusByTarget: [String: PackAvailability] = [:]
     @Published var lastPackError: String?
+    @Published var pendingPackDownloadPrompt: PendingPackPrompt?
     @Published var activeJobToken: UUID = UUID()
     @Published var activeSourceID: String = "en"
     @Published var activeTargetID: String = "ru"
@@ -274,16 +281,16 @@ final class AppleTranslationBridge: ObservableObject {
         case .supported:
             if allowAutoPrepare && !autoPromptedPairs.contains(pairKey) {
                 autoPromptedPairs.insert(pairKey)
-                let torActive = TorManager.shared.torSessionWanted || TorManager.shared.phase.isConnected
+                let torActive = TorManager.shared.torSessionWanted || TorManager.shared.phase.isConnected || AppSettings.shared.failClosedKillSwitch
                 if torActive {
-                    BrowserStore.shared.showToast(
-                        L10n.t("Загрузка пакета Apple идёт вне Tor (системная)", "Apple pack download runs outside Tor (system)"),
-                        symbol: "arrow.down.circle",
-                        style: .warning
+                    pendingPackDownloadPrompt = PendingPackPrompt(
+                        source: resolved.src.minimalIdentifier,
+                        target: resolved.tgt.minimalIdentifier
                     )
+                } else {
+                    // No Tor / Kill-Switch active — open native system prepareTranslation() sheet right away!
+                    requestLanguagePackDownload(source: resolved.src.minimalIdentifier, target: resolved.tgt.minimalIdentifier)
                 }
-                // Trigger native system prepareTranslation() prompt once so user doesn't get stuck on a dead banner!
-                requestLanguagePackDownload(source: resolved.src.minimalIdentifier, target: resolved.tgt.minimalIdentifier)
             }
             return .packNotInstalled(source: resolved.src.minimalIdentifier, target: resolved.tgt.minimalIdentifier)
         case .unsupported, .unavailable:
@@ -308,13 +315,24 @@ final class AppleTranslationBridge: ObservableObject {
         #endif
     }
 
+    func confirmPendingPackDownload() {
+        guard let prompt = pendingPackDownloadPrompt else { return }
+        pendingPackDownloadPrompt = nil
+        requestLanguagePackDownload(source: prompt.source, target: prompt.target)
+    }
+
+    func dismissPendingPackDownload() {
+        pendingPackDownloadPrompt = nil
+    }
+
     func translateIfInstalled(_ texts: [String], sourceHint: String? = nil, target: String) async -> [String]? {
         let outcome = await translateWithOutcome(texts, sourceHint: sourceHint, target: target, allowAutoPrepare: false)
         if case .translated(let list) = outcome { return list }
         return nil
     }
 
-    /// Prompts iOS to download the offline Apple language pack for the resolved pair.
+    /// Prompts iOS to download the offline Apple language pack for the resolved pair,
+    /// then automatically translates the active page (DOM + images) on success.
     func requestLanguagePackDownload(source: String = "en", target: String) {
         guard #available(iOS 18.0, *) else { return }
         #if canImport(Translation)
@@ -336,16 +354,30 @@ final class AppleTranslationBridge: ObservableObject {
             ) { [weak self] outcome in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    if case .failed(let msg) = outcome {
+                    switch outcome {
+                    case .translated:
+                        self.invalidateNegativeCache()
+                        await self.refreshPackStatus(source: srcLang.minimalIdentifier, target: tgtLang.minimalIdentifier)
+                        let tgtCode = AppSettings.shared.translationTarget.rawValue
+                        if BrowserStore.shared.activeTab?.url != nil {
+                            BrowserStore.shared.showToast(
+                                L10n.t("Пакет установлен — перевожу страницу", "Pack installed — translating page"),
+                                symbol: "checkmark.circle.fill",
+                                style: .success
+                            )
+                            BrowserStore.shared.retranslateActivePageCommand?(tgtCode)
+                        }
+                    case .failed(let msg):
                         self.lastPackError = msg
+                        self.autoPromptedPairs.remove(pairKey)
                         BrowserStore.shared.showToast(
                             L10n.t("Не удалось загрузить пакет: \(msg.prefix(48))", "Pack download failed: \(msg.prefix(48))"),
                             symbol: "exclamationmark.triangle.fill",
                             style: .warning
                         )
+                    default:
+                        break
                     }
-                    self.invalidateNegativeCache()
-                    await self.refreshPackStatus(source: srcLang.minimalIdentifier, target: tgtLang.minimalIdentifier)
                 }
             }
             self.enqueue(job)

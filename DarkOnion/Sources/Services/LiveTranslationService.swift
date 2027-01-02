@@ -128,19 +128,22 @@ actor LiveTranslationService {
         if protectedMode {
             if case .packNotInstalled(let srcCode, let tgtCode) = nativeOutcome,
                Date().timeIntervalSince(lastFallbackWarningAt) > 25 {
-                lastFallbackWarningAt = Date()
-                await MainActor.run {
-                    let torWarn = (useTor || torWanted)
-                        ? L10n.t(" (Tor активен — внешний перевод заблокирован)", " (Tor active — external translation blocked)")
-                        : ""
-                    BrowserStore.shared.showToast(
-                        L10n.t(
-                            "Требуется пакет Apple \(srcCode)→\(tgtCode)\(torWarn)",
-                            "Apple \(srcCode)→\(tgtCode) pack required\(torWarn)"
-                        ),
-                        symbol: "arrow.down.circle",
-                        style: .warning
-                    )
+                let promptVisible = await MainActor.run { AppleTranslationBridge.shared.pendingPackDownloadPrompt != nil }
+                if !promptVisible {
+                    lastFallbackWarningAt = Date()
+                    await MainActor.run {
+                        let torWarn = (useTor || torWanted)
+                            ? L10n.t(" (Tor активен — внешний перевод заблокирован)", " (Tor active — external translation blocked)")
+                            : ""
+                        BrowserStore.shared.showToast(
+                            L10n.t(
+                                "Требуется пакет Apple \(srcCode)→\(tgtCode)\(torWarn)",
+                                "Apple \(srcCode)→\(tgtCode) pack required\(torWarn)"
+                            ),
+                            symbol: "arrow.down.circle",
+                            style: .warning
+                        )
+                    }
                 }
             }
             return (output, flags)

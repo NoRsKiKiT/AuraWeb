@@ -24,6 +24,8 @@ final class VaultAuthManager: ObservableObject {
         isIncognitoUnlocked = false
         lastError = nil
         BrowserStore.shared.purgeSensitiveSnapshots(scopes: [.incognito, .vault])
+        WebViewPool.shared.evictScope(.incognito)
+        WebViewPool.shared.evictScope(.vault)
         NotificationCenter.default.post(name: .darkOnionLockLocalStorage, object: nil)
     }
 
@@ -31,12 +33,14 @@ final class VaultAuthManager: ObservableObject {
         isUnlocked = false
         lastError = nil
         BrowserStore.shared.purgeSensitiveSnapshots(scopes: [.vault])
+        WebViewPool.shared.evictScope(.vault)
     }
 
     func lockIncognitoOnly() {
         isIncognitoUnlocked = false
         lastError = nil
         BrowserStore.shared.purgeSensitiveSnapshots(scopes: [.incognito])
+        WebViewPool.shared.evictScope(.incognito)
     }
 
     func unlockIncognitoFromAuthorizedVault() {

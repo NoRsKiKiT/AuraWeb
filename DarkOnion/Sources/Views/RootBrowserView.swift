@@ -8,6 +8,7 @@ struct RootBrowserView: View {
     @ObservedObject var vaultAuth: VaultAuthManager
     @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
     @ObservedObject private var passwordManager = PasswordManagerService.shared
+    @ObservedObject private var translationBridge = AppleTranslationBridge.shared
 
     @StateObject private var voiceService = VoiceSearchService()
     @State private var showVoiceSheet = false
@@ -53,33 +54,40 @@ struct RootBrowserView: View {
                     .allowsHitTesting(store.showTabsOverview || p > 0.85)
                     .zIndex(store.showTabsOverview && p >= 0.99 ? 26 : 4)
 
-                    // Active Tab Layer (shrinks, offsets up, rounds corners smoothly on swipe-up; WKWebView NEVER recreated!)
-                    Group {
-                        if let tab = store.activeTab, let url = tab.url {
-                            if tor.shouldBlockClearnetRequests || (tab.isOnion && !tor.hasLiveProxy) {
-                                torWaitingInterstitial(url: url)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
-                            } else {
-                                WebViewContainer(
-                                    tab: tab,
-                                    url: url,
-                                    proxyGeneration: tor.proxyGeneration,
-                                    store: store,
-                                    tor: tor,
-                                    settings: settings
-                                )
-                                .id("\(tab.id.uuidString)-\(tor.socksPort)-\(tor.circuitResetEpoch)")
-                                .ignoresSafeArea(edges: .bottom)
-                                .overlay {
-                                    if settings.comicBrightnessDimmer > 0.01 {
-                                        Color.black.opacity(settings.comicBrightnessDimmer)
-                                            .allowsHitTesting(false)
-                                            .ignoresSafeArea()
-                                    }
-                                }
+                    // Active Tab Layer (shrinks, offsets up, rounds corners smoothly on swipe-up; pooled WKWebViews NEVER recreated on tab switch!)
+                    ZStack {
+                        let currentTab = store.activeTab
+                        let currentURL = currentTab?.url
+                        let isBlockedByTor = (currentURL != nil) && (tor.shouldBlockClearnetRequests || (currentTab?.isOnion == true && !tor.hasLiveProxy))
+                        let showWebView = (currentURL != nil) && !isBlockedByTor
+                        let barInset = metrics.bottomBarCapsuleHeight + metrics.bottomBarPaddingBottom + 16
+
+                        // Permanently mounted host backed by RAM-only LRU WebViewPool (0ms instant switch, zero black flash)
+                        WebViewContainer(
+                            activeTab: currentTab,
+                            activeURL: currentURL,
+                            bottomBarInset: barInset,
+                            proxyGeneration: tor.proxyGeneration,
+                            store: store,
+                            tor: tor,
+                            settings: settings
+                        )
+                        .ignoresSafeArea(edges: .bottom)
+                        .opacity(showWebView ? 1 : 0)
+                        .allowsHitTesting(showWebView)
+                        .overlay {
+                            if showWebView && settings.comicBrightnessDimmer > 0.01 {
+                                Color.black.opacity(settings.comicBrightnessDimmer)
+                                    .allowsHitTesting(false)
+                                    .ignoresSafeArea()
                             }
-                        } else {
+                        }
+
+                        if let url = currentURL, isBlockedByTor {
+                            torWaitingInterstitial(url: url)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+                        } else if currentURL == nil {
                             StartPageView(
                                 metrics: metrics,
                                 store: store,
@@ -183,7 +191,7 @@ struct RootBrowserView: View {
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                     }
-                    .padding(.bottom, (store.isBarCollapsed && store.activeTab?.url != nil ? 44 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 6)
+                    .padding(.bottom, (settings.autoHideBarOnScroll && store.isBarCollapsed && store.activeTab?.url != nil ? 38 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 6)
                     .opacity(barOpacity)
                     .zIndex(13)
 
@@ -204,7 +212,7 @@ struct RootBrowserView: View {
                             }
                         }
                         .padding(.trailing, max(12, metrics.horizontalPadding - 2))
-                        .padding(.bottom, (store.isBarCollapsed ? 38 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 14)
+                        .padding(.bottom, (settings.autoHideBarOnScroll && store.isBarCollapsed ? 36 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 14)
                         .transition(.scale(scale: 0.85, anchor: .trailing).combined(with: .opacity))
                         .zIndex(14)
                     }
@@ -235,7 +243,7 @@ struct RootBrowserView: View {
 
                     // Floating iOS Liquid Glass Shield Menu (silky separated backdrop + spring popover)
                     if store.showShieldMenu {
-                        Color.black.opacity(settings.themeMode == .light ? 0.16 : 0.36)
+                        Color.black.opacity(settings.themeMode.resolvedIsLight ? 0.16 : 0.36)
                             .ignoresSafeArea()
                             .onTapGesture {
                                 withAnimation(Motion.popover(reduced: settings.reducedMotionOverride)) {
@@ -352,6 +360,16 @@ struct RootBrowserView: View {
             store.showScrollEdgeButton = false
             store.isNearPageBottom = false
         }
+        .onChange(of: settings.autoHideBarOnScroll) { _, enabled in
+            if !enabled && store.isBarCollapsed {
+                withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                    store.isBarCollapsed = false
+                }
+            }
+        }
+        .onChange(of: WebViewContainer.securitySignature(tor: tor, settings: settings)) { _, sig in
+            WebViewPool.shared.syncSecuritySignature(sig)
+        }
         .sheet(isPresented: $store.showAddFavoriteSheet) { AddFavoriteSheet(store: store, settings: settings) }
         .sheet(isPresented: $store.showBookmarksSheet) { BookmarksManagerView(store: store, settings: settings) }
         .sheet(isPresented: $store.showPerSiteSheet) {
@@ -428,6 +446,22 @@ struct RootBrowserView: View {
             Text(L10n.t(
                 "Без подключения к сети Tor сайт .onion не откроется. Включить Tor сейчас?",
                 "You cannot access .onion sites without Tor. Connect Tor now?"
+            ))
+        }
+        .alert(L10n.t("Скачать пакет перевода?", "Download Language Pack?"), isPresented: Binding(
+            get: { translationBridge.pendingPackDownloadPrompt != nil },
+            set: { if !$0 { translationBridge.dismissPendingPackDownload() } }
+        )) {
+            Button(L10n.t("Отмена", "Cancel"), role: .cancel) {
+                translationBridge.dismissPendingPackDownload()
+            }
+            Button(L10n.t("Скачать локально", "Download Locally")) {
+                translationBridge.confirmPendingPackDownload()
+            }
+        } message: {
+            Text(L10n.t(
+                "Загрузка языкового пакета выполняется системной службой Apple вне Tor. Скачать локальный пакет?",
+                "Downloading the language pack uses Apple's system service outside Tor. Download the local pack?"
             ))
         }
     }
@@ -520,7 +554,7 @@ struct RootBrowserView: View {
     // MARK: - Chrome-style Password Save Prompt & Face ID Autofill Pill
 
     private func passwordSaveBanner(_ pending: PendingPasswordSave) -> some View {
-        let isLight = settings.themeMode == .light
+        let isLight = settings.themeMode.resolvedIsLight
         let primary = ThemePalette.primaryText(highContrast: true)
         let secondary = ThemePalette.secondaryText(highContrast: true)
         return HStack(spacing: 10) {
@@ -572,7 +606,7 @@ struct RootBrowserView: View {
     }
 
     private var scrollEdgePill: some View {
-        let isLight = settings.themeMode == .light
+        let isLight = settings.themeMode.resolvedIsLight
         let fg: Color = isLight ? Color(hex: "1C1C1E") : .white
         let divColor: Color = isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.14)
         return VStack(spacing: 0) {
@@ -716,7 +750,7 @@ struct RootBrowserView: View {
     // MARK: - Context-Aware Liquid Glass Shield Menu (Home: Tor-only | Website: Tor + Aura Block + Translate + Privacy)
 
     private func shieldGlassPopoverMenu(metrics: DeviceMetrics) -> some View {
-        let isLight = settings.themeMode == .light
+        let isLight = settings.themeMode.resolvedIsLight
         let fg: Color = isLight ? Color(hex: "1C1C1E") : .white
         let subFg: Color = isLight ? Color.black.opacity(0.48) : Color.white.opacity(0.58)
         let divColor: Color = isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.11)

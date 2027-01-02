@@ -2,15 +2,205 @@ import SwiftUI
 import WebKit
 import UIKit
 
+// MARK: - RAM-Only LRU WKWebView Pool (Instant Safari-style tab switching, zero disk cache)
+
+@MainActor
+final class WebViewPool {
+    static let shared = WebViewPool()
+
+    final class Entry {
+        let tabID: UUID
+        let scope: TabScope
+        let securitySignature: String
+        let webView: WKWebView
+        let coordinator: WebViewContainer.Coordinator
+        var lastUsedAt: Date = Date()
+
+        init(tabID: UUID, scope: TabScope, securitySignature: String, webView: WKWebView, coordinator: WebViewContainer.Coordinator) {
+            self.tabID = tabID
+            self.scope = scope
+            self.securitySignature = securitySignature
+            self.webView = webView
+            self.coordinator = coordinator
+        }
+    }
+
+    private let maxEntries = 7
+    private var entries: [UUID: Entry] = [:]
+    private var lruOrder: [UUID] = []
+    private var activeTabID: UUID?
+    private var currentSecuritySignature: String = ""
+    private nonisolated(unsafe) var memoryWarningObserver: NSObjectProtocol?
+
+    private init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.trimForMemoryWarning()
+            }
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+    }
+
+    func syncSecuritySignature(_ sig: String) {
+        if !currentSecuritySignature.isEmpty && currentSecuritySignature != sig {
+            purgeAll(reason: "security-change")
+        }
+        currentSecuritySignature = sig
+    }
+
+    func entry(for tabID: UUID) -> Entry? {
+        entries[tabID]
+    }
+
+    func activate(tabID: UUID?) {
+        if let prev = activeTabID, prev != tabID {
+            entries[prev]?.coordinator.isActiveEntry = false
+        }
+        activeTabID = tabID
+        if let tabID, let e = entries[tabID] {
+            e.coordinator.isActiveEntry = true
+            touch(tabID: tabID)
+        }
+    }
+
+    func store(_ entry: Entry) {
+        if let existing = entries[entry.tabID] {
+            teardown(existing)
+        }
+        entries[entry.tabID] = entry
+        touch(tabID: entry.tabID)
+        evictOverflowIfNeeded()
+    }
+
+    func touch(tabID: UUID) {
+        lruOrder.removeAll { $0 == tabID }
+        lruOrder.append(tabID)
+        entries[tabID]?.lastUsedAt = Date()
+    }
+
+    func evict(tabID: UUID) {
+        lruOrder.removeAll { $0 == tabID }
+        if activeTabID == tabID { activeTabID = nil }
+        if let entry = entries.removeValue(forKey: tabID) {
+            teardown(entry)
+        }
+    }
+
+    func evictScope(_ scope: TabScope) {
+        let targets = entries.values.filter { $0.scope == scope }.map(\.tabID)
+        guard !targets.isEmpty else { return }
+        for id in targets { evict(tabID: id) }
+        TorManager.shared.appendLog("WebViewPool evictScope (count=\(targets.count))")
+    }
+
+    func purgeAll(reason: String) {
+        let count = entries.count
+        let all = Array(entries.values)
+        entries.removeAll()
+        lruOrder.removeAll()
+        activeTabID = nil
+        for entry in all {
+            teardown(entry)
+        }
+        if count > 0 {
+            TorManager.shared.appendLog("WebViewPool purgeAll (\(reason), count=\(count))")
+        }
+    }
+
+    private func evictOverflowIfNeeded() {
+        while lruOrder.count > maxEntries {
+            guard let victimID = lruOrder.first(where: { $0 != activeTabID }) else { break }
+            evict(tabID: victimID)
+        }
+    }
+
+    private func trimForMemoryWarning() {
+        let victims = lruOrder.filter { $0 != activeTabID }
+        guard !victims.isEmpty else { return }
+        for id in victims { evict(tabID: id) }
+        TorManager.shared.appendLog("WebViewPool memoryWarning trimmed=\(victims.count)")
+    }
+
+    private func teardown(_ entry: Entry) {
+        entry.coordinator.isActiveEntry = false
+        entry.coordinator.invalidateObservers()
+        let ucc = entry.webView.configuration.userContentController
+        ucc.removeScriptMessageHandler(forName: "darkOnionStats", contentWorld: .page)
+        ucc.removeScriptMessageHandler(forName: "darkOnionClient", contentWorld: .defaultClient)
+        entry.webView.scrollView.delegate = nil
+        entry.webView.navigationDelegate = nil
+        entry.webView.uiDelegate = nil
+        entry.webView.stopLoading()
+        entry.webView.removeFromSuperview()
+        if BrowserStore.shared.boundWebViewID == ObjectIdentifier(entry.webView) {
+            BrowserStore.shared.boundWebViewID = nil
+            BrowserStore.shared.passwordFieldFocused = false
+        }
+    }
+}
+
+final class WebViewPoolHostView: UIView {
+    private weak var displayedWebView: WKWebView?
+
+    func display(_ webView: WKWebView?) {
+        if displayedWebView === webView {
+            if let webView {
+                if webView.superview !== self {
+                    webView.frame = bounds
+                    webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                    addSubview(webView)
+                }
+                webView.isHidden = false
+                bringSubviewToFront(webView)
+            }
+            return
+        }
+        displayedWebView?.isHidden = true
+        displayedWebView = webView
+        guard let webView else { return }
+        if webView.superview !== self {
+            webView.frame = bounds
+            webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addSubview(webView)
+        }
+        webView.isHidden = false
+        bringSubviewToFront(webView)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for sub in subviews {
+            if sub.frame != bounds {
+                sub.frame = bounds
+            }
+        }
+    }
+}
+
 struct WebViewContainer: UIViewRepresentable {
-    let tab: TabItem
-    let url: URL
+    let activeTab: TabItem?
+    let activeURL: URL?
+    let bottomBarInset: CGFloat
     let proxyGeneration: UUID
     @ObservedObject var store: BrowserStore
     @ObservedObject var tor: TorManager
     @ObservedObject var settings: AppSettings
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeCoordinator() -> HostBridge { HostBridge() }
+    final class HostBridge {}
+
+    static func securitySignature(tor: TorManager, settings: AppSettings) -> String {
+        "\(tor.socksPort)|\(tor.circuitResetEpoch)|\(tor.proxyGeneration.uuidString)|\(tor.hasLiveProxy ? 1 : 0)|\(tor.shouldBlockClearnetRequests ? 1 : 0)|\(tor.torSessionWanted ? 1 : 0)|\(settings.lockdownModeInTor ? 1 : 0)|\(settings.lockdownModeAlways ? 1 : 0)|\(settings.securityLevel.rawValue)"
+    }
 
     static func isAllowedLocalFileURL(_ url: URL) -> Bool {
         guard url.isFileURL else { return false }
@@ -48,16 +238,122 @@ struct WebViewContainer: UIViewRepresentable {
         }
     }
 
-    func makeUIView(context: Context) -> WKWebView {
-        let (webView, pendingRules) = buildWebView(coordinator: context.coordinator)
+    private static func themeHostBackground(settings: AppSettings) -> UIColor {
+        ThemePalette.isLight
+            ? UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1)
+            : (settings.pureOLEDBlack ? .black : UIColor(red: 0.07, green: 0.07, blue: 0.09, alpha: 1))
+    }
+
+    func makeUIView(context: Context) -> WebViewPoolHostView {
+        let host = WebViewPoolHostView()
+        host.backgroundColor = Self.themeHostBackground(settings: settings)
+        host.isOpaque = true
+        return host
+    }
+
+    func updateUIView(_ host: WebViewPoolHostView, context: Context) {
+        host.backgroundColor = Self.themeHostBackground(settings: settings)
+        let secSig = Self.securitySignature(tor: tor, settings: settings)
+        WebViewPool.shared.syncSecuritySignature(secSig)
+
+        guard let tab = activeTab, let url = activeURL else {
+            WebViewPool.shared.activate(tabID: nil)
+            host.display(nil)
+            return
+        }
+
+        if tor.shouldBlockClearnetRequests || (tab.isOnion && !tor.hasLiveProxy) {
+            WebViewPool.shared.activate(tabID: nil)
+            host.display(nil)
+            return
+        }
+
+        let targetBottomInset = max(72, bottomBarInset)
+
+        if let existing = WebViewPool.shared.entry(for: tab.id),
+           existing.scope == tab.scope,
+           existing.securitySignature == secSig {
+            let coord = existing.coordinator
+            let wv = existing.webView
+            let wasAlreadyActive = coord.isActiveEntry
+            coord.parent = self
+            coord.tabSnapshot = tab
+            coord.currentTabURL = url
+            let bg = Self.themeHostBackground(settings: settings)
+            wv.backgroundColor = bg
+            wv.scrollView.backgroundColor = bg
+            wv.scrollView.indicatorStyle = ThemePalette.isLight ? .black : .white
+            if abs(wv.scrollView.contentInset.bottom - targetBottomInset) > 1 {
+                wv.scrollView.contentInset.bottom = targetBottomInset
+                wv.scrollView.verticalScrollIndicatorInsets.bottom = targetBottomInset
+            }
+            wv.scrollView.refreshControl?.isEnabled = settings.pullToRefreshEnabled
+
+            WebViewPool.shared.activate(tabID: tab.id)
+            host.display(wv)
+
+            if !wasAlreadyActive || store.boundWebViewID != ObjectIdentifier(wv) {
+                coord.attachHandlers(to: wv)
+                syncStoreState(from: existing)
+            }
+
+            if coord.lastRequestedURLString != url.absoluteString {
+                coord.lastRequestedURLString = url.absoluteString
+                if wv.url?.absoluteString != url.absoluteString {
+                    if url.isFileURL {
+                        if Self.isAllowedLocalFileURL(url) {
+                            wv.configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+                            wv.loadFileURL(url, allowingReadAccessTo: url)
+                        }
+                    } else if !tor.shouldBlockClearnetRequests {
+                        TorManager.shared.appendLog("WKWebView navigate existing (port=\(tor.socksPort))")
+                        wv.load(URLRequest(url: url))
+                    }
+                }
+            }
+
+            let pref = settings.preference(for: wv.url?.host ?? url.host)
+            let desktop = pref.desktopMode ?? tab.desktopMode
+            let mobileAdapt = !desktop
+            if coord.lastDesktopState != desktop {
+                coord.lastDesktopState = desktop
+                coord.lastMobileAdaptState = mobileAdapt
+                wv.customUserAgent = Self.userAgent(desktop: desktop, randomize: settings.randomizeUserAgent)
+                wv.configuration.defaultWebpagePreferences.preferredContentMode = desktop ? .desktop : .mobile
+                wv.reload()
+            } else if coord.lastMobileAdaptState != mobileAdapt {
+                coord.lastMobileAdaptState = mobileAdapt
+                wv.evaluateJavaScript(ContentBlockerService.mobileViewportAdaptScriptSource(enabled: mobileAdapt), in: nil, in: .defaultClient, completionHandler: nil)
+            }
+            return
+        }
+
+        // Pool miss (or stale scope/securitySignature): build a fresh isolated WKWebView
+        let coord = Coordinator(self, tab: tab, url: url)
+        let (webView, pendingRules) = buildWebView(tab: tab, url: url, coordinator: coord)
+        webView.scrollView.contentInset.bottom = targetBottomInset
+        webView.scrollView.verticalScrollIndicatorInsets.bottom = targetBottomInset
         let initPref = settings.preference(for: url.host)
-        context.coordinator.currentTabID = tab.id
-        context.coordinator.lastRequestedURLString = url.absoluteString
-        context.coordinator.lastCircuitResetEpoch = tor.circuitResetEpoch
-        context.coordinator.lastSocksPort = tor.socksPort
-        context.coordinator.lastDesktopState = initPref.desktopMode ?? tab.desktopMode
-        context.coordinator.lastMobileAdaptState = !(initPref.desktopMode ?? tab.desktopMode)
-        context.coordinator.attachHandlers(to: webView)
+        coord.currentTabID = tab.id
+        coord.lastRequestedURLString = url.absoluteString
+        coord.lastCircuitResetEpoch = tor.circuitResetEpoch
+        coord.lastSocksPort = tor.socksPort
+        coord.lastDesktopState = initPref.desktopMode ?? tab.desktopMode
+        coord.lastMobileAdaptState = !(initPref.desktopMode ?? tab.desktopMode)
+
+        let entry = WebViewPool.Entry(
+            tabID: tab.id,
+            scope: tab.scope,
+            securitySignature: secSig,
+            webView: webView,
+            coordinator: coord
+        )
+        WebViewPool.shared.store(entry)
+        WebViewPool.shared.activate(tabID: tab.id)
+        host.display(webView)
+        coord.attachHandlers(to: webView)
+        syncStoreState(from: entry)
+
         let targetURL = url
         let loadTarget: @MainActor (WKWebView) -> Void = { wv in
             if targetURL.isFileURL {
@@ -65,12 +361,12 @@ struct WebViewContainer: UIViewRepresentable {
                 wv.configuration.defaultWebpagePreferences.allowsContentJavaScript = false
                 wv.loadFileURL(targetURL, allowingReadAccessTo: targetURL)
             } else {
-                let blocked = context.coordinator.parent.tor.shouldBlockClearnetRequests
+                let blocked = coord.parent.tor.shouldBlockClearnetRequests
                 guard !blocked else {
                     TorManager.shared.appendLog("WKWebView loadTarget skipped (kill-switch)")
                     return
                 }
-                TorManager.shared.appendLog("WKWebView loadTarget issued (port=\(context.coordinator.parent.tor.socksPort))")
+                TorManager.shared.appendLog("WKWebView loadTarget issued (port=\(coord.parent.tor.socksPort))")
                 wv.load(URLRequest(url: targetURL))
             }
         }
@@ -81,8 +377,8 @@ struct WebViewContainer: UIViewRepresentable {
             let expectedTabID = tab.id
             let totalRules = pendingRules.count
             let startAt = CFAbsoluteTimeGetCurrent()
-            Task { @MainActor [weak webView, weak ucc] in
-                guard let webView, let ucc else { return }
+            Task { @MainActor [weak webView, weak ucc, weak coord] in
+                guard let webView, let ucc, let coord else { return }
                 var attached = 0
                 await withTaskGroup(of: WKContentRuleList?.self) { group in
                     for loader in pendingRules {
@@ -97,80 +393,38 @@ struct WebViewContainer: UIViewRepresentable {
                 }
                 let elapsedMs = Int(((CFAbsoluteTimeGetCurrent() - startAt) * 1000.0).rounded())
                 TorManager.shared.appendLog("pendingRules done (attached=\(attached)/\(totalRules), \(elapsedMs)ms)")
-                if webView.navigationDelegate != nil && context.coordinator.currentTabID == expectedTabID {
+                if webView.navigationDelegate != nil && coord.currentTabID == expectedTabID {
                     loadTarget(webView)
                 }
             }
         }
-        return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        context.coordinator.parent = self
-        let tabChanged = context.coordinator.currentTabID != tab.id
-        let requestedURLChanged = context.coordinator.lastRequestedURLString != url.absoluteString
-        if tabChanged || requestedURLChanged {
-            context.coordinator.currentTabID = tab.id
-            context.coordinator.lastRequestedURLString = url.absoluteString
-            if webView.url?.absoluteString != url.absoluteString {
-                if url.isFileURL {
-                    if Self.isAllowedLocalFileURL(url) {
-                        webView.configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-                        webView.loadFileURL(url, allowingReadAccessTo: url)
-                    }
-                } else if !tor.shouldBlockClearnetRequests {
-                    TorManager.shared.appendLog("WKWebView updateUIView load (port=\(tor.socksPort))")
-                    webView.load(URLRequest(url: url))
-                }
+    private func syncStoreState(from entry: WebViewPool.Entry) {
+        let storeRef = store
+        Task { @MainActor [weak entry] in
+            guard let entry, entry.coordinator.isActiveEntry else { return }
+            let wv = entry.webView
+            let scheme = wv.url?.scheme?.lowercased() ?? ""
+            storeRef.isLoading = wv.isLoading
+            storeRef.loadProgress = wv.isLoading ? wv.estimatedProgress : 0
+            storeRef.canGoBack = wv.canGoBack
+            storeRef.canGoForward = wv.canGoForward
+            storeRef.isPageTranslated = entry.coordinator.lastKnownTranslatedState
+            if scheme == "http" || scheme == "https" {
+                storeRef.activePageHasOnlySecureContent = wv.hasOnlySecureContent && scheme == "https"
+            } else {
+                storeRef.activePageHasOnlySecureContent = true
             }
         }
-        if tor.hasLiveProxy && (context.coordinator.lastCircuitResetEpoch != tor.circuitResetEpoch || context.coordinator.lastSocksPort != tor.socksPort) {
-            context.coordinator.lastCircuitResetEpoch = tor.circuitResetEpoch
-            context.coordinator.lastSocksPort = tor.socksPort
-            if !url.isFileURL && !tor.shouldBlockClearnetRequests {
-                TorManager.shared.appendLog("WKWebView reload (port=\(tor.socksPort), epoch=\(tor.circuitResetEpoch))")
-                if webView.url != nil {
-                    webView.reload()
-                } else {
-                    webView.load(URLRequest(url: url))
-                }
-            }
-        }
-        let pref = settings.preference(for: webView.url?.host ?? url.host)
-        let desktop = pref.desktopMode ?? tab.desktopMode
-        let mobileAdapt = !desktop
-        if context.coordinator.lastDesktopState != desktop {
-            context.coordinator.lastDesktopState = desktop
-            context.coordinator.lastMobileAdaptState = mobileAdapt
-            webView.customUserAgent = Self.userAgent(desktop: desktop, randomize: settings.randomizeUserAgent)
-            webView.configuration.defaultWebpagePreferences.preferredContentMode = desktop ? .desktop : .mobile
-            webView.reload()
-        } else if context.coordinator.lastMobileAdaptState != mobileAdapt {
-            context.coordinator.lastMobileAdaptState = mobileAdapt
-            webView.evaluateJavaScript(ContentBlockerService.mobileViewportAdaptScriptSource(enabled: mobileAdapt), in: nil, in: .defaultClient, completionHandler: nil)
-        }
-        webView.scrollView.refreshControl?.isEnabled = settings.pullToRefreshEnabled
-        if store.boundWebViewID != ObjectIdentifier(webView) {
-            context.coordinator.attachHandlers(to: webView)
-        }
     }
 
-    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
-        coordinator.invalidateObservers()
-        let ucc = webView.configuration.userContentController
-        ucc.removeScriptMessageHandler(forName: "darkOnionStats", contentWorld: .page)
-        ucc.removeScriptMessageHandler(forName: "darkOnionClient", contentWorld: .defaultClient)
-        webView.scrollView.delegate = nil
-        webView.navigationDelegate = nil
-        webView.uiDelegate = nil
-        webView.stopLoading()
-        if coordinator.parent.store.boundWebViewID == ObjectIdentifier(webView) {
-            coordinator.parent.store.boundWebViewID = nil
-            coordinator.parent.store.passwordFieldFocused = false
-        }
+    static func dismantleUIView(_ host: WebViewPoolHostView, coordinator: HostBridge) {
+        // Pool entries stay alive in RAM across temporary view updates and are purged explicitly on tab close, lock, memory warning, or Tor/security change.
+        host.display(nil)
     }
 
-    private func buildWebView(coordinator: Coordinator) -> (WKWebView, [() async -> WKContentRuleList?]) {
+    private func buildWebView(tab: TabItem, url: URL, coordinator: Coordinator) -> (WKWebView, [() async -> WKContentRuleList?]) {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.dataDetectorTypes = settings.dataDetectorsEnabled ? [.phoneNumber, .link, .calendarEvent] : []
@@ -369,6 +623,10 @@ struct WebViewContainer: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var parent: WebViewContainer
+        var tabSnapshot: TabItem
+        var currentTabURL: URL
+        var isActiveEntry: Bool = false
+        var lastKnownTranslatedState: Bool = false
         var currentTabID: UUID?
         var lastRequestedURLString: String?
         var lastCircuitResetEpoch: Int = 0
@@ -398,7 +656,11 @@ struct WebViewContainer: UIViewRepresentable {
         private var errorPageFailingURL: URL?
         private var isLoadingErrorPage = false
 
-        init(_ parent: WebViewContainer) { self.parent = parent }
+        init(_ parent: WebViewContainer, tab: TabItem, url: URL) {
+            self.parent = parent
+            self.tabSnapshot = tab
+            self.currentTabURL = url
+        }
 
         func invalidateObservers() {
             progressObs?.invalidate(); progressObs = nil
@@ -421,7 +683,7 @@ struct WebViewContainer: UIViewRepresentable {
                 if abs(p - self.lastEmittedProgress) >= 0.015 || p == 0 || p >= 1.0 {
                     self.lastEmittedProgress = p
                     DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
+                        guard let self, self.isActiveEntry else { return }
                         withAnimation(Motion.progress(reduced: self.parent.settings.reducedMotionOverride)) {
                             self.parent.store.loadProgress = p
                         }
@@ -431,20 +693,22 @@ struct WebViewContainer: UIViewRepresentable {
             loadingObs = webView.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in
                 let loading = wv.isLoading
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.parent.store.isLoading != loading else { return }
+                    guard let self, self.isActiveEntry, self.parent.store.isLoading != loading else { return }
                     self.parent.store.isLoading = loading
                 }
             }
             backObs = webView.observe(\.canGoBack, options: [.new]) { [weak self] wv, _ in
                 let can = wv.canGoBack
                 DispatchQueue.main.async { [weak self] in
-                    self?.parent.store.canGoBack = can
+                    guard let self, self.isActiveEntry else { return }
+                    self.parent.store.canGoBack = can
                 }
             }
             forwardObs = webView.observe(\.canGoForward, options: [.new]) { [weak self] wv, _ in
                 let can = wv.canGoForward
                 DispatchQueue.main.async { [weak self] in
-                    self?.parent.store.canGoForward = can
+                    guard let self, self.isActiveEntry else { return }
+                    self.parent.store.canGoForward = can
                 }
             }
             titleObs = webView.observe(\.title, options: [.new]) { [weak self] wv, _ in
@@ -474,7 +738,7 @@ struct WebViewContainer: UIViewRepresentable {
                 let secure = wv.hasOnlySecureContent
                 let scheme = wv.url?.scheme?.lowercased() ?? ""
                 DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.isActiveEntry else { return }
                     if scheme == "http" || scheme == "https" {
                         self.parent.store.activePageHasOnlySecureContent = secure && scheme == "https"
                     } else {
@@ -485,8 +749,8 @@ struct WebViewContainer: UIViewRepresentable {
             if let old = comicScrollObserver {
                 NotificationCenter.default.removeObserver(old)
             }
-            comicScrollObserver = NotificationCenter.default.addObserver(forName: .darkOnionComicScroll, object: nil, queue: .main) { [weak webView] note in
-                guard let webView, let dir = note.object as? Int else { return }
+            comicScrollObserver = NotificationCenter.default.addObserver(forName: .darkOnionComicScroll, object: nil, queue: .main) { [weak self, weak webView] note in
+                guard let self, self.isActiveEntry, let webView, let dir = note.object as? Int else { return }
                 let sv = webView.scrollView
                 let step = sv.bounds.height * 0.86
                 let minY = -sv.adjustedContentInset.top
@@ -599,13 +863,21 @@ struct WebViewContainer: UIViewRepresentable {
                 let translateImgs = self?.parent.settings.translateImagesOnPage ?? true
                 webView.evaluateJavaScript(PageTranslationScript.livePageTranslateScriptSource(target: lang, translateImages: translateImgs), in: nil, in: .defaultClient, completionHandler: nil)
             }
+            store.retranslateActivePageCommand = { [weak webView, weak self] lang in
+                guard let webView, let self else { return }
+                self.parent.store.activeTranslatedLanguage = lang
+                let translateImgs = self.parent.settings.translateImagesOnPage
+                webView.evaluateJavaScript("if (window.__doRestoreOriginal) { window.__doRestoreOriginal(false); } window.__doTranslateActive = false; window.__doTranslateLang = '';", in: nil, in: .defaultClient) { [weak webView] _ in
+                    webView?.evaluateJavaScript(PageTranslationScript.livePageTranslateScriptSource(target: lang, translateImages: translateImgs), in: nil, in: .defaultClient, completionHandler: nil)
+                }
+            }
             store.setTranslateImagesCommand = { [weak webView] enabled in
                 webView?.evaluateJavaScript("window.__doSetTranslateImages && window.__doSetTranslateImages(\(enabled ? "true" : "false"));", in: nil, in: .defaultClient, completionHandler: nil)
             }
             store.captureActiveSnapshotCommand = { [weak webView, weak self] in
                 guard let webView, let self, let tabID = self.currentTabID else { return }
-                if self.parent.tab.scope == .vault && self.parent.settings.vaultBlurPreviews { return }
-                guard self.parent.tab.url != nil else { return }
+                if self.tabSnapshot.scope == .vault && self.parent.settings.vaultBlurPreviews { return }
+                guard self.tabSnapshot.url != nil else { return }
                 let snapCfg = WKSnapshotConfiguration()
                 snapCfg.snapshotWidth = 360
                 webView.takeSnapshot(with: snapCfg) { img, _ in
@@ -823,7 +1095,7 @@ struct WebViewContainer: UIViewRepresentable {
             })
             sheet.addAction(UIAlertAction(title: L10n.t("Открыть в новой вкладке", "Open in New Tab"), style: .default) { [weak self] _ in
                 guard let self else { return }
-                Task { @MainActor in self.parent.store.newTab(scope: self.parent.tab.scope, url: imageURL, makeActive: false) }
+                Task { @MainActor in self.parent.store.newTab(scope: self.tabSnapshot.scope, groupID: self.tabSnapshot.groupID, url: imageURL, makeActive: false) }
             })
             sheet.addAction(UIAlertAction(title: L10n.t("Скопировать ссылку", "Copy Link"), style: .default) { _ in
                 Task { @MainActor in
@@ -923,6 +1195,7 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            guard isActiveEntry else { return }
             let inset = scrollView.adjustedContentInset
             let scrollable = scrollView.contentSize.height - scrollView.bounds.height + inset.top + inset.bottom
             let minY = -inset.top
@@ -950,29 +1223,40 @@ struct WebViewContainer: UIViewRepresentable {
                 let progress = Double((scrollView.contentOffset.y + inset.top) / scrollable)
                 parent.store.updateActiveTabScrollProgress(progress)
             }
-            guard parent.settings.autoHideBarOnScroll, !parent.store.isEditingAddress else { return }
+            guard isActiveEntry else { return }
+            if !parent.settings.autoHideBarOnScroll {
+                if parent.store.isBarCollapsed {
+                    withAnimation(Motion.switcher(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
+                }
+                lastScrollOffsetY = clampedY
+                return
+            }
+            guard !parent.store.isEditingAddress else { return }
             let delta = clampedY - lastScrollOffsetY
             if clampedY < 32 {
                 lastScrollOffsetY = clampedY
                 if parent.store.isBarCollapsed {
-                    withAnimation(Motion.spring(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
+                    withAnimation(Motion.switcher(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
                 }
                 return
             }
-            // Ignore bottom bounce zone jitter when reaching end of page
-            if maxY > 40 && clampedY >= maxY - 12 {
-                lastScrollOffsetY = clampedY
-                return
-            }
-            if delta > 16 {
-                lastScrollOffsetY = clampedY
-                if !parent.store.isBarCollapsed {
-                    withAnimation(Motion.spring(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = true }
-                }
-            } else if delta < -10 {
+            // Safari behavior: expand bar when reaching the bottom of the page so footer controls stay accessible
+            if maxY > 40 && clampedY >= maxY - 24 {
                 lastScrollOffsetY = clampedY
                 if parent.store.isBarCollapsed {
-                    withAnimation(Motion.spring(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
+                    withAnimation(Motion.switcher(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
+                }
+                return
+            }
+            if delta > 20 {
+                lastScrollOffsetY = clampedY
+                if !parent.store.isBarCollapsed {
+                    withAnimation(Motion.switcher(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = true }
+                }
+            } else if delta < -14 {
+                lastScrollOffsetY = clampedY
+                if parent.store.isBarCollapsed {
+                    withAnimation(Motion.switcher(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
                 }
             }
         }
@@ -1117,9 +1401,9 @@ struct WebViewContainer: UIViewRepresentable {
                 }
                 let isSecureOrigin = (currentScheme == "https" && self.parent.store.activePageHasOnlySecureContent)
                     || ((currentScheme == "http" || currentScheme == "https") && currentHost?.hasSuffix(".onion") == true)
-                if mainOriginMatches && isSecureOrigin && self.parent.settings.offerSavePasswords && self.parent.tab.scope != .incognito {
+                if mainOriginMatches && isSecureOrigin && self.parent.settings.offerSavePasswords && self.tabSnapshot.scope != .incognito {
                     if let focused = dict["passwordFieldFocused"] as? Bool {
-                        if self.parent.store.passwordFieldFocused != focused {
+                        if self.isActiveEntry && self.parent.store.passwordFieldFocused != focused {
                             withAnimation(Motion.snappy(reduced: self.parent.settings.reducedMotionOverride)) {
                                 self.parent.store.passwordFieldFocused = focused
                             }
@@ -1138,7 +1422,10 @@ struct WebViewContainer: UIViewRepresentable {
                     }
                 }
                 if mainOriginMatches, let state = dict["pageTranslateState"] as? Bool {
-                    self.parent.store.isPageTranslated = state
+                    self.lastKnownTranslatedState = state
+                    if self.isActiveEntry {
+                        self.parent.store.isPageTranslated = state
+                    }
                     if (dict["userToggled"] as? Bool) == true {
                         self.parent.store.setLiveTranslate(state, for: message.webView?.url)
                     }
@@ -1294,7 +1581,7 @@ struct WebViewContainer: UIViewRepresentable {
             let targetScheme = targetURL?.scheme?.lowercased() ?? ""
             let targetHost = targetURL?.host ?? webView.url?.host
             let pref = parent.settings.preference(for: targetHost)
-            let desktop = pref.desktopMode ?? parent.tab.desktopMode
+            let desktop = pref.desktopMode ?? tabSnapshot.desktopMode
             let torProtected = parent.tor.torSessionWanted
                 || parent.tor.phase.isConnected
                 || parent.tor.activeProxyConfiguration != nil
@@ -1459,22 +1746,27 @@ struct WebViewContainer: UIViewRepresentable {
             Task { @MainActor in
                 let finishedScheme = webView.url?.scheme?.lowercased() ?? ""
                 if self.errorPageFailingURL != nil || (finishedScheme != "http" && finishedScheme != "https") {
-                    self.parent.store.activePageHasOnlySecureContent = true
+                    if self.isActiveEntry { self.parent.store.activePageHasOnlySecureContent = true }
                     return
                 }
                 TorManager.shared.appendLog("didFinish (\(finishedScheme), secure=\(webView.hasOnlySecureContent))")
-                self.parent.store.activePageHasOnlySecureContent = webView.hasOnlySecureContent && finishedScheme == "https"
+                if self.isActiveEntry {
+                    self.parent.store.activePageHasOnlySecureContent = webView.hasOnlySecureContent && finishedScheme == "https"
+                    self.parent.store.isHideElementMode = false
+                }
                 if let urlStr = webView.url?.absoluteString {
                     self.retriedOnionURLs.remove(urlStr)
                 }
-                self.parent.store.isHideElementMode = false
                 let shouldLiveTranslate = self.parent.store.isLiveTranslateEnabled(for: webView.url)
-                self.parent.store.isPageTranslated = shouldLiveTranslate
+                self.lastKnownTranslatedState = shouldLiveTranslate
+                if self.isActiveEntry {
+                    self.parent.store.isPageTranslated = shouldLiveTranslate
+                }
                 if let tabID = self.currentTabID {
                     self.parent.store.updateTabMeta(tabID: tabID, url: webView.url, title: webView.title)
                 }
                 let pref = self.parent.settings.preference(for: webView.url?.host)
-                let desktop = pref.desktopMode ?? self.parent.tab.desktopMode
+                let desktop = pref.desktopMode ?? self.tabSnapshot.desktopMode
                 let mobileAdapt = !desktop
                 webView.evaluateJavaScript(ContentBlockerService.mobileViewportAdaptScriptSource(enabled: mobileAdapt), in: nil, in: .defaultClient, completionHandler: nil)
 
@@ -1485,7 +1777,7 @@ struct WebViewContainer: UIViewRepresentable {
                         if case .success(let val) = res, (val as? Bool) == true { return }
                         webView?.evaluateJavaScript(PageTranslationScript.livePageTranslateScriptSource(target: lang, translateImages: translateImgs), in: nil, in: .defaultClient, completionHandler: nil)
                     }
-                } else if pref.autoReaderMode {
+                } else if pref.autoReaderMode && self.isActiveEntry {
                     self.parent.store.extractReaderCommand? { title, blocks in
                         Task { @MainActor in
                             guard blocks.count >= 2 else { return }
@@ -1502,7 +1794,7 @@ struct WebViewContainer: UIViewRepresentable {
                     let js = "setTimeout(function(){ if (!location.hash && window.scrollY < 40) { var maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight); if (maxY > 80) window.scrollTo(0, maxY * \(clamped)); } }, 250);"
                     webView.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
                 }
-                if let tabID = self.currentTabID, !(self.parent.tab.scope == .vault && self.parent.settings.vaultBlurPreviews) {
+                if let tabID = self.currentTabID, !(self.tabSnapshot.scope == .vault && self.parent.settings.vaultBlurPreviews) {
                     let snapCfg = WKSnapshotConfiguration(); snapCfg.snapshotWidth = 320
                     webView.takeSnapshot(with: snapCfg) { img, _ in
                         if let img { Task { @MainActor in self.parent.store.tabSnapshots[tabID] = img } }
@@ -1525,7 +1817,7 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             TorManager.shared.appendLog("webContentProcessDidTerminate")
-            if !parent.tor.shouldBlockClearnetRequests, !parent.url.isFileURL {
+            if !parent.tor.shouldBlockClearnetRequests, !currentTabURL.isFileURL {
                 webView.reload()
             }
         }
@@ -1533,15 +1825,16 @@ struct WebViewContainer: UIViewRepresentable {
         private func renderErrorPage(in webView: WKWebView, error: Error) {
             let nsErr = error as NSError
             DispatchQueue.main.async { [weak self] in
-                self?.parent.store.isLoading = false
-                self?.parent.store.loadProgress = 0
+                guard let self, self.isActiveEntry else { return }
+                self.parent.store.isLoading = false
+                self.parent.store.loadProgress = 0
             }
             if nsErr.code == NSURLErrorCancelled { return }
             if nsErr.domain == "WebKitErrorDomain" && (nsErr.code == 102 || nsErr.code == 204) { return }
             let rawURL = (nsErr.userInfo[NSURLErrorFailingURLStringErrorKey] as? String)
                 ?? (nsErr.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString
                 ?? webView.url?.absoluteString
-                ?? parent.url.absoluteString
+                ?? currentTabURL.absoluteString
             guard let failingURL = URL(string: rawURL),
                   let scheme = failingURL.scheme?.lowercased(),
                   scheme == "http" || scheme == "https" else { return }
@@ -1713,7 +2006,7 @@ struct WebViewContainer: UIViewRepresentable {
                 }
             }
             let makeActive = !parent.settings.openLinksInBackground
-            Task { @MainActor in self.parent.store.newTab(scope: self.parent.tab.scope, url: url, makeActive: makeActive) }
+            Task { @MainActor in self.parent.store.newTab(scope: self.tabSnapshot.scope, groupID: self.tabSnapshot.groupID, url: url, makeActive: makeActive) }
             return nil
         }
 
@@ -1733,7 +2026,7 @@ struct WebViewContainer: UIViewRepresentable {
                 }
                 items.append(UIAction(title: L10n.t("В новой вкладке", "Open in New Tab"), image: UIImage(systemName: "plus.square.on.square")) { _ in
                     guard let self else { return }
-                    Task { @MainActor in self.parent.store.newTab(scope: self.parent.tab.scope, url: linkURL, makeActive: false) }
+                    Task { @MainActor in self.parent.store.newTab(scope: self.tabSnapshot.scope, groupID: self.tabSnapshot.groupID, url: linkURL, makeActive: false) }
                 })
                 items.append(UIAction(title: L10n.t("В приватную папку", "Send to Private Folder"), image: UIImage(systemName: "lock.fill")) { _ in
                     guard let self else { return }

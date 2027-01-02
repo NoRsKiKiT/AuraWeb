@@ -1,5 +1,6 @@
 import SwiftUI
 import Foundation
+import UIKit
 
 // MARK: - Search Engines
 
@@ -555,9 +556,16 @@ struct VaultCollection: Codable, Identifiable, Hashable {
     var colorHex: String = "6B7280"
 }
 
+struct TabGroupItem: Codable, Identifiable, Hashable {
+    var id: UUID = UUID()
+    var name: String
+    var createdAt: Date = Date()
+}
+
 struct TabItem: Codable, Identifiable, Hashable {
     var id: UUID = UUID()
     var scope: TabScope
+    var groupID: UUID? = nil
     var title: String
     var urlString: String?
     var createdAt: Date = Date()
@@ -574,6 +582,7 @@ struct TabItem: Codable, Identifiable, Hashable {
     init(
         id: UUID = UUID(),
         scope: TabScope,
+        groupID: UUID? = nil,
         title: String,
         urlString: String?,
         createdAt: Date = Date(),
@@ -587,7 +596,7 @@ struct TabItem: Codable, Identifiable, Hashable {
         scrollProgress: Double = 0,
         note: String = ""
     ) {
-        self.id = id; self.scope = scope; self.title = title; self.urlString = urlString
+        self.id = id; self.scope = scope; self.groupID = groupID; self.title = title; self.urlString = urlString
         self.createdAt = createdAt; self.lastAccessedAt = lastAccessedAt; self.isPinned = isPinned
         self.isFavoriteInVault = isFavoriteInVault; self.desktopMode = desktopMode
         self.mediaType = mediaType; self.collectionID = collectionID; self.tagIDs = tagIDs
@@ -598,6 +607,7 @@ struct TabItem: Codable, Identifiable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         scope = try c.decode(TabScope.self, forKey: .scope)
+        groupID = try c.decodeIfPresent(UUID.self, forKey: .groupID)
         title = try c.decode(String.self, forKey: .title)
         urlString = try c.decodeIfPresent(String.self, forKey: .urlString)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
@@ -713,6 +723,7 @@ struct DownloadItem: Codable, Identifiable, Hashable {
 // MARK: - 3-Mode Theme, Wallpapers & Disguise Icons
 
 enum AppThemeMode: String, CaseIterable, Codable, Identifiable {
+    case system = "system"
     case light = "light"
     case dark = "dark"
     case oled = "oled"
@@ -720,16 +731,31 @@ enum AppThemeMode: String, CaseIterable, Codable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .light: return "Светлая"
-        case .dark: return "Тёмная"
+        case .system: return L10n.t("Системная", "System")
+        case .light: return L10n.t("Светлая", "Light")
+        case .dark: return L10n.t("Тёмная", "Dark")
         case .oled: return "OLED"
         }
     }
     var systemImage: String {
         switch self {
+        case .system: return "circle.lefthalf.filled"
         case .light: return "sun.max.fill"
         case .dark: return "moon.fill"
         case .oled: return "circle.fill"
+        }
+    }
+    @MainActor
+    var resolvedIsLight: Bool {
+        switch self {
+        case .light: return true
+        case .dark, .oled: return false
+        case .system:
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            if let style = scenes.first?.traitCollection.userInterfaceStyle, style != .unspecified {
+                return style == .light
+            }
+            return UITraitCollection.current.userInterfaceStyle == .light
         }
     }
 }

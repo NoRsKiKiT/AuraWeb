@@ -52,7 +52,7 @@ final class WallpaperThemeEngine: ObservableObject {
     private init() {}
 
     var activeAccent: Color {
-        if AppSettings.shared.themeMode == .light {
+        if AppSettings.shared.themeMode.resolvedIsLight {
             return adaptiveAccentLight
         }
         return adaptiveAccentDark
@@ -294,11 +294,13 @@ final class WallpaperThemeEngine: ObservableObject {
 @MainActor
 enum ThemePalette {
     static var currentMode: AppThemeMode { AppSettings.shared.themeMode }
-    static var isLight: Bool { currentMode == .light }
+    static var isLight: Bool { currentMode.resolvedIsLight }
     static var accent: Color { WallpaperThemeEngine.shared.activeAccent }
 
     static func background(mode: AppThemeMode? = nil) -> Color {
-        switch mode ?? currentMode {
+        let m = mode ?? currentMode
+        switch m {
+        case .system: return m.resolvedIsLight ? Color(hex: "F5F5F7") : WallpaperThemeEngine.shared.adaptiveDarkBg
         case .light: return Color(hex: "F5F5F7")
         case .dark: return WallpaperThemeEngine.shared.adaptiveDarkBg
         case .oled: return Color.black
@@ -311,7 +313,9 @@ enum ThemePalette {
     }
 
     static func surface(mode: AppThemeMode? = nil) -> Color {
-        switch mode ?? currentMode {
+        let m = mode ?? currentMode
+        switch m {
+        case .system: return m.resolvedIsLight ? Color.white.opacity(0.92) : WallpaperThemeEngine.shared.adaptiveDarkSurface
         case .light: return Color.white.opacity(0.92)
         case .dark: return WallpaperThemeEngine.shared.adaptiveDarkSurface
         case .oled: return WallpaperThemeEngine.shared.adaptiveOLEDSurface
@@ -333,7 +337,9 @@ enum ThemePalette {
     }
 
     static func cardBorder(mode: AppThemeMode? = nil) -> Color {
-        switch mode ?? currentMode {
+        let m = mode ?? currentMode
+        switch m {
+        case .system: return m.resolvedIsLight ? Color.black.opacity(0.08) : accent.opacity(0.22)
         case .light: return Color.black.opacity(0.08)
         case .dark: return accent.opacity(0.22)
         case .oled: return accent.opacity(0.24)
@@ -354,8 +360,12 @@ enum ThemePalette {
     static let warning = Color(hex: "FBBF24")
     static let danger = Color(hex: "F87171")
 
-    static var colorScheme: ColorScheme {
-        isLight ? .light : .dark
+    static var colorScheme: ColorScheme? {
+        switch currentMode {
+        case .system: return nil
+        case .light: return .light
+        case .dark, .oled: return .dark
+        }
     }
 
     static func uiWeight(base: Font.Weight = .regular) -> Font.Weight {
@@ -988,7 +998,7 @@ struct WallpaperBackdrop: View {
     @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
 
     var body: some View {
-        let isLight = settings.themeMode == .light
+        let isLight = settings.themeMode.resolvedIsLight
         let harmonyStrength = settings.harmonizeWallpaperTint && wpTheme.hasWallpaperTint ? settings.wallpaperTintStrength : 0.0
         GeometryReader { proxy in
             ZStack {

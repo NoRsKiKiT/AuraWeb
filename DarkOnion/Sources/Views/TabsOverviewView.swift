@@ -10,9 +10,10 @@ struct TabsOverviewView: View {
     var switcherProgress: CGFloat = 1.0
     var onDismiss: (() -> Void)? = nil
 
-    private enum TabGroupFilter: String, CaseIterable, Identifiable {
-        case incognito, regular, tor
-        var id: String { rawValue }
+    private enum ActiveTabGroup: Hashable {
+        case incognito
+        case regular
+        case custom(UUID)
     }
 
     private func closeOverview() {
@@ -25,19 +26,19 @@ struct TabsOverviewView: View {
         }
     }
 
-    @State private var selectedGroup: TabGroupFilter = .regular
+    @State private var selectedGroup: ActiveTabGroup = .regular
     @State private var searchText: String = ""
     @State private var showSearchField = false
     @State private var confirmCloseAll = false
+    @State private var showCreateGroupAlert = false
+    @State private var newGroupName = ""
+    @State private var renamingGroup: TabGroupItem? = nil
+    @State private var renameGroupText = ""
     @Namespace private var groupNS
 
     // Smooth continuous horizontal pager state
     @State private var pagerDragOffset: CGFloat = 0
     @State private var isDraggingPager = false
-
-    // Capsule glass switcher state
-    @State private var isDraggingCapsule = false
-    @State private var capsuleDragOffset: CGFloat = 0
 
     // Tab long-press floating glass menu
     @State private var menuTab: TabItem?
@@ -47,14 +48,30 @@ struct TabsOverviewView: View {
     @State private var isSelectingTabs = false
     @State private var selectedTabIDs: Set<UUID> = []
 
-    // 3 tab groups: Private (Face ID) | Regular | Tor (.onion)
-    private let groupOrder: [TabGroupFilter] = [.incognito, .regular, .tor]
+    // Dynamic Safari-style groups: Private | Regular | User Custom Groups (NO Tor group!)
+    private var groupOrder: [ActiveTabGroup] {
+        [.incognito, .regular] + store.tabGroups.map { .custom($0.id) }
+    }
 
     private var selectedScope: TabScope {
         selectedGroup == .incognito ? .incognito : .regular
     }
 
-    private var isLight: Bool { settings.themeMode == .light }
+    private var selectedCustomGroupID: UUID? {
+        if case .custom(let id) = selectedGroup { return id }
+        return nil
+    }
+
+    private func groupTitle(for group: ActiveTabGroup) -> String {
+        switch group {
+        case .incognito: return L10n.t("Частный доступ", "Private")
+        case .regular: return L10n.t("Обычные", "Tabs")
+        case .custom(let id):
+            return store.tabGroups.first(where: { $0.id == id })?.name ?? L10n.t("Группа", "Group")
+        }
+    }
+
+    private var isLight: Bool { settings.themeMode.resolvedIsLight }
     private var primary: Color { ThemePalette.primaryText(highContrast: true) }
     private var secondary: Color { ThemePalette.secondaryText(highContrast: true) }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
@@ -66,20 +83,20 @@ struct TabsOverviewView: View {
         groupOrder.firstIndex(of: selectedGroup) ?? 1
     }
 
-    private func isGroupLocked(_ group: TabGroupFilter) -> Bool {
+    private func isGroupLocked(_ group: ActiveTabGroup) -> Bool {
         guard settings.vaultFaceIDEnabled else { return false }
         return group == .incognito ? !vaultAuth.isIncognitoUnlocked : false
     }
 
-    private func visibleTabs(for group: TabGroupFilter) -> [TabItem] {
+    private func visibleTabs(for group: ActiveTabGroup) -> [TabItem] {
         let base: [TabItem]
         switch group {
         case .incognito:
-            base = store.tabs(for: .incognito).filter { $0.url != nil }
+            base = store.tabs(for: .incognito, groupID: nil).filter { $0.url != nil }
         case .regular:
-            base = store.tabs(for: .regular).filter { $0.url != nil }
-        case .tor:
-            base = store.tabs(for: .regular).filter { $0.url != nil && $0.isOnion }
+            base = store.tabs(for: .regular, groupID: nil).filter { $0.url != nil }
+        case .custom(let gid):
+            base = store.tabs(for: .regular, groupID: gid).filter { $0.url != nil }
         }
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return base }
@@ -97,33 +114,20 @@ struct TabsOverviewView: View {
         [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
     }
 
-    private func russianTabsCountLabel(_ count: Int) -> String {
-        if settings.language == .en {
-            return count == 1 ? "1 tab" : "\(count) tabs"
-        }
-        let mod100 = count % 100
-        let mod10 = count % 10
-        let word: String
-        if (11...14).contains(mod100) { word = "вкладок" }
-        else if mod10 == 1 { word = "вкладка" }
-        else if (2...4).contains(mod10) { word = "вкладки" }
-        else { word = "вкладок" }
-        return "\(count) \(word)"
-    }
-
     var body: some View {
         let p = max(0, min(1, switcherProgress))
+        let groups = groupOrder
+        let currentIdx = min(activeIdx, max(0, groups.count - 1))
+
         ZStack(alignment: .bottom) {
             bg.ignoresSafeArea()
 
-            // True 3-page interactive horizontal pager (Приватные | Обычные | Tor)
+            // Dynamic interactive horizontal pager (Частный доступ | Обычные | Пользовательские группы)
             GeometryReader { geo in
                 let pageW = max(1, geo.size.width)
-                let capsuleShift = (capsuleDragOffset / max(1, pageW * 0.34)) * pageW
-                let combinedDrag = pagerDragOffset + capsuleShift
-                let baseOffset = -CGFloat(activeIdx) * pageW
-                let rawOffset = baseOffset + combinedDrag
-                let minOffset = -pageW * CGFloat(groupOrder.count - 1)
+                let baseOffset = -CGFloat(currentIdx) * pageW
+                let rawOffset = baseOffset + pagerDragOffset
+                let minOffset = -pageW * CGFloat(max(0, groups.count - 1))
                 let clampedOffset: CGFloat = {
                     if rawOffset > 0 { return rawOffset * 0.25 }
                     if rawOffset < minOffset { return minOffset + (rawOffset - minOffset) * 0.25 }
@@ -131,19 +135,15 @@ struct TabsOverviewView: View {
                 }()
 
                 HStack(spacing: 0) {
-                    scopePageView(for: .incognito)
-                        .frame(width: pageW, height: geo.size.height)
-                    scopePageView(for: .regular)
-                        .frame(width: pageW, height: geo.size.height)
-                    scopePageView(for: .tor)
-                        .frame(width: pageW, height: geo.size.height)
+                    ForEach(groups, id: \.self) { grp in
+                        scopePageView(for: grp)
+                            .frame(width: pageW, height: geo.size.height)
+                    }
                 }
                 .offset(x: clampedOffset)
                 .animation(
-                    (isDraggingPager || isDraggingCapsule)
-                        ? nil
-                        : Motion.switcher(reduced: settings.reducedMotionOverride),
-                    value: activeIdx
+                    isDraggingPager ? nil : Motion.switcher(reduced: settings.reducedMotionOverride),
+                    value: selectedGroup
                 )
                 .contentShape(Rectangle())
                 .simultaneousGesture(
@@ -165,10 +165,10 @@ struct TabsOverviewView: View {
                             let predicted = value.predictedEndTranslation.width
                             isDraggingPager = false
                             pagerDragOffset = 0
-                            if (dx < -pageW * 0.22 || predicted < -pageW * 0.35), activeIdx < groupOrder.count - 1 {
-                                switchGroup(to: groupOrder[activeIdx + 1])
-                            } else if (dx > pageW * 0.22 || predicted > pageW * 0.35), activeIdx > 0 {
-                                switchGroup(to: groupOrder[activeIdx - 1])
+                            if (dx < -pageW * 0.22 || predicted < -pageW * 0.35), currentIdx < groups.count - 1 {
+                                switchGroup(to: groups[currentIdx + 1])
+                            } else if (dx > pageW * 0.22 || predicted > pageW * 0.35), currentIdx > 0 {
+                                switchGroup(to: groups[currentIdx - 1])
                             }
                         }
                 )
@@ -205,7 +205,7 @@ struct TabsOverviewView: View {
             .offset(y: (1.0 - p) * -14)
             .zIndex(10)
 
-            // Bottom Dock: normal capsule OR multi-select close bar
+            // Bottom Dock: normal Safari group dock OR multi-select close bar
             Group {
                 if isSelectingTabs {
                     multiSelectBottomBar
@@ -235,14 +235,31 @@ struct TabsOverviewView: View {
             titleVisibility: .visible
         ) {
             Button(L10n.t("Закрыть все", "Close All"), role: .destructive) {
-                if selectedGroup == .tor {
-                    let ids = Set(visibleTabs(for: .tor).map(\.id))
-                    if !ids.isEmpty { store.closeTabs(ids: ids) }
-                } else {
-                    store.closeAllTabs(in: selectedScope)
-                }
+                store.closeAllTabs(in: selectedScope, groupID: selectedCustomGroupID)
             }
             Button(L10n.t("Отмена", "Cancel"), role: .cancel) {}
+        }
+        .alert(L10n.t("Новая группа вкладок", "New Tab Group"), isPresented: $showCreateGroupAlert) {
+            TextField(L10n.t("Название группы", "Group name"), text: $newGroupName)
+            Button(L10n.t("Создать", "Create")) {
+                let created = store.createTabGroup(name: newGroupName)
+                newGroupName = ""
+                switchGroup(to: .custom(created.id))
+            }
+            Button(L10n.t("Отмена", "Cancel"), role: .cancel) { newGroupName = "" }
+        }
+        .alert(L10n.t("Переименовать группу", "Rename Tab Group"), isPresented: Binding(
+            get: { renamingGroup != nil },
+            set: { if !$0 { renamingGroup = nil } }
+        )) {
+            TextField(L10n.t("Название", "Name"), text: $renameGroupText)
+            Button(L10n.t("Сохранить", "Save")) {
+                if let grp = renamingGroup {
+                    store.renameTabGroup(id: grp.id, name: renameGroupText)
+                }
+                renamingGroup = nil
+            }
+            Button(L10n.t("Отмена", "Cancel"), role: .cancel) { renamingGroup = nil }
         }
         .onAppear {
             if isPresented { handlePresentationChanged(true) }
@@ -256,8 +273,8 @@ struct TabsOverviewView: View {
         if showing {
             if store.activeScope == .incognito {
                 selectedGroup = .incognito
-            } else if store.activeTab?.isOnion == true {
-                selectedGroup = .tor
+            } else if let gid = store.activeGroupID, store.tabGroups.contains(where: { $0.id == gid }) {
+                selectedGroup = .custom(gid)
             } else {
                 selectedGroup = .regular
             }
@@ -277,7 +294,7 @@ struct TabsOverviewView: View {
         }
     }
 
-    // MARK: - Minimal Floating Top Bar (matches screenshot 3: Search left, More right)
+    // MARK: - Minimal Floating Top Bar
 
     private var headerBar: some View {
         HStack(alignment: .center) {
@@ -293,7 +310,7 @@ struct TabsOverviewView: View {
 
                 Button {
                     Haptics.selection()
-                    withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) {
+                    withAnimation(Motion.switcher(reduced: AppSettings.shared.reducedMotionOverride)) {
                         isSelectingTabs = false
                         selectedTabIDs.removeAll()
                     }
@@ -330,7 +347,22 @@ struct TabsOverviewView: View {
 
                 // Top-right floating Liquid Glass More circle
                 Menu {
+                    Button(L10n.t("Новая группа вкладок", "New Tab Group"), systemImage: "folder.badge.plus") {
+                        newGroupName = ""
+                        showCreateGroupAlert = true
+                    }
+                    if let cid = selectedCustomGroupID, let grp = store.tabGroups.first(where: { $0.id == cid }) {
+                        Button(L10n.t("Переименовать «\(grp.name)»", "Rename “\(grp.name)”"), systemImage: "pencil") {
+                            renameGroupText = grp.name
+                            renamingGroup = grp
+                        }
+                        Button(L10n.t("Удалить группу", "Delete Group"), systemImage: "folder.badge.minus", role: .destructive) {
+                            store.deleteTabGroup(id: cid)
+                            selectedGroup = .regular
+                        }
+                    }
                     if !currentVisibleTabs.isEmpty {
+                        Divider()
                         Button(L10n.t("Выбрать вкладки", "Select Tabs"), systemImage: "checkmark.circle") {
                             withAnimation(Motion.switcher(reduced: AppSettings.shared.reducedMotionOverride)) {
                                 isSelectingTabs = true
@@ -340,11 +372,8 @@ struct TabsOverviewView: View {
                         Button(L10n.t("Закрыть все вкладки здесь", "Close All Tabs Here"), systemImage: "trash", role: .destructive) {
                             if settings.confirmCloseAllTabs {
                                 confirmCloseAll = true
-                            } else if selectedGroup == .tor {
-                                let ids = Set(visibleTabs(for: .tor).map(\.id))
-                                if !ids.isEmpty { store.closeTabs(ids: ids) }
                             } else {
-                                store.closeAllTabs(in: selectedScope)
+                                store.closeAllTabs(in: selectedScope, groupID: selectedCustomGroupID)
                             }
                         }
                     }
@@ -366,7 +395,7 @@ struct TabsOverviewView: View {
         }
     }
 
-    private func switchGroup(to target: TabGroupFilter) {
+    private func switchGroup(to target: ActiveTabGroup) {
         guard target != selectedGroup else { return }
         Haptics.selection()
         if selectedGroup == .incognito && target != .incognito {
@@ -410,7 +439,7 @@ struct TabsOverviewView: View {
     // MARK: - Individual Pager Page
 
     @ViewBuilder
-    private func scopePageView(for group: TabGroupFilter) -> some View {
+    private func scopePageView(for group: ActiveTabGroup) -> some View {
         if isGroupLocked(group) {
             scopeLockGateView
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -425,15 +454,15 @@ struct TabsOverviewView: View {
                             .foregroundStyle(secondary)
                             .frame(maxWidth: .infinity, minHeight: 220)
                             .contentShape(Rectangle())
-                    } else if group == .tor {
+                    } else if case .custom = group {
                         VStack(spacing: 10) {
-                            Image(systemName: "shield.lefthalf.filled")
-                                .font(.system(size: 32, weight: .medium))
-                                .foregroundStyle(ThemePalette.online.opacity(0.75))
-                            Text(L10n.t("Нет вкладок .onion", "No .onion tabs yet"))
-                                .font(ThemePalette.uiFont(15, weight: .semibold))
+                            Image(systemName: "folder")
+                                .font(.system(size: 30, weight: .light))
+                                .foregroundStyle(secondary.opacity(0.8))
+                            Text(groupTitle(for: group))
+                                .font(ThemePalette.uiFont(16, weight: .semibold))
                                 .foregroundStyle(primary.opacity(0.85))
-                            Text(L10n.t("Откройте .onion-сайт при включённом Tor", "Open an .onion site while Tor is connected"))
+                            Text(L10n.t("Нажмите «+» внизу, чтобы открыть вкладку", "Tap + below to open a tab in this group"))
                                 .font(ThemePalette.uiFont(12.5))
                                 .foregroundStyle(secondary)
                                 .multilineTextAlignment(.center)
@@ -539,11 +568,11 @@ struct TabsOverviewView: View {
         .padding(.bottom, 70)
     }
 
-    // MARK: - Safari iOS 27 Floating Bottom Dock ([+] | [Приватные | Обычные | Tor] | [✓])
+    // MARK: - Safari iOS 27 Floating Bottom Dock ([+] | [Частный | Обычные / Группа ▾ | +Группа] | [✓])
 
     private var floatingBottomDock: some View {
         HStack(spacing: 10) {
-            // Left: New Tab (+) — opens clean Home screen in the current scope (no forced keyboard!)
+            // Left: New Tab (+) in current group
             Button {
                 if isGroupLocked(selectedGroup) {
                     Task { _ = await vaultAuth.authenticateIncognito() }
@@ -552,7 +581,7 @@ struct TabsOverviewView: View {
                 Haptics.light()
                 store.isEditingAddress = false
                 store.showShieldMenu = false
-                store.newTab(scope: selectedScope, url: nil, makeActive: true)
+                store.newTab(scope: selectedScope, groupID: selectedCustomGroupID, url: nil, makeActive: true)
                 store.addressInput = ""
                 closeOverview()
             } label: {
@@ -564,39 +593,19 @@ struct TabsOverviewView: View {
             }
             .buttonStyle(LiquidPressStyle())
 
-            // Center: 3-Group Liquid Glass Switcher with matchedGeometryEffect
-            capsuleScopeSwitcher
+            // Center: Safari-style Group Pill (Private left | Group Menu center | New Group right + horizontal swipe)
+            safariGroupDockPill
                 .frame(maxWidth: .infinity)
                 .frame(height: 50)
 
-            // Right: Crisp Solid Accent Done (✓) — stays in the selected scope (including Private!)
+            // Right: Done (✓) — stays in selected scope/group!
             Button {
                 Haptics.medium()
                 if selectedGroup == .incognito && !isGroupLocked(.incognito) {
-                    store.activeScope = .incognito
-                    if store.activeTab?.scope != .incognito {
-                        if let existing = store.tabs(for: .incognito).sorted(by: { $0.lastAccessedAt > $1.lastAccessedAt }).first {
-                            store.activeTabID = existing.id
-                        } else {
-                            store.newTab(scope: .incognito, url: nil, makeActive: true)
-                        }
-                    }
-                    store.syncActiveAddress()
-                    store.saveTabs()
+                    store.selectTabGroup(scope: .incognito, groupID: nil)
                 } else {
-                    store.activeScope = .regular
-                    if selectedGroup == .tor, let onionTab = visibleTabs(for: .tor).sorted(by: { $0.lastAccessedAt > $1.lastAccessedAt }).first {
-                        store.activeTabID = onionTab.id
-                    } else if store.activeTab?.scope != .regular {
-                        if let existing = store.tabs(for: .regular).sorted(by: { $0.lastAccessedAt > $1.lastAccessedAt }).first {
-                            store.activeTabID = existing.id
-                        } else {
-                            store.newTab(scope: .regular, url: nil, makeActive: true)
-                        }
-                    }
+                    store.selectTabGroup(scope: .regular, groupID: selectedCustomGroupID)
                     vaultAuth.lockIncognitoOnly()
-                    store.syncActiveAddress()
-                    store.saveTabs()
                 }
                 closeOverview()
             } label: {
@@ -614,56 +623,142 @@ struct TabsOverviewView: View {
         }
     }
 
-    private var capsuleScopeSwitcher: some View {
-        let regularCount = store.tabs(for: .regular).filter { $0.url != nil }.count
-        let privateCount = store.tabs(for: .incognito).filter { $0.url != nil }.count
-        let torCount = store.tabs(for: .regular).filter { $0.url != nil && $0.isOnion }.count
-        let items: [(group: TabGroupFilter, label: String)] = [
-            (.incognito, privateCount > 0 ? "\(L10n.t("Частный", "Private")) \(privateCount)" : L10n.t("Приват.", "Private")),
-            (.regular, regularCount > 0 ? "\(L10n.t("Обычн.", "Tabs")) \(regularCount)" : L10n.t("Обычные", "Tabs")),
-            (.tor, torCount > 0 ? "Tor \(torCount)" : "Tor")
-        ]
-
-        return HStack(spacing: 2) {
-            ForEach(items, id: \.group.id) { item in
-                let isFocused = (item.group == selectedGroup)
-                Button {
-                    switchGroup(to: item.group)
-                } label: {
-                    Text(item.label)
-                        .font(ThemePalette.uiFont(isFocused ? 12.8 : 12.2, weight: isFocused ? .semibold : .medium))
-                        .foregroundStyle(
-                            isFocused
-                                ? (item.group == .tor ? ThemePalette.online : primary)
-                                : primary.opacity(0.58)
-                        )
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background {
-                            if isFocused {
-                                Capsule()
-                                    .fill(
-                                        isLight
-                                            ? Color.white.opacity(0.84)
-                                            : Color.white.opacity(0.18)
-                                    )
-                                    .overlay(
-                                        Capsule()
-                                            .strokeBorder(
-                                                item.group == .tor
-                                                    ? ThemePalette.online.opacity(0.45)
-                                                    : (isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.28)),
-                                                lineWidth: 0.8
-                                            )
-                                    )
-                                    .matchedGeometryEffect(id: "tabGroupLens", in: groupNS)
-                            }
-                        }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
+    private var safariGroupDockPill: some View {
+        let regularCount = store.tabs(for: .regular, groupID: nil).filter { $0.url != nil }.count
+        let privateCount = store.tabs(for: .incognito, groupID: nil).filter { $0.url != nil }.count
+        let isPrivateFocused = (selectedGroup == .incognito)
+        let centerLabel: String = {
+            if let gid = selectedCustomGroupID {
+                let count = store.tabs(for: .regular, groupID: gid).filter { $0.url != nil }.count
+                let name = store.tabGroups.first(where: { $0.id == gid })?.name ?? L10n.t("Группа", "Group")
+                return count > 0 ? "\(name) (\(count))" : name
             }
+            return regularCount > 0 ? "\(L10n.t("Обычные", "Tabs")) (\(regularCount))" : L10n.t("Обычные", "Tabs")
+        }()
+
+        return HStack(spacing: 4) {
+            // Left: Private Browsing button
+            Button {
+                switchGroup(to: .incognito)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "eyeglasses")
+                        .font(.system(size: 14, weight: .semibold))
+                    if privateCount > 0 {
+                        Text("\(privateCount)")
+                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    }
+                }
+                .foregroundStyle(isPrivateFocused ? primary : primary.opacity(0.58))
+                .padding(.horizontal, 11)
+                .frame(maxHeight: .infinity)
+                .background {
+                    if isPrivateFocused {
+                        Capsule()
+                            .fill(isLight ? Color.white.opacity(0.86) : Color.white.opacity(0.18))
+                            .matchedGeometryEffect(id: "tabGroupLens", in: groupNS)
+                    }
+                }
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+
+            // Center: Group selector menu (Safari-style)
+            Menu {
+                Button {
+                    switchGroup(to: .incognito)
+                } label: {
+                    Label(
+                        privateCount > 0 ? "\(L10n.t("Частный доступ", "Private")) (\(privateCount))" : L10n.t("Частный доступ", "Private"),
+                        systemImage: selectedGroup == .incognito ? "checkmark" : "eyeglasses"
+                    )
+                }
+
+                Button {
+                    switchGroup(to: .regular)
+                } label: {
+                    Label(
+                        regularCount > 0 ? "\(L10n.t("Обычные", "Tabs")) (\(regularCount))" : L10n.t("Обычные", "Tabs"),
+                        systemImage: selectedGroup == .regular ? "checkmark" : "square.on.square"
+                    )
+                }
+
+                if !store.tabGroups.isEmpty {
+                    Divider()
+                    ForEach(store.tabGroups) { grp in
+                        let cnt = store.tabs(for: .regular, groupID: grp.id).filter { $0.url != nil }.count
+                        let isSelected = (selectedCustomGroupID == grp.id)
+                        Button {
+                            switchGroup(to: .custom(grp.id))
+                        } label: {
+                            Label(
+                                cnt > 0 ? "\(grp.name) (\(cnt))" : grp.name,
+                                systemImage: isSelected ? "checkmark" : "folder"
+                            )
+                        }
+                    }
+                }
+
+                Divider()
+                Button {
+                    newGroupName = ""
+                    showCreateGroupAlert = true
+                } label: {
+                    Label(L10n.t("Создать группу вкладок", "New Tab Group"), systemImage: "folder.badge.plus")
+                }
+
+                if let cid = selectedCustomGroupID, let grp = store.tabGroups.first(where: { $0.id == cid }) {
+                    Button {
+                        renameGroupText = grp.name
+                        renamingGroup = grp
+                    } label: {
+                        Label(L10n.t("Переименовать «\(grp.name)»", "Rename"), systemImage: "pencil")
+                    }
+                    Button(role: .destructive) {
+                        store.deleteTabGroup(id: cid)
+                        selectedGroup = .regular
+                    } label: {
+                        Label(L10n.t("Удалить группу", "Delete Group"), systemImage: "trash")
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(centerLabel)
+                        .font(ThemePalette.uiFont(13.2, weight: !isPrivateFocused ? .semibold : .medium))
+                        .foregroundStyle(!isPrivateFocused ? primary : primary.opacity(0.62))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 6)
+                .background {
+                    if !isPrivateFocused {
+                        Capsule()
+                            .fill(isLight ? Color.white.opacity(0.86) : Color.white.opacity(0.18))
+                            .matchedGeometryEffect(id: "tabGroupLens", in: groupNS)
+                    }
+                }
+                .contentShape(Capsule())
+            }
+
+            // Right: Quick Create New Tab Group (+)
+            Button {
+                Haptics.light()
+                newGroupName = ""
+                showCreateGroupAlert = true
+            } label: {
+                Image(systemName: "folder.badge.plus")
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(blueAccent)
+                    .padding(.horizontal, 10)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.t("Создать группу вкладок", "New Tab Group"))
         }
         .padding(4)
         .background {
@@ -674,6 +769,21 @@ struct TabsOverviewView: View {
                 specularStrength: 0.95
             )
         }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 20)
+                .onEnded { value in
+                    let dx = value.translation.width
+                    let pred = value.predictedEndTranslation.width
+                    guard abs(dx) > abs(value.translation.height) else { return }
+                    let groups = groupOrder
+                    let idx = min(activeIdx, max(0, groups.count - 1))
+                    if (dx < -38 || pred < -80) && idx < groups.count - 1 {
+                        switchGroup(to: groups[idx + 1])
+                    } else if (dx > 38 || pred > 80) && idx > 0 {
+                        switchGroup(to: groups[idx - 1])
+                    }
+                }
+        )
     }
 
     private var multiSelectBottomBar: some View {
@@ -726,8 +836,8 @@ struct TabsOverviewView: View {
         let liveTab = store.tabs.first(where: { $0.id == tab.id }) ?? tab
         let divColor = isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.12)
         let fg: Color = isLight ? Color(hex: "1C1C1E") : .white
-        let targetOtherScope: TabScope = (liveTab.scope == .incognito) ? .regular : .incognito
-        let hasOtherClosable = store.tabs(for: liveTab.scope).contains { $0.id != liveTab.id && !$0.isPinned && $0.url != nil }
+        let hasOtherClosable = store.tabs(for: liveTab.scope, groupID: liveTab.scope == .regular ? liveTab.groupID : nil)
+            .contains { $0.id != liveTab.id && !$0.isPinned && $0.url != nil }
 
         return ZStack {
             Rectangle()
@@ -793,16 +903,40 @@ struct TabsOverviewView: View {
                     }
 
                     if showMoveSubmenu {
-                        menuRow(
-                            symbol: targetOtherScope == .incognito ? "eyeglasses" : "square.on.square",
-                            title: targetOtherScope == .incognito
-                                ? L10n.t("В Частный доступ", "To Private")
-                                : L10n.t("В Обычные вкладки", "To Tabs"),
-                            color: blueAccent,
-                            indent: 20
-                        ) {
-                            store.moveTabToScope(liveTab, targetScope: targetOtherScope)
-                            dismissMenuOverlay()
+                        if liveTab.scope != .incognito {
+                            menuRow(
+                                symbol: "eyeglasses",
+                                title: L10n.t("Частный доступ", "Private"),
+                                color: blueAccent,
+                                indent: 20
+                            ) {
+                                store.moveTabToScope(liveTab, targetScope: .incognito)
+                                dismissMenuOverlay()
+                            }
+                        }
+                        if liveTab.scope != .regular || liveTab.groupID != nil {
+                            menuRow(
+                                symbol: "square.on.square",
+                                title: L10n.t("Обычные", "Tabs"),
+                                color: blueAccent,
+                                indent: 20
+                            ) {
+                                store.moveTabToScope(liveTab, targetScope: .regular, groupID: nil)
+                                dismissMenuOverlay()
+                            }
+                        }
+                        ForEach(store.tabGroups) { grp in
+                            if liveTab.scope != .regular || liveTab.groupID != grp.id {
+                                menuRow(
+                                    symbol: "folder",
+                                    title: grp.name,
+                                    color: blueAccent,
+                                    indent: 20
+                                ) {
+                                    store.moveTabToScope(liveTab, targetScope: .regular, groupID: grp.id)
+                                    dismissMenuOverlay()
+                                }
+                            }
                         }
                     }
 

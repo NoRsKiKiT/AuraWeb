@@ -20,7 +20,7 @@ struct BridgesView: View {
     @State private var showExportSheet = false
 
     // Exact Aura Web adaptive palette (harmonizes with active wallpaper!)
-    private var isLight: Bool { settings.themeMode == .light }
+    private var isLight: Bool { settings.themeMode.resolvedIsLight }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var cardBg: Color { ThemePalette.surface(mode: settings.themeMode) }
     private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }

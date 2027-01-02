@@ -8,8 +8,10 @@ final class BrowserStore: ObservableObject {
     static let shared = BrowserStore()
 
     @Published var tabs: [TabItem] = []
+    @Published var tabGroups: [TabGroupItem] = []
     @Published var activeTabID: UUID?
     @Published var activeScope: TabScope = .regular
+    @Published var activeGroupID: UUID? = nil
     @Published var favorites: [FavoriteItem] = []
     @Published var history: [HistoryEntry] = []
     @Published var vaultCollections: [VaultCollection] = []
@@ -98,6 +100,7 @@ final class BrowserStore: ObservableObject {
     var mediaSeekToCommand: ((Double) -> Void)?
     var autoEnterPiPIfPlayingCommand: (() -> Void)?
     var translatePageCommand: ((String) -> Void)?
+    var retranslateActivePageCommand: ((String) -> Void)?
     var setTranslateImagesCommand: ((Bool) -> Void)?
     var captureActiveSnapshotCommand: (() -> Void)?
     var detectPageLanguageCommand: ((@escaping (String) -> Void) -> Void)?
@@ -128,6 +131,7 @@ final class BrowserStore: ObservableObject {
     let vaultDataStoreUUID = UUID(uuidString: "D48B0A10-1234-4B9E-8F55-2026DA091000") ?? UUID()
 
     private let tabsKey = "DarkOnion.Tabs.v1"
+    private let tabGroupsKey = "DarkOnion.TabGroups.v1"
     private let legacyFavoritesKeyV1 = "DarkOnion.Favorites.v1"
     private let favoritesKey = "DarkOnion.Favorites.v2"
     private let historyKey = "DarkOnion.History.v1"
@@ -156,11 +160,16 @@ final class BrowserStore: ObservableObject {
             }
         }
         if tabs(for: .regular).isEmpty {
-            let startTab = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
+            let startTab = TabItem(scope: .regular, groupID: nil, title: "Aura Web", urlString: nil)
             tabs.append(startTab)
             activeTabID = startTab.id
+            activeGroupID = nil
         } else if activeTabID == nil || !tabs.contains(where: { $0.id == activeTabID }) {
-            activeTabID = tabs(for: .regular).first?.id ?? tabs.first?.id
+            let chosen = tabs(for: .regular, groupID: nil).first ?? tabs(for: .regular).first ?? tabs.first
+            activeTabID = chosen?.id
+            activeGroupID = chosen?.scope == .regular ? chosen?.groupID : nil
+        } else if let current = tabs.first(where: { $0.id == activeTabID }), current.scope == .regular {
+            activeGroupID = current.groupID
         }
         syncActiveAddress()
     }
@@ -188,7 +197,7 @@ final class BrowserStore: ObservableObject {
     // MARK: - Computed Properties
 
     var activeTab: TabItem? {
-        guard let activeTabID else { return tabs(for: activeScope).first }
+        guard let activeTabID else { return tabs(for: activeScope, groupID: activeScope == .regular ? activeGroupID : nil).first }
         return tabs.first(where: { $0.id == activeTabID })
     }
 
@@ -196,15 +205,96 @@ final class BrowserStore: ObservableObject {
         tabs.filter { $0.scope == scope }
     }
 
+    func tabs(for scope: TabScope, groupID: UUID?) -> [TabItem] {
+        if scope == .regular {
+            return tabs.filter { $0.scope == .regular && $0.groupID == groupID }
+        }
+        return tabs.filter { $0.scope == scope }
+    }
+
+    var activeGroupTitle: String {
+        if activeScope == .incognito { return L10n.t("Частный доступ", "Private") }
+        if activeScope == .vault { return AppSettings.shared.neutralVaultLabel }
+        if let gid = activeGroupID, let grp = tabGroups.first(where: { $0.id == gid }) {
+            return grp.name
+        }
+        return L10n.t("Обычные", "Tabs")
+    }
+
+    @discardableResult
+    func createTabGroup(name: String) -> TabGroupItem {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmed.isEmpty ? L10n.t("Новая группа", "New Group") : String(trimmed.prefix(32))
+        let group = TabGroupItem(name: finalName)
+        tabGroups.append(group)
+        let fresh = TabItem(scope: .regular, groupID: group.id, title: "Aura Web", urlString: nil)
+        tabs.append(fresh)
+        saveTabGroups()
+        saveTabs()
+        Haptics.success()
+        return group
+    }
+
+    func renameTabGroup(id: UUID, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let idx = tabGroups.firstIndex(where: { $0.id == id }) else { return }
+        tabGroups[idx].name = String(trimmed.prefix(32))
+        saveTabGroups()
+        Haptics.selection()
+    }
+
+    func deleteTabGroup(id: UUID) {
+        let doomed = tabs.filter { $0.scope == .regular && $0.groupID == id }
+        for t in doomed {
+            tabSnapshots.removeValue(forKey: t.id)
+            pendingScrollProgress.removeValue(forKey: t.id)
+            tabsPendingScrollRestore.removeValue(forKey: t.id)
+            WebViewPool.shared.evict(tabID: t.id)
+        }
+        tabs.removeAll { $0.scope == .regular && $0.groupID == id }
+        tabGroups.removeAll { $0.id == id }
+        if activeScope == .regular && activeGroupID == id {
+            activeGroupID = nil
+            let regularPool = tabs(for: .regular, groupID: nil)
+            if let existing = regularPool.sorted(by: { $0.lastAccessedAt > $1.lastAccessedAt }).first {
+                activeTabID = existing.id
+            } else {
+                let fresh = TabItem(scope: .regular, groupID: nil, title: "Aura Web", urlString: nil)
+                tabs.append(fresh)
+                activeTabID = fresh.id
+            }
+            syncActiveAddress()
+        }
+        saveTabGroups()
+        saveTabs()
+        Haptics.soft()
+    }
+
+    func selectTabGroup(scope: TabScope, groupID: UUID?) {
+        let targetGroup = (scope == .regular) ? groupID : nil
+        activeScope = scope
+        activeGroupID = targetGroup
+        let pool = tabs(for: scope, groupID: targetGroup)
+        if let existing = pool.sorted(by: { $0.lastAccessedAt > $1.lastAccessedAt }).first {
+            activeTabID = existing.id
+        } else {
+            let fresh = TabItem(scope: scope, groupID: targetGroup, title: "Aura Web", urlString: nil)
+            tabs.append(fresh)
+            activeTabID = fresh.id
+        }
+        syncActiveAddress()
+        saveTabs()
+    }
+
     var regularTabCount: Int {
-        tabs.filter { $0.scope == .regular }.count
+        tabs.filter { $0.scope == .regular && $0.groupID == nil }.count
     }
 
     var visibleBadgeCount: Int {
         switch activeScope {
-        case .regular: return tabs(for: .regular).count
-        case .incognito: return tabs(for: .incognito).count
-        case .vault: return tabs(for: .vault).count
+        case .regular: return tabs(for: .regular, groupID: activeGroupID).filter { $0.url != nil }.count
+        case .incognito: return tabs(for: .incognito).filter { $0.url != nil }.count
+        case .vault: return tabs(for: .vault).filter { $0.url != nil }.count
         }
     }
 
@@ -269,10 +359,12 @@ final class BrowserStore: ObservableObject {
     // MARK: - Tab Lifecycle
 
     @discardableResult
-    func newTab(scope: TabScope? = nil, url: URL? = nil, makeActive: Bool = true, collectionID: UUID? = nil, mediaType: VaultMediaType = .auto) -> TabItem {
+    func newTab(scope: TabScope? = nil, groupID: UUID? = nil, url: URL? = nil, makeActive: Bool = true, collectionID: UUID? = nil, mediaType: VaultMediaType = .auto) -> TabItem {
         let targetScope = scope ?? activeScope
+        let targetGroup: UUID? = (targetScope == .regular) ? (groupID ?? (scope == nil || scope == .regular ? activeGroupID : nil)) : nil
         let tab = TabItem(
             scope: targetScope,
+            groupID: targetGroup,
             title: url?.host ?? "Aura Web",
             urlString: url?.absoluteString,
             desktopMode: AppSettings.shared.defaultDesktopMode,
@@ -281,17 +373,19 @@ final class BrowserStore: ObservableObject {
         )
         if AppSettings.shared.openNewTabNextToCurrent,
            let curID = activeTabID,
-           let curIdx = tabs.firstIndex(where: { $0.id == curID && $0.scope == targetScope }) {
+           let curIdx = tabs.firstIndex(where: { $0.id == curID && $0.scope == targetScope && $0.groupID == targetGroup }) {
             tabs.insert(tab, at: min(curIdx + 1, tabs.count))
         } else {
             tabs.insert(tab, at: 0)
         }
         if makeActive {
             activeScope = targetScope
+            activeGroupID = targetGroup
             activeTabID = tab.id
             isBarCollapsed = false
             isLoading = false
             loadProgress = 0
+            isPageTranslated = false
             syncActiveAddress()
         }
         saveTabs()
@@ -304,6 +398,7 @@ final class BrowserStore: ObservableObject {
             MediaNowPlayingService.shared.clear()
         }
         activeScope = tab.scope
+        activeGroupID = (tab.scope == .regular) ? tab.groupID : nil
         activeTabID = tab.id
         if let idx = tabs.firstIndex(where: { $0.id == tab.id }) {
             tabs[idx].lastAccessedAt = Date()
@@ -312,15 +407,17 @@ final class BrowserStore: ObservableObject {
         selectedVideoForDownload = nil
         selectedVideoVariants = []
         isBarCollapsed = false
-        isLoading = false
-        loadProgress = 0
-        isPageTranslated = false
-        activePageHasOnlySecureContent = true
         isHideElementMode = false
         passwordFieldFocused = false
         showScrollEdgeButton = false
         isNearPageBottom = false
         showTabsOverview = false
+        if tab.url == nil {
+            isLoading = false
+            loadProgress = 0
+            isPageTranslated = false
+            activePageHasOnlySecureContent = true
+        }
         syncActiveAddress()
         saveTabs()
         Haptics.selection()
@@ -388,13 +485,15 @@ final class BrowserStore: ObservableObject {
     func closeTab(_ tab: TabItem) {
         let wasActive = (tab.id == activeTabID)
         let tabScope = tab.scope
+        let tabGroup = (tabScope == .regular) ? tab.groupID : nil
         tabSnapshots.removeValue(forKey: tab.id)
         pendingScrollProgress.removeValue(forKey: tab.id)
         tabsPendingScrollRestore.removeValue(forKey: tab.id)
+        WebViewPool.shared.evict(tabID: tab.id)
         tabs.removeAll { $0.id == tab.id }
 
-        let remainingInScope = tabs.filter { $0.scope == tabScope }
-        let remainingRealInScope = remainingInScope.filter { $0.url != nil }
+        let remainingInGroup = tabs(for: tabScope, groupID: tabGroup)
+        let remainingRealInGroup = remainingInGroup.filter { $0.url != nil }
 
         if wasActive {
             MediaNowPlayingService.shared.clear()
@@ -409,31 +508,34 @@ final class BrowserStore: ObservableObject {
             passwordFieldFocused = false
             showScrollEdgeButton = false
             isNearPageBottom = false
-            if let next = remainingRealInScope.first ?? remainingInScope.first {
+            if let next = remainingRealInGroup.first ?? remainingInGroup.first {
                 activeScope = tabScope
+                activeGroupID = tabGroup
                 activeTabID = next.id
-                if remainingRealInScope.isEmpty {
+                if remainingRealInGroup.isEmpty {
                     showTabsOverview = false
                 }
             } else {
-                let replacement = TabItem(scope: tabScope, title: "Aura Web", urlString: nil)
+                let replacement = TabItem(scope: tabScope, groupID: tabGroup, title: "Aura Web", urlString: nil)
                 tabs.append(replacement)
                 activeScope = tabScope
+                activeGroupID = tabGroup
                 activeTabID = replacement.id
                 showTabsOverview = false
             }
             syncActiveAddress()
-        } else if remainingRealInScope.isEmpty {
+        } else if remainingRealInGroup.isEmpty {
             let targetTab: TabItem
-            if let existingEmpty = remainingInScope.first {
+            if let existingEmpty = remainingInGroup.first {
                 targetTab = existingEmpty
             } else {
-                let replacement = TabItem(scope: tabScope, title: "Aura Web", urlString: nil)
+                let replacement = TabItem(scope: tabScope, groupID: tabGroup, title: "Aura Web", urlString: nil)
                 tabs.append(replacement)
                 targetTab = replacement
             }
-            if activeScope == tabScope || tabs.filter({ $0.url != nil }).isEmpty {
+            if (activeScope == tabScope && (tabScope != .regular || activeGroupID == tabGroup)) || tabs.filter({ $0.url != nil }).isEmpty {
                 activeScope = tabScope
+                activeGroupID = tabGroup
                 activeTabID = targetTab.id
                 isLoading = false
                 loadProgress = 0
@@ -446,14 +548,22 @@ final class BrowserStore: ObservableObject {
         Haptics.soft()
     }
 
-    func closeAllTabs(in scope: TabScope) {
-        let ids = Set(tabs.filter { $0.scope == scope }.map(\.id))
-        for id in ids {
-            tabSnapshots.removeValue(forKey: id)
-            pendingScrollProgress.removeValue(forKey: id)
-            tabsPendingScrollRestore.removeValue(forKey: id)
+    func closeAllTabs(in scope: TabScope, groupID: UUID? = nil) {
+        let targetGroup = (scope == .regular) ? groupID : nil
+        let targets = tabs.filter { t in
+            if scope == .regular { return t.scope == .regular && t.groupID == targetGroup }
+            return t.scope == scope
         }
-        tabs.removeAll { $0.scope == scope }
+        for t in targets {
+            tabSnapshots.removeValue(forKey: t.id)
+            pendingScrollProgress.removeValue(forKey: t.id)
+            tabsPendingScrollRestore.removeValue(forKey: t.id)
+            WebViewPool.shared.evict(tabID: t.id)
+        }
+        tabs.removeAll { t in
+            if scope == .regular { return t.scope == .regular && t.groupID == targetGroup }
+            return t.scope == scope
+        }
         MediaNowPlayingService.shared.clear()
         isLoading = false
         loadProgress = 0
@@ -464,9 +574,10 @@ final class BrowserStore: ObservableObject {
         showScrollEdgeButton = false
         isNearPageBottom = false
 
-        let fresh = TabItem(scope: scope, title: "Aura Web", urlString: nil)
+        let fresh = TabItem(scope: scope, groupID: targetGroup, title: "Aura Web", urlString: nil)
         tabs.append(fresh)
         activeScope = scope
+        activeGroupID = targetGroup
         activeTabID = fresh.id
         showTabsOverview = false
 
@@ -477,30 +588,41 @@ final class BrowserStore: ObservableObject {
 
     func duplicateTab(_ tab: TabItem) {
         guard let url = tab.url else { return }
-        newTab(scope: tab.scope, url: url, makeActive: false)
+        newTab(scope: tab.scope, groupID: tab.groupID, url: url, makeActive: false)
         showToast(L10n.t("Вкладка продублирована", "Tab duplicated"), symbol: "plus.square.on.square", style: .success)
     }
 
-    func moveTabToScope(_ tab: TabItem, targetScope: TabScope) {
-        guard tab.scope != targetScope, let idx = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+    func moveTabToScope(_ tab: TabItem, targetScope: TabScope, groupID: UUID? = nil) {
+        let targetGroup = (targetScope == .regular) ? groupID : nil
+        guard tab.scope != targetScope || tab.groupID != targetGroup,
+              let idx = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        let scopeChanged = (tabs[idx].scope != targetScope)
+        if scopeChanged {
+            WebViewPool.shared.evict(tabID: tab.id)
+        }
         tabs[idx].scope = targetScope
+        tabs[idx].groupID = targetGroup
         tabs[idx].lastAccessedAt = Date()
         if activeTabID == tab.id {
             activeScope = targetScope
+            activeGroupID = targetGroup
         }
         saveTabs()
         Haptics.success()
-        showToast(
-            targetScope == .incognito
-                ? L10n.t("Перемещено в Частный доступ", "Moved to Private")
-                : L10n.t("Перемещено в Вкладки", "Moved to Tabs"),
-            symbol: "arrow.right.circle.fill",
-            style: .success
-        )
+        let label: String
+        if targetScope == .incognito {
+            label = L10n.t("Перемещено в Частный доступ", "Moved to Private")
+        } else if let gid = targetGroup, let grp = tabGroups.first(where: { $0.id == gid }) {
+            label = L10n.t("Перемещено в «\(grp.name)»", "Moved to “\(grp.name)”")
+        } else {
+            label = L10n.t("Перемещено в Обычные", "Moved to Tabs")
+        }
+        showToast(label, symbol: "arrow.right.circle.fill", style: .success)
     }
 
     func closeOtherTabs(except keepTab: TabItem, in scope: TabScope) {
-        let doomed = tabs.filter { $0.scope == scope && $0.id != keepTab.id && !$0.isPinned && $0.url != nil }
+        let targetGroup = (scope == .regular) ? keepTab.groupID : nil
+        let doomed = tabs(for: scope, groupID: targetGroup).filter { $0.id != keepTab.id && !$0.isPinned && $0.url != nil }
         guard !doomed.isEmpty else { return }
         closeTabs(ids: Set(doomed.map(\.id)))
     }
@@ -511,10 +633,12 @@ final class BrowserStore: ObservableObject {
         guard !closableIDs.isEmpty else { return }
         let removedActive = activeTabID.map { closableIDs.contains($0) } ?? false
         let prevScope = activeScope
+        let prevGroup = (prevScope == .regular) ? activeGroupID : nil
         for id in closableIDs {
             tabSnapshots.removeValue(forKey: id)
             pendingScrollProgress.removeValue(forKey: id)
             tabsPendingScrollRestore.removeValue(forKey: id)
+            WebViewPool.shared.evict(tabID: id)
         }
         tabs.removeAll { closableIDs.contains($0.id) }
         if removedActive {
@@ -527,20 +651,22 @@ final class BrowserStore: ObservableObject {
             showScrollEdgeButton = false
             isNearPageBottom = false
         }
-        let remainingInScope = tabs(for: prevScope)
-        let remainingRealInScope = remainingInScope.filter { $0.url != nil }
-        if remainingInScope.isEmpty {
-            let fresh = TabItem(scope: prevScope, title: "Aura Web", urlString: nil)
+        let remainingInGroup = tabs(for: prevScope, groupID: prevGroup)
+        let remainingRealInGroup = remainingInGroup.filter { $0.url != nil }
+        if remainingInGroup.isEmpty {
+            let fresh = TabItem(scope: prevScope, groupID: prevGroup, title: "Aura Web", urlString: nil)
             tabs.append(fresh)
             activeScope = prevScope
+            activeGroupID = prevGroup
             activeTabID = fresh.id
             showTabsOverview = false
-        } else if removedActive || remainingRealInScope.isEmpty {
-            if let next = remainingRealInScope.first ?? remainingInScope.first {
+        } else if removedActive || remainingRealInGroup.isEmpty {
+            if let next = remainingRealInGroup.first ?? remainingInGroup.first {
                 activeScope = prevScope
+                activeGroupID = prevGroup
                 activeTabID = next.id
             }
-            if remainingRealInScope.isEmpty {
+            if remainingRealInGroup.isEmpty {
                 showTabsOverview = false
             }
         }
@@ -551,14 +677,14 @@ final class BrowserStore: ObservableObject {
     }
 
     func canSwitchTabByOffset(_ offset: Int) -> Bool {
-        let list = tabs(for: activeScope)
+        let list = tabs(for: activeScope, groupID: activeScope == .regular ? activeGroupID : nil)
         guard list.count > 1, let id = activeTabID, let idx = list.firstIndex(where: { $0.id == id }) else { return false }
         let target = idx + offset
         return target >= 0 && target < list.count
     }
 
     func switchTabByOffset(_ offset: Int) {
-        let list = tabs(for: activeScope)
+        let list = tabs(for: activeScope, groupID: activeScope == .regular ? activeGroupID : nil)
         guard list.count > 1, let id = activeTabID, let idx = list.firstIndex(where: { $0.id == id }) else { return }
         let target = idx + offset
         guard target >= 0 && target < list.count else { return }
@@ -982,7 +1108,14 @@ final class BrowserStore: ObservableObject {
             VaultMediaStore.shared.wipeAll()
         }
         closeAllTabs(in: .incognito)
-        closeAllTabs(in: .regular)
+        for grp in tabGroups {
+            closeAllTabs(in: .regular, groupID: grp.id)
+        }
+        tabGroups.removeAll()
+        saveTabGroups()
+        activeGroupID = nil
+        closeAllTabs(in: .regular, groupID: nil)
+        WebViewPool.shared.purgeAll(reason: "wipe")
         tabSnapshots.removeAll()
         TorManager.shared.clearLogs()
         history.removeAll()
@@ -1093,10 +1226,12 @@ final class BrowserStore: ObservableObject {
         showVideoDownloader = false
         isEditingAddress = false
         activeScope = .regular
-        if let clean = tabs(for: .regular).first(where: { $0.urlString == nil }) {
+        activeGroupID = nil
+        WebViewPool.shared.purgeAll(reason: "panic")
+        if let clean = tabs(for: .regular, groupID: nil).first(where: { $0.urlString == nil }) {
             activeTabID = clean.id
         } else {
-            let fresh = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
+            let fresh = TabItem(scope: .regular, groupID: nil, title: "Aura Web", urlString: nil)
             tabs.insert(fresh, at: 0)
             activeTabID = fresh.id
         }
@@ -1125,10 +1260,11 @@ final class BrowserStore: ObservableObject {
         showShieldMenu = false
         isEditingAddress = false
         activeScope = .regular
-        if let clean = tabs(for: .regular).first(where: { $0.urlString == nil }) {
+        activeGroupID = nil
+        if let clean = tabs(for: .regular, groupID: nil).first(where: { $0.urlString == nil }) {
             activeTabID = clean.id
         } else {
-            let fresh = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
+            let fresh = TabItem(scope: .regular, groupID: nil, title: "Aura Web", urlString: nil)
             tabs.insert(fresh, at: 0)
             activeTabID = fresh.id
         }
@@ -1139,11 +1275,20 @@ final class BrowserStore: ObservableObject {
     // MARK: - Persistence
 
     private func loadAll() {
+        if let decodedGroups = SecureCryptoBox.loadEncrypted([TabGroupItem].self, forKey: tabGroupsKey) {
+            tabGroups = decodedGroups
+        }
+        let validGroupIDs = Set(tabGroups.map(\.id))
         if let decoded = SecureCryptoBox.loadEncrypted([TabItem].self, forKey: tabsKey) {
             if AppSettings.shared.restoreLastSession {
                 tabs = decoded.filter { $0.scope != .incognito }
             } else {
                 tabs = decoded.filter { $0.scope == .vault }
+            }
+            for i in tabs.indices {
+                if let gid = tabs[i].groupID, !validGroupIDs.contains(gid) {
+                    tabs[i].groupID = nil
+                }
             }
             tabsPendingScrollRestore.removeAll()
             for tab in tabs where tab.url != nil && tab.scrollProgress.isFinite && tab.scrollProgress > 0.02 {
@@ -1280,6 +1425,10 @@ final class BrowserStore: ObservableObject {
         debouncedTabsSaveTask = nil
         let persistable = tabs.filter { $0.scope != .incognito }
         SecureCryptoBox.saveEncrypted(persistable, forKey: tabsKey)
+    }
+
+    func saveTabGroups() {
+        SecureCryptoBox.saveEncrypted(tabGroups, forKey: tabGroupsKey)
     }
 
     func saveFavorites() {

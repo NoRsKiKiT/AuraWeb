@@ -52,7 +52,7 @@ struct AddressEditorOverlay: View {
     }
 
     var body: some View {
-        let isLight = settings.themeMode == .light
+        let isLight = settings.themeMode.resolvedIsLight
         let primary = ThemePalette.primaryText(highContrast: true)
         let secondary = ThemePalette.secondaryText(highContrast: true)
         let openMatches = matchingOpenTabs

@@ -9,7 +9,7 @@ struct StartPageView: View {
 
     @State private var appearAnimated = false
 
-    private var isLight: Bool { settings.themeMode == .light }
+    private var isLight: Bool { settings.themeMode.resolvedIsLight }
     private var gridColumns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: metrics.favoriteSpacing), count: metrics.favoriteColumns)
     }
@@ -170,7 +170,7 @@ struct StartPageView: View {
                                 VStack(spacing: 8) {
                                     ZStack {
                                         RoundedRectangle(cornerRadius: addCorner, style: .continuous)
-                                            .fill(settings.themeMode == .light ? Color(hex: "E8E8ED") : (settings.themeMode == .dark ? Color(hex: "1E1E24") : Color(hex: "141418")))
+                                            .fill(settings.themeMode.resolvedIsLight ? Color(hex: "E8E8ED") : (settings.themeMode == .dark ? Color(hex: "1E1E24") : Color(hex: "141418")))
                                         RoundedRectangle(cornerRadius: addCorner, style: .continuous)
                                             .strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.14), lineWidth: 0.7)
                                         Image(systemName: "plus")

@@ -17,7 +17,7 @@ struct TorControlSheet: View {
     @State private var orbitSpin = false
     @State private var selectedHopID: String?
 
-    private var isLight: Bool { settings.themeMode == .light }
+    private var isLight: Bool { settings.themeMode.resolvedIsLight }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var rowBg: Color { ThemePalette.surface(mode: settings.themeMode) }
     private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }

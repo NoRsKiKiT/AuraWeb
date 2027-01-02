@@ -12,7 +12,7 @@ struct OnboardingView: View {
     @State private var step: Int = 0
     @State private var forward: Bool = true
 
-    private var isLight: Bool { settings.themeMode == .light }
+    private var isLight: Bool { settings.themeMode.resolvedIsLight }
     private var primary: Color { ThemePalette.primaryText(highContrast: true) }
     private var secondary: Color { ThemePalette.secondaryText(highContrast: true) }
     private var accent: Color { wpTheme.activeAccent }

@@ -13,7 +13,7 @@ struct PrivacySettingsView: View {
     @State private var newBlockedDomain = ""
     @State private var newAllowlistDomain = ""
 
-    private var isLight: Bool { settings.themeMode == .light }
+    private var isLight: Bool { settings.themeMode.resolvedIsLight }
     private var bg: Color { ThemePalette.background(mode: settings.themeMode) }
     private var rowBg: Color { ThemePalette.surface(mode: settings.themeMode) }
     private var textPrimary: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }

@@ -17,7 +17,7 @@ struct BottomLiquidBar: View {
     @State private var dragAxis: Axis? = nil
     @State private var crossedSwipeThreshold = false
 
-    private var isLight: Bool { settings.themeMode == .light }
+    private var isLight: Bool { settings.themeMode.resolvedIsLight }
     private var iconTint: Color { isLight ? Color(hex: "1C1C1E") : .white }
     private var isOnHomePage: Bool { store.activeTab?.url == nil }
     private var isPrivateScope: Bool { store.activeScope == .incognito }
@@ -56,7 +56,7 @@ struct BottomLiquidBar: View {
     }
 
     var body: some View {
-        let collapsed = store.isBarCollapsed && !isOnHomePage
+        let collapsed = settings.autoHideBarOnScroll && store.isBarCollapsed && !isOnHomePage
         Group {
             if store.isHideElementMode && !isOnHomePage {
                 hideElementsBar
@@ -69,8 +69,8 @@ struct BottomLiquidBar: View {
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, collapsed ? max(metrics.horizontalPadding, 54) : metrics.horizontalPadding)
-        .padding(.bottom, collapsed ? max(6, metrics.bottomBarPaddingBottom - 6) : metrics.bottomBarPaddingBottom)
+        .padding(.horizontal, collapsed ? max(metrics.horizontalPadding, 76) : metrics.horizontalPadding)
+        .padding(.bottom, collapsed ? max(4, metrics.bottomBarPaddingBottom - 10) : metrics.bottomBarPaddingBottom)
         .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: collapsed)
         .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: store.isHideElementMode)
     }
@@ -261,7 +261,12 @@ struct BottomLiquidBar: View {
                         }
                     } label: {
                         HStack(spacing: 5) {
-                            if collapsed { Spacer(minLength: 0) }
+                            if collapsed {
+                                Spacer(minLength: 0)
+                                Circle()
+                                    .fill(statusDotColor)
+                                    .frame(width: 6, height: 6)
+                            }
                             if isPrivateScope && !isOnHomePage {
                                 Image(systemName: "eyeglasses")
                                     .font(.system(size: collapsed ? 10.5 : 11.5, weight: .semibold))
@@ -322,7 +327,7 @@ struct BottomLiquidBar: View {
                         }
                         Button(L10n.t("Закрыть все вкладки", "Close All Tabs"), systemImage: "trash", role: .destructive) {
                             Haptics.warning()
-                            store.closeAllTabs(in: store.activeScope)
+                            store.closeAllTabs(in: store.activeScope, groupID: store.activeGroupID)
                         }
                     }
 
@@ -519,7 +524,7 @@ struct BottomLiquidBar: View {
 
             // RIGHT: Tabs Button (smoothly collapses out into mini-capsule mode)
             if !collapsed {
-                let realTabCount = store.tabs(for: store.activeScope == .vault ? .regular : store.activeScope).filter { $0.url != nil }.count
+                let realTabCount = store.visibleBadgeCount
                 Button {
                     Haptics.medium()
                     if let onOpenTabsOverview {
