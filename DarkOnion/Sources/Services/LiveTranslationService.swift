@@ -37,16 +37,17 @@ actor LiveTranslationService {
         cachedTorGen = nil
     }
 
-    func translateBatch(
+    func translateBatchStrict(
         _ texts: [String],
         target: String = "ru",
         sourceHint: String? = nil,
         useTor: Bool = false,
         accurate: Bool = true
-    ) async -> [String] {
-        guard !texts.isEmpty else { return [] }
+    ) async -> (texts: [String], translatedFlags: [Bool]) {
+        guard !texts.isEmpty else { return ([], []) }
         let cappedTexts = texts.count > 200 ? Array(texts.prefix(200)) : texts
         var output = cappedTexts
+        var flags = [Bool](repeating: false, count: cappedTexts.count)
         var uniqueToIndices: [String: [Int]] = [:]
         var uniqueOrder: [String] = []
 
@@ -56,6 +57,7 @@ actor LiveTranslationService {
             let key = "\(target)|\(accurate ? "a" : "f")|\(trimmed)"
             if let hit = cache[key] {
                 output[i] = Self.applyOriginalPadding(from: raw, translated: hit)
+                flags[i] = true
             } else {
                 if uniqueToIndices[trimmed] == nil {
                     uniqueToIndices[trimmed] = [i]
@@ -66,9 +68,8 @@ actor LiveTranslationService {
             }
         }
 
-        guard !uniqueOrder.isEmpty else { return output }
+        guard !uniqueOrder.isEmpty else { return (output, flags) }
 
-        // Detect batch-level source language once in <1ms so short bubbles ("Color", "Espera") translate accurately
         let detectedBatchSource = Self.detectSourceLanguage(hint: sourceHint, texts: uniqueOrder)
         let normalizedOrder = uniqueOrder.map { Self.normalizeComicCase($0) }
         var origByNormalizedIndex: [String] = uniqueOrder
@@ -82,13 +83,14 @@ actor LiveTranslationService {
         }
         let protectedMode = useTor || torWanted || blockClearnet || killSwitchOn
 
-        // Always prefer Apple's native on-device Neural Engine Translation when language pack is installed (zero network leak!)
+        // Always prefer Apple's native on-device Neural Engine Translation (zero network leak!)
         var nativeOutcome: AppleTranslationBridge.NativeTranslateOutcome?
         if accurate || protectedMode {
             let outcome = await AppleTranslationBridge.shared.translateWithOutcome(
                 normalizedOrder,
                 sourceHint: detectedBatchSource == "auto" ? nil : detectedBatchSource,
-                target: target
+                target: target,
+                allowAutoPrepare: true
             )
             nativeOutcome = outcome
             if case .translated(let nativeTranslated) = outcome, nativeTranslated.count == uniqueOrder.count {
@@ -101,21 +103,23 @@ actor LiveTranslationService {
                         if let outIndices = uniqueToIndices[orig] {
                             for outIdx in outIndices {
                                 output[outIdx] = Self.applyOriginalPadding(from: cappedTexts[outIdx], translated: clean)
+                                flags[outIdx] = true
                             }
                         }
                     } else if protectedMode {
-                        // In protected/on-device mode, keep original text for brand names, acronyms, and proper nouns
-                        // without falsely claiming the language pack is missing!
+                        // In protected/on-device mode, do NOT draw untranslated flags on proper nouns/brands,
+                        // and do NOT falsely claim the language pack is missing!
                         if let outIndices = uniqueToIndices[orig] {
-                            for outIdx in outIndices where !clean.isEmpty {
+                            for outIdx in outIndices where !clean.isEmpty && clean.lowercased() != orig.lowercased() {
                                 output[outIdx] = Self.applyOriginalPadding(from: cappedTexts[outIdx], translated: clean)
+                                flags[outIdx] = true
                             }
                         }
                     } else {
                         remainingIndices.append(idx)
                     }
                 }
-                if protectedMode || remainingIndices.isEmpty { return output }
+                if protectedMode || remainingIndices.isEmpty { return (output, flags) }
                 origByNormalizedIndex = remainingIndices.map { uniqueOrder[$0] }
             }
         }
@@ -123,7 +127,7 @@ actor LiveTranslationService {
         // In Tor or Kill Switch mode, never silently leak page text to external HTTP translation APIs.
         if protectedMode {
             if case .packNotInstalled(let srcCode, let tgtCode) = nativeOutcome,
-               Date().timeIntervalSince(lastFallbackWarningAt) > 20 {
+               Date().timeIntervalSince(lastFallbackWarningAt) > 25 {
                 lastFallbackWarningAt = Date()
                 await MainActor.run {
                     let torWarn = (useTor || torWanted)
@@ -131,19 +135,19 @@ actor LiveTranslationService {
                         : ""
                     BrowserStore.shared.showToast(
                         L10n.t(
-                            "Скачайте пакет \(srcCode)→\(tgtCode) в Настройках → Перевод\(torWarn)",
-                            "Download \(srcCode)→\(tgtCode) pack in Settings → Translation\(torWarn)"
+                            "Требуется пакет Apple \(srcCode)→\(tgtCode)\(torWarn)",
+                            "Apple \(srcCode)→\(tgtCode) pack required\(torWarn)"
                         ),
                         symbol: "arrow.down.circle",
                         style: .warning
                     )
                 }
             }
-            return output
+            return (output, flags)
         }
 
         let session = await activeSession(useTor: useTor, accurate: accurate)
-        guard let session else { return output }
+        guard let session else { return (output, flags) }
 
         let sendTexts = origByNormalizedIndex.map { Self.normalizeComicCase($0) }
         let chunks = Self.buildChunks(
@@ -156,7 +160,6 @@ actor LiveTranslationService {
 
         await withTaskGroup(of: [(String, String)].self) { group in
             var iterator = chunks.makeIterator()
-
             func launchNext() {
                 guard let chunk = iterator.next() else { return }
                 group.addTask {
@@ -169,28 +172,30 @@ actor LiveTranslationService {
                     )
                 }
             }
-
-            for _ in 0..<min(maxConcurrent, chunks.count) {
-                launchNext()
-            }
-
+            for _ in 0..<min(maxConcurrent, chunks.count) { launchNext() }
             for await resolved in group {
                 for (orig, translated) in resolved {
-                    cache["\(target)|\(accurate ? "a" : "f")|\(orig)"] = translated
+                    let clean = translated.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !clean.isEmpty, clean.lowercased() != orig.lowercased() else { continue }
+                    cache["\(target)|\(accurate ? "a" : "f")|\(orig)"] = clean
                     if let indices = uniqueToIndices[orig] {
                         for idx in indices {
-                            output[idx] = Self.applyOriginalPadding(from: cappedTexts[idx], translated: translated)
+                            output[idx] = Self.applyOriginalPadding(from: cappedTexts[idx], translated: clean)
+                            flags[idx] = true
                         }
                     }
                 }
                 launchNext()
             }
         }
-
         if cache.count > 8000 {
             cache.removeAll(keepingCapacity: true)
         }
-        return output
+        return (output, flags)
+    }
+
+    func translateBatch(_ texts: [String], target: String = "ru", sourceHint: String? = nil, useTor: Bool = false, accurate: Bool = true) async -> [String] {
+        await translateBatchStrict(texts, target: target, sourceHint: sourceHint, useTor: useTor, accurate: accurate).texts
     }
 
     // MARK: - Source Detection & Comic Case Normalization

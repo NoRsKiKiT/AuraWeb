@@ -8,9 +8,13 @@ struct BottomLiquidBar: View {
     @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
     let onVoiceTap: () -> Void
     let onOpenTorSheet: () -> Void
+    var onSwitcherDragChanged: ((CGFloat) -> Void)? = nil
+    var onSwitcherDragEnded: ((CGFloat, CGFloat) -> Void)? = nil
+    var onOpenTabsOverview: (() -> Void)? = nil
 
     @State private var capsuleDragX: CGFloat = 0
     @State private var capsuleDragY: CGFloat = 0
+    @State private var dragAxis: Axis? = nil
     @State private var crossedSwipeThreshold = false
 
     private var isLight: Bool { settings.themeMode == .light }
@@ -67,8 +71,8 @@ struct BottomLiquidBar: View {
         }
         .padding(.horizontal, collapsed ? max(metrics.horizontalPadding, 54) : metrics.horizontalPadding)
         .padding(.bottom, collapsed ? max(6, metrics.bottomBarPaddingBottom - 6) : metrics.bottomBarPaddingBottom)
-        .animation(Motion.spring(reduced: settings.reducedMotionOverride), value: collapsed)
-        .animation(Motion.spring(reduced: settings.reducedMotionOverride), value: store.isHideElementMode)
+        .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: collapsed)
+        .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: store.isHideElementMode)
     }
 
     private var hideElementsBar: some View {
@@ -150,7 +154,7 @@ struct BottomLiquidBar: View {
     }
 
     private func normalBar(collapsed: Bool) -> some View {
-        let dragScale: CGFloat = collapsed ? 0.99 : max(0.96, 1.0 - abs(capsuleDragY) / 900.0)
+        let dragScale: CGFloat = collapsed ? 0.99 : max(0.96, 1.0 - abs(capsuleDragY) / 1100.0)
         return HStack(spacing: collapsed ? 0 : (metrics.isCompact ? 9 : 11)) {
             // LEFT: Back Button (smoothly collapses out into mini-capsule mode)
             if !collapsed {
@@ -183,7 +187,7 @@ struct BottomLiquidBar: View {
                 }
             }
 
-            // CENTER: Floating Address & Tor Capsule (Mini-capsule on scroll, Swipe L/R tabs, Up overview, Down search)
+            // CENTER: Floating Address & Tor Capsule (Mini-capsule on scroll, Rubber-band Swipe L/R tabs, Interactive Up overview, Down search)
             ZStack(alignment: .bottom) {
                 LiquidGlassBackground(shape: Capsule(), tintOpacity: settings.glassOpacity, interactive: true)
                     .overlay(
@@ -244,7 +248,7 @@ struct BottomLiquidBar: View {
                     Button {
                         if collapsed {
                             Haptics.soft()
-                            withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
+                            withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
                                 store.isBarCollapsed = false
                             }
                             return
@@ -252,7 +256,7 @@ struct BottomLiquidBar: View {
                         Haptics.selection()
                         store.showShieldMenu = false
                         store.addressInput = store.activeTab?.urlString ?? ""
-                        withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
+                        withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
                             store.isEditingAddress = true
                         }
                     } label: {
@@ -322,6 +326,58 @@ struct BottomLiquidBar: View {
                         }
                     }
 
+                    // Safari-style A文 translation indicator when active on page
+                    if !collapsed && !isOnHomePage && store.isPageTranslated {
+                        Menu {
+                            Button {
+                                Haptics.selection()
+                                let code = store.activeTranslatedLanguage.isEmpty ? settings.translationTarget.rawValue : store.activeTranslatedLanguage
+                                store.translatePageCommand?(code)
+                            } label: {
+                                Label(L10n.t("Показать оригинал", "Show Original"), systemImage: "arrow.uturn.backward")
+                            }
+
+                            Menu {
+                                ForEach(TranslationLanguage.allCases) { lang in
+                                    Button {
+                                        Haptics.selection()
+                                        settings.translationTarget = lang
+                                        store.translatePageCommand?(lang.rawValue)
+                                    } label: {
+                                        if settings.translationTarget == lang {
+                                            Label(lang.title, systemImage: "checkmark")
+                                        } else {
+                                            Text(lang.title)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Label(L10n.t("Язык перевода", "Translation Language"), systemImage: "globe")
+                            }
+
+                            Button {
+                                Haptics.selection()
+                                let next = !settings.translateImagesOnPage
+                                settings.translateImagesOnPage = next
+                                store.setTranslateImagesCommand?(next)
+                            } label: {
+                                Label(
+                                    L10n.t("Переводить картинки", "Translate Images"),
+                                    systemImage: settings.translateImagesOnPage ? "checkmark.circle.fill" : "photo"
+                                )
+                            }
+                        } label: {
+                            Text("A文")
+                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(wpTheme.activeAccent))
+                                .contentShape(Capsule())
+                        }
+                        .transition(.scale(scale: 0.72).combined(with: .opacity))
+                    }
+
                     if !collapsed {
                         Group {
                             if isOnHomePage {
@@ -359,7 +415,7 @@ struct BottomLiquidBar: View {
                                     Image(systemName: "arrow.clockwise")
                                         .font(.system(size: 15, weight: .medium))
                                         .foregroundStyle(iconTint.opacity(0.82))
-                                        .frame(width: 38, height: metrics.bottomBarCapsuleHeight - 4)
+                                        .frame(width: 36, height: metrics.bottomBarCapsuleHeight - 4)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
@@ -369,20 +425,30 @@ struct BottomLiquidBar: View {
                     }
                 }
                 .padding(.horizontal, collapsed ? 2 : 6)
+                .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: store.isPageTranslated)
             }
             .frame(height: collapsed ? 36 : metrics.bottomBarCapsuleHeight)
             .scaleEffect(dragScale)
-            .offset(x: capsuleDragX * 0.32, y: capsuleDragY * 0.20)
+            .offset(x: capsuleDragX, y: dragAxis == .vertical ? max(-24, min(20, capsuleDragY * 0.22)) : 0)
             .simultaneousGesture(
-                DragGesture(minimumDistance: 16)
+                DragGesture(minimumDistance: 12)
                     .onChanged { v in
                         let dx = v.translation.width
                         let dy = v.translation.height
-                        let isVertical = abs(dy) > abs(dx)
-                        if isVertical {
-                            capsuleDragY = max(-72, min(54, dy))
+                        if dragAxis == nil {
+                            if abs(dy) > 10 || abs(dx) > 10 {
+                                dragAxis = abs(dy) > abs(dx) * 1.1 ? .vertical : .horizontal
+                            }
+                        }
+                        guard let axis = dragAxis else { return }
+                        if axis == .vertical {
                             capsuleDragX = 0
-                            let hit = dy < -46 || dy > 44
+                            capsuleDragY = max(-180, min(60, dy))
+                            if dy < 0, let onChanged = onSwitcherDragChanged {
+                                let p = min(1.0, max(0.0, (-dy) / 165.0))
+                                onChanged(p)
+                            }
+                            let hit = dy < -56 || dy > 44
                             if hit && !crossedSwipeThreshold {
                                 crossedSwipeThreshold = true
                                 Haptics.soft()
@@ -390,9 +456,13 @@ struct BottomLiquidBar: View {
                                 crossedSwipeThreshold = false
                             }
                         } else if settings.swipeBarSwitchesTabs {
-                            capsuleDragX = max(-96, min(96, dx))
                             capsuleDragY = 0
-                            let hit = abs(dx) > 52
+                            let wantsNext = dx < 0
+                            let canMove = store.canSwitchTabByOffset(wantsNext ? 1 : -1)
+                            // Smooth rubber-band damping at edges (first/last tab)
+                            let factor: CGFloat = canMove ? 0.44 : 0.16
+                            capsuleDragX = max(-72, min(72, dx * factor))
+                            let hit = canMove && abs(dx) > 50
                             if hit && !crossedSwipeThreshold {
                                 crossedSwipeThreshold = true
                                 Haptics.soft()
@@ -402,26 +472,46 @@ struct BottomLiquidBar: View {
                         }
                     }
                     .onEnded { v in
-                        let dx = v.translation.width, dy = v.translation.height
-                        let pdx = v.predictedEndTranslation.width, pdy = v.predictedEndTranslation.height
+                        let dx = v.translation.width
+                        let dy = v.translation.height
+                        let pdx = v.predictedEndTranslation.width
+                        let pdy = v.predictedEndTranslation.height
+                        let finishedAxis = dragAxis
+                        dragAxis = nil
                         crossedSwipeThreshold = false
-                        withAnimation(Motion.interactive(reduced: settings.reducedMotionOverride)) {
+
+                        withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
                             capsuleDragX = 0
                             capsuleDragY = 0
                         }
-                        if (dy < -46 || pdy < -95) && abs(dy) >= abs(dx) {
-                            Haptics.medium()
-                            withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
-                                store.showTabsOverview = true
+
+                        if finishedAxis == .vertical {
+                            if dy < 0, let onEnded = onSwitcherDragEnded {
+                                let p = min(1.0, max(0.0, (-dy) / 165.0))
+                                let predP = min(1.3, max(0.0, (-pdy) / 165.0))
+                                onEnded(p, predP)
+                            } else if dy < -46 || pdy < -95 {
+                                Haptics.medium()
+                                if let onOpenTabsOverview {
+                                    onOpenTabsOverview()
+                                } else {
+                                    withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                                        store.showTabsOverview = true
+                                    }
+                                }
+                            } else if dy > 44 || pdy > 90 {
+                                Haptics.light()
+                                store.showTabSearch = true
                             }
-                        } else if (dy > 44 || pdy > 90) && abs(dy) >= abs(dx) {
-                            Haptics.light()
-                            store.showTabSearch = true
-                        } else if settings.swipeBarSwitchesTabs && (abs(dx) > 52 || abs(pdx) > 110) && abs(dx) > abs(dy) {
+                        } else if finishedAxis == .horizontal && settings.swipeBarSwitchesTabs && (abs(dx) > 50 || abs(pdx) > 105) {
                             let goNext = (abs(pdx) > abs(dx) ? pdx : dx) < 0
-                            Haptics.selection()
-                            withAnimation(Motion.interactive(reduced: settings.reducedMotionOverride)) {
-                                store.switchTabByOffset(goNext ? 1 : -1)
+                            if store.canSwitchTabByOffset(goNext ? 1 : -1) {
+                                Haptics.selection()
+                                withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                                    store.switchTabByOffset(goNext ? 1 : -1)
+                                }
+                            } else {
+                                Haptics.soft()
                             }
                         }
                     }
@@ -432,8 +522,12 @@ struct BottomLiquidBar: View {
                 let realTabCount = store.tabs(for: store.activeScope == .vault ? .regular : store.activeScope).filter { $0.url != nil }.count
                 Button {
                     Haptics.medium()
-                    withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
-                        store.showTabsOverview = true
+                    if let onOpenTabsOverview {
+                        onOpenTabsOverview()
+                    } else {
+                        withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                            store.showTabsOverview = true
+                        }
                     }
                 } label: {
                     ZStack {

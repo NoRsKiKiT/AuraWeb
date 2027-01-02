@@ -6,11 +6,18 @@ struct TabsOverviewView: View {
     @ObservedObject var vaultAuth: VaultAuthManager
     @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
     @Environment(\.dismiss) private var dismiss
+    var isPresented: Bool = true
+    var switcherProgress: CGFloat = 1.0
     var onDismiss: (() -> Void)? = nil
+
+    private enum TabGroupFilter: String, CaseIterable, Identifiable {
+        case incognito, regular, tor
+        var id: String { rawValue }
+    }
 
     private func closeOverview() {
         if let onDismiss {
-            withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
+            withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
                 onDismiss()
             }
         } else {
@@ -18,10 +25,11 @@ struct TabsOverviewView: View {
         }
     }
 
-    @State private var selectedScope: TabScope = .regular
+    @State private var selectedGroup: TabGroupFilter = .regular
     @State private var searchText: String = ""
     @State private var showSearchField = false
     @State private var confirmCloseAll = false
+    @Namespace private var groupNS
 
     // Smooth continuous horizontal pager state
     @State private var pagerDragOffset: CGFloat = 0
@@ -39,8 +47,12 @@ struct TabsOverviewView: View {
     @State private var isSelectingTabs = false
     @State private var selectedTabIDs: Set<UUID> = []
 
-    // Only 2 scopes in Tab Group Switcher: Private (Face ID) | Tabs
-    private let scopeOrder: [TabScope] = [.incognito, .regular]
+    // 3 tab groups: Private (Face ID) | Regular | Tor (.onion)
+    private let groupOrder: [TabGroupFilter] = [.incognito, .regular, .tor]
+
+    private var selectedScope: TabScope {
+        selectedGroup == .incognito ? .incognito : .regular
+    }
 
     private var isLight: Bool { settings.themeMode == .light }
     private var primary: Color { ThemePalette.primaryText(highContrast: true) }
@@ -51,16 +63,24 @@ struct TabsOverviewView: View {
     private var blueAccent: Color { wpTheme.activeAccent }
 
     private var activeIdx: Int {
-        scopeOrder.firstIndex(of: selectedScope) ?? 1
+        groupOrder.firstIndex(of: selectedGroup) ?? 1
     }
 
-    private func isScopeLocked(_ scope: TabScope) -> Bool {
+    private func isGroupLocked(_ group: TabGroupFilter) -> Bool {
         guard settings.vaultFaceIDEnabled else { return false }
-        return scope == .incognito ? !vaultAuth.isIncognitoUnlocked : false
+        return group == .incognito ? !vaultAuth.isIncognitoUnlocked : false
     }
 
-    private func visibleTabs(for scope: TabScope) -> [TabItem] {
-        let base = store.tabs(for: scope).filter { $0.url != nil }
+    private func visibleTabs(for group: TabGroupFilter) -> [TabItem] {
+        let base: [TabItem]
+        switch group {
+        case .incognito:
+            base = store.tabs(for: .incognito).filter { $0.url != nil }
+        case .regular:
+            base = store.tabs(for: .regular).filter { $0.url != nil }
+        case .tor:
+            base = store.tabs(for: .regular).filter { $0.url != nil && $0.isOnion }
+        }
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return base }
         return base.filter { tab in
@@ -70,15 +90,11 @@ struct TabsOverviewView: View {
     }
 
     private var currentVisibleTabs: [TabItem] {
-        visibleTabs(for: selectedScope)
+        visibleTabs(for: selectedGroup)
     }
 
     private var gridColumns: [GridItem] {
         [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
-    }
-
-    private func scopeTitle(_ scope: TabScope) -> String {
-        scope == .incognito ? L10n.t("Частный доступ", "Private") : L10n.t("Вкладки", "Tabs")
     }
 
     private func russianTabsCountLabel(_ count: Int) -> String {
@@ -96,17 +112,18 @@ struct TabsOverviewView: View {
     }
 
     var body: some View {
+        let p = max(0, min(1, switcherProgress))
         ZStack(alignment: .bottom) {
             bg.ignoresSafeArea()
 
-            // True 2-page interactive horizontal pager extending under floating Liquid Glass top buttons
+            // True 3-page interactive horizontal pager (Приватные | Обычные | Tor)
             GeometryReader { geo in
                 let pageW = max(1, geo.size.width)
-                let capsuleShift = (capsuleDragOffset / max(1, pageW * 0.44)) * pageW
+                let capsuleShift = (capsuleDragOffset / max(1, pageW * 0.34)) * pageW
                 let combinedDrag = pagerDragOffset + capsuleShift
                 let baseOffset = -CGFloat(activeIdx) * pageW
                 let rawOffset = baseOffset + combinedDrag
-                let minOffset = -pageW
+                let minOffset = -pageW * CGFloat(groupOrder.count - 1)
                 let clampedOffset: CGFloat = {
                     if rawOffset > 0 { return rawOffset * 0.25 }
                     if rawOffset < minOffset { return minOffset + (rawOffset - minOffset) * 0.25 }
@@ -118,23 +135,25 @@ struct TabsOverviewView: View {
                         .frame(width: pageW, height: geo.size.height)
                     scopePageView(for: .regular)
                         .frame(width: pageW, height: geo.size.height)
+                    scopePageView(for: .tor)
+                        .frame(width: pageW, height: geo.size.height)
                 }
                 .offset(x: clampedOffset)
                 .animation(
                     (isDraggingPager || isDraggingCapsule)
                         ? nil
-                        : Motion.spring(reduced: settings.reducedMotionOverride),
+                        : Motion.switcher(reduced: settings.reducedMotionOverride),
                     value: activeIdx
                 )
                 .contentShape(Rectangle())
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 24)
                         .onChanged { value in
-                            guard !isSelectingTabs && menuTab == nil else { return }
+                            guard isPresented && !isSelectingTabs && menuTab == nil else { return }
                             let dx = value.translation.width
                             let dy = value.translation.height
                             guard abs(dx) > abs(dy) * 1.45 else { return }
-                            guard isScopeLocked(selectedScope) || currentVisibleTabs.isEmpty else { return }
+                            guard isGroupLocked(selectedGroup) || currentVisibleTabs.isEmpty else { return }
                             if !isDraggingPager {
                                 isDraggingPager = true
                             }
@@ -146,10 +165,10 @@ struct TabsOverviewView: View {
                             let predicted = value.predictedEndTranslation.width
                             isDraggingPager = false
                             pagerDragOffset = 0
-                            if dx < -pageW * 0.22 || predicted < -pageW * 0.35 {
-                                switchScope(to: .regular)
-                            } else if dx > pageW * 0.22 || predicted > pageW * 0.35 {
-                                switchScope(to: .incognito)
+                            if (dx < -pageW * 0.22 || predicted < -pageW * 0.35), activeIdx < groupOrder.count - 1 {
+                                switchGroup(to: groupOrder[activeIdx + 1])
+                            } else if (dx > pageW * 0.22 || predicted > pageW * 0.35), activeIdx > 0 {
+                                switchGroup(to: groupOrder[activeIdx - 1])
                             }
                         }
                 )
@@ -169,32 +188,38 @@ struct TabsOverviewView: View {
             }
             .allowsHitTesting(false)
 
-            // Floating Liquid Glass Top Controls (top-left Search | top-right More, matching screenshot 3)
+            // Floating Liquid Glass Top Controls
             VStack(spacing: 10) {
                 headerBar
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
 
-                if showSearchField && !isScopeLocked(selectedScope) && !isSelectingTabs {
+                if showSearchField && !isGroupLocked(selectedGroup) && !isSelectingTabs {
                     searchFieldBar
                         .padding(.horizontal, 16)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 Spacer(minLength: 0)
             }
+            .opacity(Double(min(1, max(0, (p - 0.15) / 0.85))))
+            .offset(y: (1.0 - p) * -14)
             .zIndex(10)
 
             // Bottom Dock: normal capsule OR multi-select close bar
-            if isSelectingTabs {
-                multiSelectBottomBar
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 14)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else {
-                floatingBottomDock
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 14)
+            Group {
+                if isSelectingTabs {
+                    multiSelectBottomBar
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 14)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else {
+                    floatingBottomDock
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 14)
+                }
             }
+            .offset(y: (1.0 - p) * 28)
+            .opacity(Double(min(1, p * 1.25)))
 
             // Long-Press Floating Liquid Glass Menu
             if let target = menuTab {
@@ -210,17 +235,42 @@ struct TabsOverviewView: View {
             titleVisibility: .visible
         ) {
             Button(L10n.t("Закрыть все", "Close All"), role: .destructive) {
-                store.closeAllTabs(in: selectedScope)
+                if selectedGroup == .tor {
+                    let ids = Set(visibleTabs(for: .tor).map(\.id))
+                    if !ids.isEmpty { store.closeTabs(ids: ids) }
+                } else {
+                    store.closeAllTabs(in: selectedScope)
+                }
             }
             Button(L10n.t("Отмена", "Cancel"), role: .cancel) {}
         }
         .onAppear {
-            selectedScope = (store.activeScope == .incognito) ? .incognito : .regular
-            if selectedScope == .incognito && settings.vaultFaceIDEnabled && !vaultAuth.isIncognitoUnlocked {
+            if isPresented { handlePresentationChanged(true) }
+        }
+        .onChange(of: isPresented) { _, showing in
+            handlePresentationChanged(showing)
+        }
+    }
+
+    private func handlePresentationChanged(_ showing: Bool) {
+        if showing {
+            if store.activeScope == .incognito {
+                selectedGroup = .incognito
+            } else if store.activeTab?.isOnion == true {
+                selectedGroup = .tor
+            } else {
+                selectedGroup = .regular
+            }
+            if selectedGroup == .incognito && settings.vaultFaceIDEnabled && !vaultAuth.isIncognitoUnlocked {
                 Task { await vaultAuth.authenticateIncognito() }
             }
-        }
-        .onDisappear {
+        } else {
+            menuTab = nil
+            showMoveSubmenu = false
+            isSelectingTabs = false
+            selectedTabIDs.removeAll()
+            showSearchField = false
+            searchText = ""
             if store.activeScope != .incognito {
                 vaultAuth.lockIncognitoOnly()
             }
@@ -258,7 +308,7 @@ struct TabsOverviewView: View {
                 .buttonStyle(LiquidPressStyle())
             } else {
                 // Top-left floating Liquid Glass Search circle
-                if !isScopeLocked(selectedScope) {
+                if !isGroupLocked(selectedGroup) {
                     Button {
                         Haptics.selection()
                         withAnimation(Motion.smooth(reduced: settings.reducedMotionOverride)) {
@@ -282,7 +332,7 @@ struct TabsOverviewView: View {
                 Menu {
                     if !currentVisibleTabs.isEmpty {
                         Button(L10n.t("Выбрать вкладки", "Select Tabs"), systemImage: "checkmark.circle") {
-                            withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) {
+                            withAnimation(Motion.switcher(reduced: AppSettings.shared.reducedMotionOverride)) {
                                 isSelectingTabs = true
                                 selectedTabIDs.removeAll()
                             }
@@ -290,12 +340,15 @@ struct TabsOverviewView: View {
                         Button(L10n.t("Закрыть все вкладки здесь", "Close All Tabs Here"), systemImage: "trash", role: .destructive) {
                             if settings.confirmCloseAllTabs {
                                 confirmCloseAll = true
+                            } else if selectedGroup == .tor {
+                                let ids = Set(visibleTabs(for: .tor).map(\.id))
+                                if !ids.isEmpty { store.closeTabs(ids: ids) }
                             } else {
                                 store.closeAllTabs(in: selectedScope)
                             }
                         }
                     }
-                    if selectedScope == .incognito && !isScopeLocked(.incognito) {
+                    if selectedGroup == .incognito && !isGroupLocked(.incognito) {
                         Divider()
                         Button(L10n.t("Заблокировать сейчас", "Lock Now"), systemImage: "lock.fill") {
                             vaultAuth.lockIncognitoOnly()
@@ -313,20 +366,20 @@ struct TabsOverviewView: View {
         }
     }
 
-    private func switchScope(to target: TabScope) {
-        guard target != selectedScope else { return }
+    private func switchGroup(to target: TabGroupFilter) {
+        guard target != selectedGroup else { return }
         Haptics.selection()
-        if selectedScope == .incognito && target != .incognito {
+        if selectedGroup == .incognito && target != .incognito {
             vaultAuth.lockIncognitoOnly()
         }
-        withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
-            selectedScope = target
+        withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+            selectedGroup = target
             searchText = ""
             showSearchField = false
             isSelectingTabs = false
             selectedTabIDs.removeAll()
         }
-        if target == .incognito && settings.vaultFaceIDEnabled && !vaultAuth.isIncognitoUnlocked {
+        if target == .incognito && settings.vaultFaceIDEnabled && !vaultAuth.isIncognitoUnlocked && isPresented {
             Task { await vaultAuth.authenticateIncognito() }
         }
     }
@@ -357,12 +410,12 @@ struct TabsOverviewView: View {
     // MARK: - Individual Pager Page
 
     @ViewBuilder
-    private func scopePageView(for scope: TabScope) -> some View {
-        if isScopeLocked(scope) {
+    private func scopePageView(for group: TabGroupFilter) -> some View {
+        if isGroupLocked(group) {
             scopeLockGateView
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            let items = visibleTabs(for: scope)
+            let items = visibleTabs(for: group)
             ScrollView(showsIndicators: false) {
                 if items.isEmpty {
                     let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -372,6 +425,22 @@ struct TabsOverviewView: View {
                             .foregroundStyle(secondary)
                             .frame(maxWidth: .infinity, minHeight: 220)
                             .contentShape(Rectangle())
+                    } else if group == .tor {
+                        VStack(spacing: 10) {
+                            Image(systemName: "shield.lefthalf.filled")
+                                .font(.system(size: 32, weight: .medium))
+                                .foregroundStyle(ThemePalette.online.opacity(0.75))
+                            Text(L10n.t("Нет вкладок .onion", "No .onion tabs yet"))
+                                .font(ThemePalette.uiFont(15, weight: .semibold))
+                                .foregroundStyle(primary.opacity(0.85))
+                            Text(L10n.t("Откройте .onion-сайт при включённом Tor", "Open an .onion site while Tor is connected"))
+                                .font(ThemePalette.uiFont(12.5))
+                                .foregroundStyle(secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(.horizontal, 32)
+                        .frame(maxWidth: .infinity, minHeight: 420)
+                        .contentShape(Rectangle())
                     } else {
                         Color.clear
                             .frame(maxWidth: .infinity, minHeight: 420)
@@ -409,7 +478,7 @@ struct TabsOverviewView: View {
                                     guard !isSelectingTabs else { return }
                                     Haptics.medium()
                                     showMoveSubmenu = false
-                                    withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) {
+                                    withAnimation(Motion.switcher(reduced: AppSettings.shared.reducedMotionOverride)) {
                                         menuTab = tab
                                     }
                                 }
@@ -470,13 +539,13 @@ struct TabsOverviewView: View {
         .padding(.bottom, 70)
     }
 
-    // MARK: - Safari iOS 27 Floating Bottom Dock ([+] | [Частный доступ | N вкладок] | [✓])
+    // MARK: - Safari iOS 27 Floating Bottom Dock ([+] | [Приватные | Обычные | Tor] | [✓])
 
     private var floatingBottomDock: some View {
         HStack(spacing: 10) {
             // Left: New Tab (+) — opens clean Home screen in the current scope (no forced keyboard!)
             Button {
-                if isScopeLocked(selectedScope) {
+                if isGroupLocked(selectedGroup) {
                     Task { _ = await vaultAuth.authenticateIncognito() }
                     return
                 }
@@ -495,7 +564,7 @@ struct TabsOverviewView: View {
             }
             .buttonStyle(LiquidPressStyle())
 
-            // Center: 2-Item Liquid Glass Sliding Switcher (Zero clipping, smooth spring!)
+            // Center: 3-Group Liquid Glass Switcher with matchedGeometryEffect
             capsuleScopeSwitcher
                 .frame(maxWidth: .infinity)
                 .frame(height: 50)
@@ -503,7 +572,7 @@ struct TabsOverviewView: View {
             // Right: Crisp Solid Accent Done (✓) — stays in the selected scope (including Private!)
             Button {
                 Haptics.medium()
-                if selectedScope == .incognito && !isScopeLocked(.incognito) {
+                if selectedGroup == .incognito && !isGroupLocked(.incognito) {
                     store.activeScope = .incognito
                     if store.activeTab?.scope != .incognito {
                         if let existing = store.tabs(for: .incognito).sorted(by: { $0.lastAccessedAt > $1.lastAccessedAt }).first {
@@ -516,7 +585,9 @@ struct TabsOverviewView: View {
                     store.saveTabs()
                 } else {
                     store.activeScope = .regular
-                    if store.activeTab?.scope != .regular {
+                    if selectedGroup == .tor, let onionTab = visibleTabs(for: .tor).sorted(by: { $0.lastAccessedAt > $1.lastAccessedAt }).first {
+                        store.activeTabID = onionTab.id
+                    } else if store.activeTab?.scope != .regular {
                         if let existing = store.tabs(for: .regular).sorted(by: { $0.lastAccessedAt > $1.lastAccessedAt }).first {
                             store.activeTabID = existing.id
                         } else {
@@ -546,112 +617,61 @@ struct TabsOverviewView: View {
     private var capsuleScopeSwitcher: some View {
         let regularCount = store.tabs(for: .regular).filter { $0.url != nil }.count
         let privateCount = store.tabs(for: .incognito).filter { $0.url != nil }.count
-        let privateLabel = privateCount > 0 ? "\(L10n.t("Частный", "Private")) (\(privateCount))" : L10n.t("Частный", "Private")
-        let labels: [String] = [
-            privateLabel,
-            russianTabsCountLabel(regularCount)
+        let torCount = store.tabs(for: .regular).filter { $0.url != nil && $0.isOnion }.count
+        let items: [(group: TabGroupFilter, label: String)] = [
+            (.incognito, privateCount > 0 ? "\(L10n.t("Частный", "Private")) \(privateCount)" : L10n.t("Приват.", "Private")),
+            (.regular, regularCount > 0 ? "\(L10n.t("Обычн.", "Tabs")) \(regularCount)" : L10n.t("Обычные", "Tabs")),
+            (.tor, torCount > 0 ? "Tor \(torCount)" : "Tor")
         ]
 
-        return GeometryReader { geo in
-            let inset: CGFloat = 4
-            let trackW = max(1, geo.size.width)
-            let trackH = geo.size.height
-            let segW = (trackW - inset * 2) / 2.0
-            let rawOffsetX = inset + CGFloat(activeIdx) * segW - capsuleDragOffset
-            let clampedLensX: CGFloat = {
-                let minX = inset
-                let maxX = inset + segW
-                if rawOffsetX < minX { return minX + (rawOffsetX - minX) * 0.16 }
-                if rawOffsetX > maxX { return maxX + (rawOffsetX - maxX) * 0.16 }
-                return rawOffsetX
-            }()
-
-            ZStack(alignment: .leading) {
-                LiquidGlassBackground(
-                    shape: Capsule(),
-                    tintOpacity: max(0.56, settings.glassOpacity * 0.90),
-                    interactive: true,
-                    specularStrength: isDraggingCapsule ? 1.15 : 0.92
-                )
-
-                // Smooth Sliding Glass Lens Pill (Safari iOS 27!)
-                Capsule()
-                    .fill(
-                        isLight
-                            ? Color.white.opacity(isDraggingCapsule ? 0.78 : 0.62)
-                            : Color.white.opacity(isDraggingCapsule ? 0.24 : 0.16)
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: isLight
-                                        ? [Color.white.opacity(0.9), Color.black.opacity(0.08)]
-                                        : [Color.white.opacity(isDraggingCapsule ? 0.42 : 0.28), Color.white.opacity(0.06), Color.white.opacity(0.16)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.8
-                            )
-                    )
-                    .frame(width: segW, height: trackH - inset * 2)
-                    .offset(x: clampedLensX)
-                    .scaleEffect(y: isDraggingCapsule ? 1.05 : 1.0)
-                    .animation(
-                        isDraggingCapsule
-                            ? nil
-                            : Motion.interactive(reduced: settings.reducedMotionOverride),
-                        value: activeIdx
-                    )
-                    .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: isDraggingCapsule)
-
-                HStack(spacing: 0) {
-                    ForEach(0..<2, id: \.self) { idx in
-                        let isFocused = (idx == activeIdx)
-                        Text(labels[idx])
-                            .font(ThemePalette.uiFont(isFocused ? 14 : 13.2, weight: isFocused ? .semibold : .medium))
-                            .foregroundStyle(isFocused ? primary : primary.opacity(0.58))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.84)
-                            .frame(width: segW, height: trackH)
-                            .contentShape(Rectangle())
-                    }
+        return HStack(spacing: 2) {
+            ForEach(items, id: \.group.id) { item in
+                let isFocused = (item.group == selectedGroup)
+                Button {
+                    switchGroup(to: item.group)
+                } label: {
+                    Text(item.label)
+                        .font(ThemePalette.uiFont(isFocused ? 12.8 : 12.2, weight: isFocused ? .semibold : .medium))
+                        .foregroundStyle(
+                            isFocused
+                                ? (item.group == .tor ? ThemePalette.online : primary)
+                                : primary.opacity(0.58)
+                        )
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background {
+                            if isFocused {
+                                Capsule()
+                                    .fill(
+                                        isLight
+                                            ? Color.white.opacity(0.84)
+                                            : Color.white.opacity(0.18)
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(
+                                                item.group == .tor
+                                                    ? ThemePalette.online.opacity(0.45)
+                                                    : (isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.28)),
+                                                lineWidth: 0.8
+                                            )
+                                    )
+                                    .matchedGeometryEffect(id: "tabGroupLens", in: groupNS)
+                            }
+                        }
+                        .contentShape(Capsule())
                 }
-                .padding(.horizontal, inset)
-                .allowsHitTesting(false)
+                .buttonStyle(.plain)
             }
-            .contentShape(Capsule())
-            .onTapGesture { location in
-                let targetIdx = (location.x < trackW * 0.5) ? 0 : 1
-                switchScope(to: scopeOrder[targetIdx])
-            }
-            .gesture(
-                DragGesture(minimumDistance: 6)
-                    .onChanged { value in
-                        if !isDraggingCapsule {
-                            isDraggingCapsule = true
-                            Haptics.soft()
-                        }
-                        // Dragging RIGHT moves content toward Private (idx 0); drag left moves toward Tabs (idx 1)
-                        capsuleDragOffset = -value.translation.width * 0.92
-                    }
-                    .onEnded { value in
-                        let dx = value.translation.width
-                        let pred = value.predictedEndTranslation.width
-                        let targetIdx: Int
-                        if activeIdx == 1 && (dx < -segW * 0.28 || pred < -segW * 0.48) {
-                            targetIdx = 0
-                        } else if activeIdx == 0 && (dx > segW * 0.28 || pred > segW * 0.48) {
-                            targetIdx = 1
-                        } else {
-                            targetIdx = activeIdx
-                        }
-                        withAnimation(Motion.interactive(reduced: settings.reducedMotionOverride)) {
-                            isDraggingCapsule = false
-                            capsuleDragOffset = 0
-                        }
-                        switchScope(to: scopeOrder[targetIdx])
-                    }
+        }
+        .padding(4)
+        .background {
+            LiquidGlassBackground(
+                shape: Capsule(),
+                tintOpacity: max(0.56, settings.glassOpacity * 0.90),
+                interactive: true,
+                specularStrength: 0.95
             )
         }
     }

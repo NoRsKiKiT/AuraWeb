@@ -60,11 +60,17 @@ struct PersonalizationView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Compact Telegram-style segmented tab strip
+            // Interactive live mini-browser preview reflecting theme, accent, wallpaper, bar style & favorites grid
+            LiveBrowserPreviewCard(settings: settings, accent: accent)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 10)
+                .background(bg)
+
+            // Compact macOS/iOS segmented tab strip
             styledTabBar
                 .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 6)
+                .padding(.bottom, 8)
                 .background(bg)
 
             Group {
@@ -75,7 +81,7 @@ struct PersonalizationView: View {
                 case .layout: layoutList
                 }
             }
-            .animation(.easeInOut(duration: 0.18), value: selectedTab)
+            .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: selectedTab)
         }
         .background(bg.ignoresSafeArea())
         .tint(accent)
@@ -110,7 +116,7 @@ struct PersonalizationView: View {
         }
     }
 
-    // MARK: - Compact Telegram Tab Strip
+    // MARK: - Compact Tab Strip
 
     private var styledTabBar: some View {
         HStack(spacing: 3) {
@@ -118,7 +124,7 @@ struct PersonalizationView: View {
                 let active = selectedTab == tab
                 Button {
                     Haptics.selection()
-                    withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                    withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
                         selectedTab = tab
                     }
                 } label: {
@@ -138,8 +144,8 @@ struct PersonalizationView: View {
                     .background {
                         if active {
                             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(isLight ? Color.white : Color.white.opacity(0.12))
-                                .shadow(color: Color.black.opacity(isLight ? 0.08 : 0.22), radius: 3, y: 1)
+                                .fill(isLight ? Color.white : Color.white.opacity(0.14))
+                                .shadow(color: Color.black.opacity(isLight ? 0.08 : 0.24), radius: 3, y: 1)
                                 .matchedGeometryEffect(id: "persTabActive", in: tabNS)
                         }
                     }
@@ -154,51 +160,45 @@ struct PersonalizationView: View {
         )
     }
 
-    // MARK: - 1. Оформление (Clean Telegram Appearance)
+    // MARK: - 1. Оформление (Native macOS System Settings Appearance)
 
     private var appearanceList: some View {
         let swatchCols = Array(repeating: GridItem(.flexible(), spacing: 8), count: 5)
+        let quickWallpapers = Array(WallpaperOption.allCases.filter { $0 != .customPhoto }.prefix(10))
+        let harmony = settings.harmonizeWallpaperTint && wpTheme.hasWallpaperTint ? settings.wallpaperTintStrength : 0
 
         return List {
-            // Theme Mode (Compact Telegram preview pills)
+            // Theme Mode (Светлая / Тёмная / OLED)
             Section {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     ForEach(AppThemeMode.allCases) { mode in
                         let active = settings.themeMode == mode
                         Button {
                             Haptics.selection()
-                            withAnimation(.easeInOut(duration: 0.18)) {
+                            withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
                                 settings.themeMode = mode
                             }
                         } label: {
                             VStack(spacing: 6) {
-                                ZStack(alignment: .bottomTrailing) {
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(themeCanvas(mode))
-                                        .frame(height: 46)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .strokeBorder(active ? accent : hairline, lineWidth: active ? 2.0 : 0.8)
-                                        )
-                                        .overlay(alignment: .topLeading) {
-                                            VStack(alignment: .leading, spacing: 3.5) {
-                                                RoundedRectangle(cornerRadius: 2.5)
-                                                    .fill(mode == .light ? Color.black.opacity(0.14) : Color.white.opacity(0.22))
-                                                    .frame(width: 28, height: 6)
-                                                RoundedRectangle(cornerRadius: 2.5)
-                                                    .fill(accent.opacity(0.85))
-                                                    .frame(width: 40, height: 6)
-                                            }
-                                            .padding(8)
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(themeCanvas(mode))
+                                    .frame(height: 44)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(active ? accent : hairline, lineWidth: active ? 2.2 : 0.8)
+                                    )
+                                    .overlay(alignment: .topLeading) {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            RoundedRectangle(cornerRadius: 2.5)
+                                                .fill(mode == .light ? Color.black.opacity(0.14) : Color.white.opacity(0.22))
+                                                .frame(width: 28, height: 5.5)
+                                            RoundedRectangle(cornerRadius: 2.5)
+                                                .fill(accent.opacity(0.9))
+                                                .frame(width: 40, height: 5.5)
                                         }
-                                    if active {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.system(size: 14, weight: .semibold))
-                                            .foregroundStyle(accent)
-                                            .background(Circle().fill(rowBg).padding(1))
-                                            .padding(4)
+                                        .padding(8)
                                     }
-                                }
+                                    .scaleEffect(active ? 1.02 : 1.0)
                                 Text(mode.title)
                                     .font(ThemePalette.uiFont(12.5, weight: active ? .semibold : .regular))
                                     .foregroundStyle(active ? accent : primary)
@@ -212,17 +212,17 @@ struct PersonalizationView: View {
                 .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
                 .listRowBackground(rowBg)
             } header: {
-                Text(L10n.t("ТЕМА", "THEME"))
+                Text(L10n.t("ТЕМА", "APPEARANCE"))
             }
 
-            // Accent Color — 2x5 fitted grid (zero right-edge clipping!)
+            // Accent Color — macOS circular swatches
             Section {
                 LazyVGrid(columns: swatchCols, spacing: 12) {
                     ForEach(orderedPalettes) { pal in
                         let active = settings.accentPalette == pal && !settings.autoAccentFromWallpaper
                         Button {
                             Haptics.selection()
-                            withAnimation(.easeInOut(duration: 0.18)) {
+                            withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
                                 settings.selectAccentPalette(pal)
                                 wpTheme.refresh(
                                     for: settings.wallpaper,
@@ -235,14 +235,11 @@ struct PersonalizationView: View {
                             ZStack {
                                 Circle()
                                     .fill(pal.color)
-                                    .frame(width: 30, height: 30)
+                                    .frame(width: active ? 26 : 30, height: active ? 26 : 30)
                                 if active {
                                     Circle()
-                                        .strokeBorder(primary, lineWidth: 2)
-                                        .frame(width: 38, height: 38)
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 11.5, weight: .bold))
-                                        .foregroundStyle(pal == .titanium || pal == .amber ? .black : .white)
+                                        .strokeBorder(pal.color, lineWidth: 2.2)
+                                        .frame(width: 36, height: 36)
                                 }
                             }
                             .frame(width: 40, height: 40)
@@ -257,12 +254,96 @@ struct PersonalizationView: View {
                 HStack {
                     Text(L10n.t("ЦВЕТ АКЦЕНТА", "ACCENT COLOR"))
                     Spacer()
-                    Text(settings.autoAccentFromWallpaper ? L10n.t("Авто (обои)", "Auto (wallpaper)") : settings.accentPalette.title)
+                    Text(settings.autoAccentFromWallpaper ? L10n.t("Авто", "Auto") : settings.accentPalette.title)
                         .foregroundStyle(accent)
                 }
             }
 
-            // Minimal Telegram Text & Wallpaper Tint Controls
+            // Bottom Bar Style (Liquid Glass / Компактная)
+            Section {
+                HStack(spacing: 12) {
+                    TelegramSquircleIcon(symbol: "dock.rectangle", colors: [Color(hex: "007AFF")], size: 28)
+                    Text(L10n.t("Стиль панели", "Bar Style"))
+                        .font(ThemePalette.uiFont(15))
+                        .foregroundStyle(primary)
+                    Spacer(minLength: 8)
+                    Picker("", selection: Binding(
+                        get: { settings.bottomBarSize == .compact ? BottomBarSize.compact : .standard },
+                        set: { newVal in
+                            Haptics.selection()
+                            withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                                settings.bottomBarSize = newVal
+                            }
+                        }
+                    )) {
+                        Text("Liquid Glass").tag(BottomBarSize.standard)
+                        Text(L10n.t("Компактная", "Compact")).tag(BottomBarSize.compact)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 196)
+                }
+                .listRowBackground(rowBg)
+            } header: {
+                Text(L10n.t("НИЖНЯЯ ПАНЕЛЬ", "BOTTOM BAR"))
+            }
+
+            // Quick Horizontal Wallpaper Carousel (live updates preview card!)
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(quickWallpapers) { wp in
+                            let active = settings.wallpaper == wp
+                            Button {
+                                Haptics.selection()
+                                withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                                    settings.wallpaper = wp
+                                    wpTheme.refresh(
+                                        for: wp,
+                                        customPath: settings.customWallpaperPath,
+                                        fallbackAccent: settings.accentPalette,
+                                        useWallpaperHue: settings.autoAccentFromWallpaper
+                                    )
+                                }
+                            } label: {
+                                ZStack(alignment: .bottomTrailing) {
+                                    Group {
+                                        if wp == .pureBlack { Color.black }
+                                        else { Image(wp.rawValue).resizable().scaledToFill() }
+                                    }
+                                    .frame(width: 58, height: 84)
+                                    .clipped()
+                                    .overlay {
+                                        if harmony > 0.01 && wp != .pureBlack {
+                                            accent.opacity(harmony * 0.56).blendMode(.color)
+                                        }
+                                    }
+                                    if active {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: 14, weight: .bold))
+                                            .foregroundStyle(accent)
+                                            .background(Circle().fill(.white).padding(1))
+                                            .padding(4)
+                                    }
+                                }
+                                .frame(width: 58, height: 84)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(active ? accent : hairline, lineWidth: active ? 2.2 : 0.6)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+                .listRowBackground(rowBg)
+            } header: {
+                Text(L10n.t("ОБОИ СТАРТОВОГО ЭКРАНА", "START PAGE WALLPAPER"))
+            }
+
+            // Text & Wallpaper Harmonization
             Section {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
@@ -289,7 +370,7 @@ struct PersonalizationView: View {
                 .listRowBackground(rowBg)
 
                 HStack(spacing: 11) {
-                    TelegramSquircleIcon(symbol: "textformat", colors: [Color(hex: "5856D6"), Color(hex: "8B5CF6")], size: 26)
+                    TelegramSquircleIcon(symbol: "textformat", colors: [Color(hex: "5856D6")], size: 28)
                     Picker("", selection: $settings.uiFontWeightLevel) {
                         Text(L10n.t("Лёгкий", "Light")).tag(0)
                         Text(L10n.t("Обычный", "Regular")).tag(1)
@@ -299,11 +380,11 @@ struct PersonalizationView: View {
                 }
                 .listRowBackground(rowBg)
 
-                iconToggleRow("wand.and.stars", [Color(hex: "EC4899"), Color(hex: "F43F5E")],
+                iconToggleRow("wand.and.stars", [Color(hex: "FF2D55")],
                               L10n.t("Тонировать обои", "Harmonize wallpaper"),
                               isOn: $settings.harmonizeWallpaperTint)
             } header: {
-                Text(L10n.t("ТЕКСТ И ОБОИ", "TEXT & WALLPAPER"))
+                Text(L10n.t("ТЕКСТ И ГАРМОНИЯ", "TEXT & HARMONY"))
             }
         }
         .listStyle(.insetGrouped)
@@ -633,3 +714,183 @@ struct PersonalizationView: View {
         }
     }
 }
+
+// MARK: - Live Interactive Mini-Browser Preview Card
+
+private struct LiveBrowserPreviewCard: View {
+    @ObservedObject var settings: AppSettings
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
+    let accent: Color
+
+    private var isLight: Bool { settings.themeMode == .light }
+    private var isCompactBar: Bool { settings.bottomBarSize == .compact }
+    private var cardBg: Color {
+        switch settings.themeMode {
+        case .light: return Color(hex: "F5F5F7")
+        case .dark: return Color(hex: "141720")
+        case .oled: return Color.black
+        }
+    }
+    private var fg: Color { isLight ? Color(hex: "1C1C1E") : .white }
+    private var harmony: Double {
+        settings.harmonizeWallpaperTint && wpTheme.hasWallpaperTint ? settings.wallpaperTintStrength : 0
+    }
+    private let demoIcons: [(String, Color, String)] = [
+        ("safari.fill", Color(hex: "007AFF"), "Apple"),
+        ("play.rectangle.fill", Color(hex: "FF3B30"), "YouTube"),
+        ("book.fill", Color(hex: "5856D6"), "Wiki"),
+        ("magnifyingglass", Color(hex: "34C759"), "Search")
+    ]
+
+    var body: some View {
+        let cols = settings.favoriteColumns
+        let tileSize: CGFloat = cols == 3 ? 28 : 24
+        let iconCorner = settings.favoriteIconShape.cornerRadius(for: tileSize)
+        let showBarHeight: CGFloat = isCompactBar ? 22 : 28
+
+        ZStack {
+            cardBg
+            previewWallpaperLayer
+
+            VStack(spacing: 0) {
+                // Mini header bar
+                HStack(alignment: .center) {
+                    Text(settings.effectiveDisguiseLabel)
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(fg)
+                    Spacer()
+                    Circle()
+                        .fill(isLight ? Color.white.opacity(0.75) : Color.white.opacity(0.16))
+                        .frame(width: 18, height: 18)
+                        .overlay(
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(fg.opacity(0.85))
+                        )
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 11)
+
+                Spacer(minLength: 4)
+
+                // Mini live favorites grid
+                HStack(spacing: cols == 3 ? 16 : 12) {
+                    ForEach(0..<min(cols, demoIcons.count), id: \.self) { idx in
+                        let item = demoIcons[idx]
+                        VStack(spacing: 3) {
+                            RoundedRectangle(cornerRadius: iconCorner, style: .continuous)
+                                .fill(item.1.opacity(isLight ? 0.90 : 0.85))
+                                .frame(width: tileSize, height: tileSize)
+                                .overlay(
+                                    Image(systemName: item.0)
+                                        .font(.system(size: tileSize * 0.44, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                )
+                            if settings.showFavoriteLabels {
+                                Text(item.2)
+                                    .font(.system(size: 8, weight: .medium))
+                                    .foregroundStyle(fg.opacity(0.76))
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(minLength: 6)
+
+                // Mini bottom floating address capsule reflecting style & accent
+                HStack(spacing: 6) {
+                    if !isCompactBar {
+                        Circle()
+                            .fill(isLight ? Color.white.opacity(0.78) : Color.white.opacity(0.14))
+                            .frame(width: showBarHeight, height: showBarHeight)
+                            .overlay(
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(fg.opacity(0.45))
+                            )
+                    }
+
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(ThemePalette.online)
+                            .frame(width: 6, height: 6)
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(fg.opacity(0.30))
+                            .frame(width: 58, height: 4.5)
+                        Spacer()
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: showBarHeight)
+                    .background(
+                        Capsule()
+                            .fill(isLight ? Color.white.opacity(0.84) : Color.white.opacity(0.14))
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(accent.opacity(0.55), lineWidth: 0.9)
+                            )
+                    )
+
+                    if !isCompactBar {
+                        Circle()
+                            .fill(isLight ? Color.white.opacity(0.78) : Color.white.opacity(0.14))
+                            .frame(width: showBarHeight, height: showBarHeight)
+                            .overlay(
+                                Image(systemName: "square.on.square")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(fg.opacity(0.75))
+                            )
+                    }
+                }
+                .padding(.horizontal, isCompactBar ? 28 : 14)
+                .padding(.bottom, 10)
+            }
+        }
+        .frame(height: 138)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.12), lineWidth: 0.8)
+        )
+        .shadow(color: Color.black.opacity(isLight ? 0.08 : 0.34), radius: 10, y: 4)
+        .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.themeMode)
+        .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.accentPalette)
+        .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.wallpaper)
+        .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.bottomBarSize)
+        .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.favoriteColumns)
+        .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.favoriteIconShape)
+        .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.showFavoriteLabels)
+    }
+
+    @ViewBuilder
+    private var previewWallpaperLayer: some View {
+        let wp = settings.wallpaper
+        if wp == .pureBlack {
+            Color.black.opacity(0.95)
+        } else if wp == .customPhoto, let custom = WallpaperImageCache.shared.cachedImage {
+            Image(uiImage: custom)
+                .resizable()
+                .scaledToFill()
+                .opacity(isLight ? 0.36 : 0.62)
+                .overlay {
+                    if harmony > 0.01 {
+                        accent.opacity(harmony * 0.45).blendMode(.color)
+                    }
+                }
+        } else if wp != .customPhoto {
+            Image(wp.rawValue)
+                .resizable()
+                .scaledToFill()
+                .opacity(isLight ? 0.34 : 0.66)
+                .overlay {
+                    if harmony > 0.01 {
+                        accent.opacity(harmony * 0.48).blendMode(.color)
+                    }
+                }
+        }
+    }
+}
+

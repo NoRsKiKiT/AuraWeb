@@ -14,10 +14,16 @@ struct RootBrowserView: View {
     @State private var shieldShareURL: URL?
     @State private var shieldPDFURL: URL?
     @State private var isExportingPDF = false
+    @State private var switcherProgress: CGFloat = 0
+    @State private var isDraggingSwitcher = false
+    @State private var didCaptureDragSnapshot = false
 
     var body: some View {
         GeometryReader { geo in
             let metrics = DeviceMetrics(width: geo.size.width, height: geo.size.height)
+            let p = max(0, min(1, switcherProgress))
+            let browserOpacity = Double(max(0, 1.0 - max(0, p - 0.62) / 0.38))
+            let barOpacity = Double(max(0, 1.0 - p * 1.45))
 
             ZStack {
                 if !settings.hasCompletedOnboarding {
@@ -27,189 +33,250 @@ struct RootBrowserView: View {
                         .transition(.opacity)
                         .zIndex(80)
                 } else {
-                if let tab = store.activeTab, let url = tab.url {
-                    if tor.shouldBlockClearnetRequests || (tab.isOnion && !tor.hasLiveProxy) {
-                        torWaitingInterstitial(url: url)
-                    } else {
-                        WebViewContainer(
-                            tab: tab,
-                            url: url,
-                            proxyGeneration: tor.proxyGeneration,
-                            store: store,
-                            tor: tor,
-                            settings: settings
-                        )
-                        .id("\(tab.id.uuidString)-\(tor.socksPort)-\(tor.circuitResetEpoch)")
-                        .ignoresSafeArea(edges: .bottom)
-                        .overlay {
-                            if settings.comicBrightnessDimmer > 0.01 {
-                                Color.black.opacity(settings.comicBrightnessDimmer)
-                                    .allowsHitTesting(false)
-                                    .ignoresSafeArea()
-                            }
-                        }
-                    }
-                } else {
-                    StartPageView(
-                        metrics: metrics,
-                        store: store,
-                        tor: tor,
-                        settings: settings,
-                        onOpenTorSheet: { store.showTorSheet = true }
-                    )
-                }
-
-                // Floating Find-In-Page Bar
-                if store.showFindInPage {
-                    VStack {
-                        findInPageBar.padding(.horizontal, 16).padding(.top, 8)
-                        Spacer()
-                    }
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
-
-                // Floating Three-Piece Liquid Glass Bottom Bar (pinned under keyboard)
-                VStack {
-                    Spacer()
-                    BottomLiquidBar(
-                        metrics: metrics,
-                        store: store,
-                        tor: tor,
-                        settings: settings,
-                        onVoiceTap: { startVoiceInput() },
-                        onOpenTorSheet: { store.showTorSheet = true }
-                    )
-                }
-                .ignoresSafeArea(.keyboard, edges: .bottom)
-                .zIndex(12)
-
-                // Keyboard-aware floating banners (password prompt, autofill pill, toast)
-                VStack {
-                    Spacer()
-                    if let pending = passwordManager.pendingSavePrompt {
-                        passwordSaveBanner(pending)
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 8)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    } else if store.passwordFieldFocused && settings.offerSavePasswords && store.activeTab?.scope != .incognito && store.activeTab?.url != nil {
-                        passwordAutofillPill
-                            .padding(.bottom, 8)
-                            .transition(.scale(scale: 0.92).combined(with: .opacity))
-                    }
-                    if let toast = store.toast {
-                        ToastBanner(message: toast)
-                            .padding(.bottom, 10)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                }
-                .padding(.bottom, (store.isBarCollapsed && store.activeTab?.url != nil ? 44 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 6)
-                .zIndex(13)
-
-                // Compact floating «Вверх / Вниз» pill on long pages
-                if store.showScrollEdgeButton,
-                   store.activeTab?.url != nil,
-                   !store.isEditingAddress,
-                   !store.showShieldMenu,
-                   !store.showTabsOverview,
-                   !store.isHideElementMode,
-                   !store.passwordFieldFocused {
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Spacer()
-                            scrollEdgePill
-                        }
-                    }
-                    .padding(.trailing, max(12, metrics.horizontalPadding - 2))
-                    .padding(.bottom, (store.isBarCollapsed ? 38 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 14)
-                    .transition(.scale(scale: 0.85, anchor: .trailing).combined(with: .opacity))
-                    .zIndex(14)
-                }
-
-                // Optional comic reader edge tap zones (smooth page-down / page-up)
-                if settings.comicTapTurnPages && store.activeTab?.url != nil && !store.isEditingAddress && !store.showShieldMenu {
-                    HStack(spacing: 0) {
-                        Color.clear
-                            .frame(width: 54)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                Haptics.light()
-                                NotificationCenter.default.post(name: .darkOnionComicScroll, object: -1)
-                            }
-                        Spacer()
-                        Color.clear
-                            .frame(width: 54)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                Haptics.light()
-                                NotificationCenter.default.post(name: .darkOnionComicScroll, object: 1)
-                            }
-                    }
-                    .padding(.top, 60)
-                    .padding(.bottom, metrics.bottomBarCapsuleHeight + 28)
-                }
-
-                // Floating iOS Liquid Glass Shield Menu (silky separated backdrop + spring popover)
-                if store.showShieldMenu {
-                    Color.black.opacity(settings.themeMode == .light ? 0.16 : 0.36)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            withAnimation(Motion.popover(reduced: settings.reducedMotionOverride)) {
-                                store.showShieldMenu = false
-                            }
-                        }
-                        .transition(.opacity)
-                        .zIndex(21)
-
-                    VStack {
-                        Spacer()
-                        HStack {
-                            shieldGlassPopoverMenu(metrics: metrics)
-                            Spacer(minLength: 0)
-                        }
-                    }
-                    .padding(.leading, metrics.horizontalPadding + (metrics.isCompact ? 42 : 48))
-                    .padding(.bottom, metrics.bottomBarCapsuleHeight + metrics.bottomBarPaddingBottom + 18)
-                    .transition(
-                        .asymmetric(
-                            insertion: .scale(scale: 0.78, anchor: .bottomLeading)
-                                .combined(with: .opacity)
-                                .combined(with: .offset(y: 10)),
-                            removal: .scale(scale: 0.86, anchor: .bottomLeading)
-                                .combined(with: .opacity)
-                        )
-                    )
-                    .zIndex(22)
-                }
-
-                if store.isEditingAddress {
-                    AddressEditorOverlay(store: store, settings: settings, onVoiceTap: { startVoiceInput() })
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                        .zIndex(20)
-                }
-
-                if showVoiceSheet {
-                    voiceListeningOverlay
-                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
-                        .zIndex(25)
-                }
-
-                if store.showTabsOverview {
+                    // Always-mounted TabsOverviewView behind active shrinking browser card (zero .sheet/.fullScreenCover jank!)
                     TabsOverviewView(
                         store: store,
                         settings: settings,
                         vaultAuth: vaultAuth,
-                        onDismiss: { store.showTabsOverview = false }
+                        isPresented: store.showTabsOverview,
+                        switcherProgress: p,
+                        onDismiss: {
+                            withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                                store.showTabsOverview = false
+                                switcherProgress = 0
+                            }
+                        }
                     )
                     .frame(width: geo.size.width, height: geo.size.height)
-                    .background(WallpaperBackdrop(settings: settings))
-                    .transition(.asymmetric(
-                        insertion: .scale(scale: 0.91).combined(with: .opacity),
-                        removal: .scale(scale: 0.93).combined(with: .opacity)
-                    ))
-                    .zIndex(40)
-                }
+                    .scaleEffect(0.92 + 0.08 * p)
+                    .opacity(Double(min(1, p * 1.15)))
+                    .allowsHitTesting(store.showTabsOverview || p > 0.85)
+                    .zIndex(store.showTabsOverview && p >= 0.99 ? 26 : 4)
 
+                    // Active Tab Layer (shrinks, offsets up, rounds corners smoothly on swipe-up; WKWebView NEVER recreated!)
+                    Group {
+                        if let tab = store.activeTab, let url = tab.url {
+                            if tor.shouldBlockClearnetRequests || (tab.isOnion && !tor.hasLiveProxy) {
+                                torWaitingInterstitial(url: url)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+                            } else {
+                                WebViewContainer(
+                                    tab: tab,
+                                    url: url,
+                                    proxyGeneration: tor.proxyGeneration,
+                                    store: store,
+                                    tor: tor,
+                                    settings: settings
+                                )
+                                .id("\(tab.id.uuidString)-\(tor.socksPort)-\(tor.circuitResetEpoch)")
+                                .ignoresSafeArea(edges: .bottom)
+                                .overlay {
+                                    if settings.comicBrightnessDimmer > 0.01 {
+                                        Color.black.opacity(settings.comicBrightnessDimmer)
+                                            .allowsHitTesting(false)
+                                            .ignoresSafeArea()
+                                    }
+                                }
+                            }
+                        } else {
+                            StartPageView(
+                                metrics: metrics,
+                                store: store,
+                                tor: tor,
+                                settings: settings,
+                                onOpenTorSheet: { store.showTorSheet = true }
+                            )
+                            .background {
+                                WallpaperBackdrop(settings: settings)
+                            }
+                        }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 24 * p, style: .continuous))
+                    .shadow(color: Color.black.opacity(Double(p * 0.44)), radius: 24 * p, y: 12 * p)
+                    .scaleEffect(1.0 - 0.16 * p)
+                    .offset(y: -46 * p)
+                    .opacity(browserOpacity)
+                    .allowsHitTesting(!store.showTabsOverview && p < 0.05)
+                    .zIndex(8)
+
+                    // Floating Find-In-Page Bar
+                    if store.showFindInPage && p < 0.05 {
+                        VStack {
+                            findInPageBar.padding(.horizontal, 16).padding(.top, 8)
+                            Spacer()
+                        }
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .zIndex(11)
+                    }
+
+                    // Floating Three-Piece Liquid Glass Bottom Bar (pinned under keyboard, drives interactive swipe-up)
+                    VStack {
+                        Spacer()
+                        BottomLiquidBar(
+                            metrics: metrics,
+                            store: store,
+                            tor: tor,
+                            settings: settings,
+                            onVoiceTap: { startVoiceInput() },
+                            onOpenTorSheet: { store.showTorSheet = true },
+                            onSwitcherDragChanged: { progress in
+                                if !isDraggingSwitcher {
+                                    isDraggingSwitcher = true
+                                    if !didCaptureDragSnapshot {
+                                        didCaptureDragSnapshot = true
+                                        store.captureActiveSnapshotCommand?()
+                                    }
+                                }
+                                switcherProgress = progress
+                            },
+                            onSwitcherDragEnded: { progress, predictedProgress in
+                                isDraggingSwitcher = false
+                                didCaptureDragSnapshot = false
+                                let shouldOpen = progress > 0.30 || predictedProgress > 0.48
+                                if shouldOpen {
+                                    Haptics.light()
+                                    withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                                        switcherProgress = 1.0
+                                        store.showTabsOverview = true
+                                    }
+                                } else {
+                                    withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                                        switcherProgress = 0.0
+                                        store.showTabsOverview = false
+                                    }
+                                }
+                            },
+                            onOpenTabsOverview: {
+                                store.captureActiveSnapshotCommand?()
+                                withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                                    switcherProgress = 1.0
+                                    store.showTabsOverview = true
+                                }
+                            }
+                        )
+                    }
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
+                    .offset(y: 26 * p)
+                    .scaleEffect(1.0 - 0.06 * p, anchor: .bottom)
+                    .opacity(barOpacity)
+                    .allowsHitTesting(!store.showTabsOverview && p < 0.75)
+                    .zIndex(12)
+
+                    // Keyboard-aware floating banners (password prompt, autofill pill, toast)
+                    VStack {
+                        Spacer()
+                        if let pending = passwordManager.pendingSavePrompt {
+                            passwordSaveBanner(pending)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 8)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        } else if store.passwordFieldFocused && settings.offerSavePasswords && store.activeTab?.scope != .incognito && store.activeTab?.url != nil {
+                            passwordAutofillPill
+                                .padding(.bottom, 8)
+                                .transition(.scale(scale: 0.92).combined(with: .opacity))
+                        }
+                        if let toast = store.toast {
+                            ToastBanner(message: toast)
+                                .padding(.bottom, 10)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
+                    .padding(.bottom, (store.isBarCollapsed && store.activeTab?.url != nil ? 44 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 6)
+                    .opacity(barOpacity)
+                    .zIndex(13)
+
+                    // Compact floating «Вверх / Вниз» pill on long pages
+                    if store.showScrollEdgeButton,
+                       store.activeTab?.url != nil,
+                       !store.isEditingAddress,
+                       !store.showShieldMenu,
+                       !store.showTabsOverview,
+                       p < 0.05,
+                       !store.isHideElementMode,
+                       !store.passwordFieldFocused {
+                        VStack {
+                            Spacer()
+                            HStack {
+                                Spacer()
+                                scrollEdgePill
+                            }
+                        }
+                        .padding(.trailing, max(12, metrics.horizontalPadding - 2))
+                        .padding(.bottom, (store.isBarCollapsed ? 38 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 14)
+                        .transition(.scale(scale: 0.85, anchor: .trailing).combined(with: .opacity))
+                        .zIndex(14)
+                    }
+
+                    // Optional comic reader edge tap zones (smooth page-down / page-up)
+                    if settings.comicTapTurnPages && store.activeTab?.url != nil && !store.isEditingAddress && !store.showShieldMenu && p < 0.05 {
+                        HStack(spacing: 0) {
+                            Color.clear
+                                .frame(width: 54)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    Haptics.light()
+                                    NotificationCenter.default.post(name: .darkOnionComicScroll, object: -1)
+                                }
+                            Spacer()
+                            Color.clear
+                                .frame(width: 54)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    Haptics.light()
+                                    NotificationCenter.default.post(name: .darkOnionComicScroll, object: 1)
+                                }
+                        }
+                        .padding(.top, 60)
+                        .padding(.bottom, metrics.bottomBarCapsuleHeight + 28)
+                        .zIndex(9)
+                    }
+
+                    // Floating iOS Liquid Glass Shield Menu (silky separated backdrop + spring popover)
+                    if store.showShieldMenu {
+                        Color.black.opacity(settings.themeMode == .light ? 0.16 : 0.36)
+                            .ignoresSafeArea()
+                            .onTapGesture {
+                                withAnimation(Motion.popover(reduced: settings.reducedMotionOverride)) {
+                                    store.showShieldMenu = false
+                                }
+                            }
+                            .transition(.opacity)
+                            .zIndex(21)
+
+                        VStack {
+                            Spacer()
+                            HStack {
+                                shieldGlassPopoverMenu(metrics: metrics)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                        .padding(.leading, metrics.horizontalPadding + (metrics.isCompact ? 42 : 48))
+                        .padding(.bottom, metrics.bottomBarCapsuleHeight + metrics.bottomBarPaddingBottom + 18)
+                        .transition(
+                            .asymmetric(
+                                insertion: .scale(scale: 0.78, anchor: .bottomLeading)
+                                    .combined(with: .opacity)
+                                    .combined(with: .offset(y: 10)),
+                                removal: .scale(scale: 0.86, anchor: .bottomLeading)
+                                    .combined(with: .opacity)
+                            )
+                        )
+                        .zIndex(22)
+                    }
+
+                    if store.isEditingAddress {
+                        AddressEditorOverlay(store: store, settings: settings, onVoiceTap: { startVoiceInput() })
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            .zIndex(20)
+                    }
+
+                    if showVoiceSheet {
+                        voiceListeningOverlay
+                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                            .zIndex(25)
+                    }
                 } // end else (hasCompletedOnboarding)
 
                 if vaultAuth.showPrivacyShield {
@@ -232,12 +299,24 @@ struct RootBrowserView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                let needsWallpaper = (store.activeTab?.url == nil) || store.showTabsOverview
+                let needsWallpaper = (store.activeTab?.url == nil) || store.showTabsOverview || p > 0.01
                 if needsWallpaper {
                     WallpaperBackdrop(settings: settings)
                 } else {
                     ThemePalette.background(mode: settings.themeMode).ignoresSafeArea()
                 }
+            }
+            .onChange(of: store.showTabsOverview) { _, showing in
+                guard !isDraggingSwitcher else { return }
+                if showing {
+                    store.captureActiveSnapshotCommand?()
+                }
+                withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                    switcherProgress = showing ? 1.0 : 0.0
+                }
+            }
+            .onAppear {
+                switcherProgress = store.showTabsOverview ? 1.0 : 0.0
             }
         }
         .preferredColorScheme(ThemePalette.colorScheme)
@@ -248,7 +327,7 @@ struct RootBrowserView: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
-        // TabsOverviewView is mounted as a GPU zoom/scale overlay inside the root ZStack above.
+        // TabsOverviewView stays mounted inside the root ZStack for continuous Safari swipe-up animation.
         .sheet(isPresented: $store.showTabSearch) { TabSearchOverlay(store: store, settings: settings, vaultAuth: vaultAuth) }
         .sheet(isPresented: $store.showSettings) { SettingsView(settings: settings, tor: tor, bridgeStore: bridgeStore, browser: store) }
         .sheet(isPresented: $store.showPrivacySheet) {

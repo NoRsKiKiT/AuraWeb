@@ -53,24 +53,24 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                // 1. Browser Core (Telegram jewel-tone icons + native Menu Pickers)
+                // 1. Browser Core
                 Section {
                     NavigationLink(value: SettingsRoute.general) {
-                        compactRow("gearshape.fill", [Color(hex: "636366"), Color(hex: "8E8E93")],
+                        compactRow("gearshape.fill", [Color(hex: "8E8E93")],
                                    L10n.t("Основные", "General"),
                                    nil, showChevron: false)
                     }
                     .listRowBackground(rowBg)
 
-                    HStack(spacing: 12) {
-                        iosIcon("magnifyingglass", [Color(hex: "007AFF"), Color(hex: "38BDF8")])
+                    HStack(spacing: 13) {
+                        iosIcon("magnifyingglass", [Color(hex: "007AFF")])
                         Picker(selection: $settings.defaultSearchEngine) {
                             ForEach(SearchEngine.selectableSearchEngines) { eng in
                                 Text(eng.isOnion ? "\(eng.title) (.onion)" : eng.title).tag(eng)
                             }
                         } label: {
                             Text(L10n.t("Поисковик", "Search"))
-                                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                                .font(ThemePalette.uiFont(16, weight: .regular))
                                 .foregroundStyle(textPrimary)
                         }
                         .pickerStyle(.menu)
@@ -78,15 +78,15 @@ struct SettingsView: View {
                     }
                     .listRowBackground(rowBg)
 
-                    HStack(spacing: 12) {
-                        iosIcon("globe", [Color(hex: "0EA5E9"), Color(hex: "22D3EE")])
+                    HStack(spacing: 13) {
+                        iosIcon("globe", [Color(hex: "32ADE6")])
                         Picker(selection: $settings.language) {
                             ForEach(AppLanguage.allCases) { lang in
                                 Text(lang.title).tag(lang)
                             }
                         } label: {
                             Text(L10n.t("Язык браузера", "Browser Language"))
-                                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                                .font(ThemePalette.uiFont(16, weight: .regular))
                                 .foregroundStyle(textPrimary)
                         }
                         .pickerStyle(.menu)
@@ -94,15 +94,15 @@ struct SettingsView: View {
                     }
                     .listRowBackground(rowBg)
 
-                    HStack(spacing: 12) {
-                        iosIcon("translate", [Color(hex: "5856D6"), Color(hex: "8B5CF6")])
+                    HStack(spacing: 13) {
+                        iosIcon("translate", [Color(hex: "5856D6")])
                         Picker(selection: $settings.translationTarget) {
                             ForEach(TranslationLanguage.allCases) { lang in
                                 Text(lang.title).tag(lang)
                             }
                         } label: {
                             Text(L10n.t("Язык перевода", "Translation"))
-                                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                                .font(ThemePalette.uiFont(16, weight: .regular))
                                 .foregroundStyle(textPrimary)
                         }
                         .pickerStyle(.menu)
@@ -117,10 +117,10 @@ struct SettingsView: View {
                         Haptics.light()
                         showTorModal = true
                     } label: {
-                        HStack(spacing: 12) {
-                            iosIcon("shield.lefthalf.filled", [Color(hex: "6D28D9"), Color(hex: "A855F7")])
+                        HStack(spacing: 13) {
+                            iosIcon("shield.lefthalf.filled", [Color(hex: "7D3CED")])
                             Text(L10n.t("Tor и мосты", "Tor & Bridges"))
-                                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                                .font(ThemePalette.uiFont(16, weight: .regular))
                                 .foregroundStyle(textPrimary)
                                 .lineLimit(1)
                                 .layoutPriority(1)
@@ -130,7 +130,7 @@ struct SettingsView: View {
                                     .fill(torStatusDotColor)
                                     .frame(width: 7, height: 7)
                                 Text(torStatusBadgeText)
-                                    .font(ThemePalette.uiFont(13.5))
+                                    .font(ThemePalette.uiFont(14))
                                     .foregroundStyle(textSecondary)
                                     .lineLimit(1)
                             }
@@ -141,7 +141,7 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
 
                     NavigationLink(value: SettingsRoute.privacy) {
-                        compactRow("hand.raised.fill", [Color(hex: "28CD41"), Color(hex: "34C759")],
+                        compactRow("hand.raised.fill", [Color(hex: "34C759")],
                                    L10n.t("Конфиденциальность", "Privacy & Security"),
                                    settings.adBlockMode == .off
                                        ? L10n.t("Выкл", "Off")
@@ -151,7 +151,7 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
 
                     NavigationLink(value: SettingsRoute.passwords) {
-                        compactRow("key.fill", [Color(hex: "F59E0B"), Color(hex: "FBBF24")],
+                        compactRow("key.fill", [Color(hex: "FF9500")],
                                    L10n.t("Пароли", "Passwords"), "Face ID", showChevron: false)
                     }
                     .listRowBackground(rowBg)
@@ -161,10 +161,10 @@ struct SettingsView: View {
                     }
                     .listRowBackground(rowBg)
 
-                    HStack(spacing: 12) {
-                        iosIcon("bolt.fill", [Color(hex: "7C3AED"), Color(hex: "C084FC")])
+                    HStack(spacing: 13) {
+                        iosIcon("bolt.fill", [Color(hex: "AF52DE")])
                         Toggle(L10n.t("Автоподключение Tor", "Auto-connect Tor"), isOn: $settings.autoConnectTor)
-                            .font(ThemePalette.uiFont(15.5))
+                            .font(ThemePalette.uiFont(16))
                             .tint(accent)
                     }
                     .listRowBackground(rowBg)
@@ -173,20 +173,20 @@ struct SettingsView: View {
                 // 3. Appearance & Library
                 Section {
                     NavigationLink(value: SettingsRoute.personalization) {
-                        compactRow("paintbrush.fill", [Color(hex: "FF3B30"), Color(hex: "FF6B4A")],
+                        compactRow("paintbrush.fill", [Color(hex: "FF2D55")],
                                    L10n.t("Персонализация", "Personalization"),
                                    settings.themeMode.title, showChevron: false)
                     }
                     .listRowBackground(rowBg)
 
                     NavigationLink(value: SettingsRoute.downloads) {
-                        compactRow("arrow.down.circle.fill", [Color(hex: "0284C7"), Color(hex: "38BDF8")],
+                        compactRow("arrow.down.circle.fill", [Color(hex: "007AFF")],
                                    L10n.t("Загрузки", "Downloads"), nil, showChevron: false)
                     }
                     .listRowBackground(rowBg)
 
                     NavigationLink(value: SettingsRoute.history) {
-                        compactRow("clock.fill", [Color(hex: "0D9488"), Color(hex: "2DD4BF")],
+                        compactRow("clock.fill", [Color(hex: "00C7BE")],
                                    L10n.t("История", "History"),
                                    browser.history.isEmpty ? nil : "\(browser.history.count)", showChevron: false)
                     }
@@ -206,30 +206,31 @@ struct SettingsView: View {
                     .listRowBackground(rowBg)
 
                     Button { showDiagnosticsSheet = true } label: {
-                        settingsNavRow("stethoscope", [Color(hex: "475569"), Color(hex: "64748B")],
+                        settingsNavRow("stethoscope", [Color(hex: "636366")],
                                        L10n.t("Диагностика", "Diagnostics"), nil)
                     }
                     .listRowBackground(rowBg)
 
                     NavigationLink(value: SettingsRoute.about) {
-                        compactRow("info.circle.fill", [Color(hex: "4F46E5"), Color(hex: "818CF8")],
+                        compactRow("info.circle.fill", [Color(hex: "5856D6")],
                                    L10n.t("О приложении", "About Aura Web"),
                                    nil, showChevron: false)
                     }
                     .listRowBackground(rowBg)
                 } footer: {
-                    Text(L10n.t("Aura Block заблокировал: \(settings.totalBlockedTrackers + settings.totalBlockedRedirects) трекеров и окон.", "Aura Block stopped \(settings.totalBlockedTrackers + settings.totalBlockedRedirects) trackers & popups."))
+                    Text(L10n.t("Aura Web V 1.0 • Заблокировано трекеров: \(settings.totalBlockedTrackers + settings.totalBlockedRedirects)", "Aura Web V 1.0 • Trackers blocked: \(settings.totalBlockedTrackers + settings.totalBlockedRedirects)"))
+                        .font(ThemePalette.uiFont(12))
+                        .foregroundStyle(textSecondary)
                         .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 4)
+                        .padding(.top, 6)
                 }
             }
             .listStyle(.insetGrouped)
-            .listSectionSpacing(.compact)
-            .contentMargins(.top, 10, for: .scrollContent)
+            .listSectionSpacing(.default)
             .scrollContentBackground(.hidden)
             .background(bg.ignoresSafeArea())
             .navigationTitle(L10n.t("Настройки", "Settings"))
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .navigationDestination(for: SettingsRoute.self) { route in
                 switch route {
                 case .general: generalSettingsSubmenu
@@ -244,9 +245,6 @@ struct SettingsView: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    compactBrandHeader
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("Готово", "Done")) { dismiss() }
                         .fontWeight(.semibold)
@@ -295,41 +293,14 @@ struct SettingsView: View {
         .preferredColorScheme(ThemePalette.colorScheme)
     }
 
-    private var compactBrandHeader: some View {
-        HStack(spacing: 8) {
-            Image(settings.selectedAppIcon.previewAsset)
-                .resizable()
-                .interpolation(.high)
-                .scaledToFill()
-                .frame(width: 28, height: 28)
-                .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                        .strokeBorder(isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.18), lineWidth: 0.6)
-                )
-
-            Text(settings.effectiveDisguiseLabel)
-                .font(ThemePalette.uiFont(17, weight: .bold))
-                .foregroundStyle(textPrimary)
-                .lineLimit(1)
-
-            Text("V 1.0")
-                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                .foregroundStyle(textSecondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.10)))
-        }
-    }
-
     private var chevron: some View {
         Image(systemName: "chevron.right")
-            .font(.system(size: 12, weight: .semibold))
+            .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(.secondary.opacity(0.45))
     }
 
     private func iosIcon(_ symbol: String, _ colors: [Color]) -> some View {
-        TelegramSquircleIcon(symbol: symbol, colors: colors, size: 28)
+        TelegramSquircleIcon(symbol: symbol, colors: colors, size: 29)
     }
 
     private func settingsNavRow(_ symbol: String, _ colors: [Color], _ title: String, _ value: String?) -> some View {
@@ -337,10 +308,10 @@ struct SettingsView: View {
     }
 
     private func compactRow(_ symbol: String, _ colors: [Color], _ title: String, _ value: String?, showChevron: Bool = true, valueAccent: Bool = false) -> some View {
-        HStack(spacing: 12) {
-            TelegramSquircleIcon(symbol: symbol, colors: colors, size: 28)
+        HStack(spacing: 13) {
+            TelegramSquircleIcon(symbol: symbol, colors: colors, size: 29)
             Text(title)
-                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                .font(ThemePalette.uiFont(16, weight: .regular))
                 .foregroundStyle(textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.9)
@@ -1227,10 +1198,10 @@ private struct VaultSettingsRow: View {
     @ObservedObject private var vaultMedia = VaultMediaStore.shared
 
     var body: some View {
-        HStack(spacing: 12) {
-            TelegramSquircleIcon(symbol: "faceid", colors: [Color(hex: "EC4899"), Color(hex: "F43F5E")], size: 28)
+        HStack(spacing: 13) {
+            TelegramSquircleIcon(symbol: "faceid", colors: [Color(hex: "FF2D55")], size: 29)
             Text(title)
-                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                .font(ThemePalette.uiFont(16, weight: .regular))
                 .foregroundStyle(textPrimary)
                 .lineLimit(1)
                 .layoutPriority(1)
@@ -1257,10 +1228,10 @@ private struct ArchiveSettingsRow: View {
     @ObservedObject private var archive = OfflineArchiveManager.shared
 
     var body: some View {
-        HStack(spacing: 12) {
-            TelegramSquircleIcon(symbol: "tray.full.fill", colors: [Color(hex: "F97316"), Color(hex: "FB923C")], size: 28)
+        HStack(spacing: 13) {
+            TelegramSquircleIcon(symbol: "tray.full.fill", colors: [Color(hex: "FF9500")], size: 29)
             Text(L10n.t("Оффлайн-архив", "Offline Archive"))
-                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                .font(ThemePalette.uiFont(16, weight: .regular))
                 .foregroundStyle(textPrimary)
                 .lineLimit(1)
                 .layoutPriority(1)
@@ -1281,14 +1252,14 @@ private struct UpdatesSettingsRow: View {
 
     var body: some View {
         let hasBadge = updateChecker.hasUpdateBadge
-        HStack(spacing: 12) {
+        HStack(spacing: 13) {
             TelegramSquircleIcon(
                 symbol: "arrow.down.app.fill",
-                colors: hasBadge ? [Color(hex: "28CD41"), Color(hex: "34C759")] : [Color(hex: "2563EB"), Color(hex: "60A5FA")],
-                size: 28
+                colors: hasBadge ? [Color(hex: "34C759")] : [Color(hex: "007AFF")],
+                size: 29
             )
             Text(L10n.t("Обновления", "Updates"))
-                .font(ThemePalette.uiFont(15.5, weight: .regular))
+                .font(ThemePalette.uiFont(16, weight: .regular))
                 .foregroundStyle(textPrimary)
                 .lineLimit(1)
                 .layoutPriority(1)

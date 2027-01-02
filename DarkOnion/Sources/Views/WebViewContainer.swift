@@ -596,7 +596,24 @@ struct WebViewContainer: UIViewRepresentable {
             store.translatePageCommand = { [weak webView, weak self] lang in
                 guard let webView else { return }
                 self?.parent.store.activeTranslatedLanguage = lang
-                webView.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: true), in: nil, in: .defaultClient, completionHandler: nil)
+                let translateImgs = self?.parent.settings.translateImagesOnPage ?? true
+                webView.evaluateJavaScript(PageTranslationScript.livePageTranslateScriptSource(target: lang, translateImages: translateImgs), in: nil, in: .defaultClient, completionHandler: nil)
+            }
+            store.setTranslateImagesCommand = { [weak webView] enabled in
+                webView?.evaluateJavaScript("window.__doSetTranslateImages && window.__doSetTranslateImages(\(enabled ? "true" : "false"));", in: nil, in: .defaultClient, completionHandler: nil)
+            }
+            store.captureActiveSnapshotCommand = { [weak webView, weak self] in
+                guard let webView, let self, let tabID = self.currentTabID else { return }
+                if self.parent.tab.scope == .vault && self.parent.settings.vaultBlurPreviews { return }
+                guard self.parent.tab.url != nil else { return }
+                let snapCfg = WKSnapshotConfiguration()
+                snapCfg.snapshotWidth = 360
+                webView.takeSnapshot(with: snapCfg) { img, _ in
+                    guard let img else { return }
+                    Task { @MainActor in
+                        self.parent.store.tabSnapshots[tabID] = img
+                    }
+                }
             }
             store.detectPageLanguageCommand = { [weak webView] completion in
                 guard let webView else { completion("en"); return }
@@ -1160,7 +1177,7 @@ struct WebViewContainer: UIViewRepresentable {
                     let useAccurate = true
                     let modeTag = useAccurate ? "acc" : "fast"
 
-                    let cacheKey = "\(target)|\(modeTag)|\(urlStr)"
+                    let cacheKey = "v2|\(target)|\(modeTag)|\(urlStr)"
                     let sendOverlay: ([OCRTextBlock]) -> Void = { [weak wv] blocks in
                         guard !blocks.isEmpty else { return }
                         var payload: [[String: Any]] = []
@@ -1168,6 +1185,14 @@ struct WebViewContainer: UIViewRepresentable {
                             let t = (b.translatedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !t.isEmpty else { continue }
                             let bb = b.boundingBox
+                            let linesPayload: [[String: Double]] = b.lineBoxes.map { r in
+                                [
+                                    "x": Double(r.minX),
+                                    "y": Double(1.0 - r.maxY),
+                                    "w": Double(r.width),
+                                    "h": Double(r.height)
+                                ]
+                            }
                             payload.append([
                                 "x": Double(bb.minX),
                                 "y": Double(1.0 - bb.maxY),
@@ -1178,7 +1203,8 @@ struct WebViewContainer: UIViewRepresentable {
                                 "t": t,
                                 "bg": b.bgHex,
                                 "fg": b.fgHex,
-                                "fl": b.isFloatingText
+                                "fl": b.isFloatingText,
+                                "lines": linesPayload
                             ])
                         }
                         guard !payload.isEmpty,
@@ -1200,14 +1226,20 @@ struct WebViewContainer: UIViewRepresentable {
                     let processImage: (UIImage) -> Void = { [weak wv] image in
                         guard wv != nil else { return }
                         Task {
-                            var blocks = await ImageOCRService.recognizeBlocks(from: image, sourceLanguageRaw: ocrLang, accurate: useAccurate)
+                            var blocks = await ImageOCRService.recognizeBlocks(from: image, sourceLanguageRaw: ocrLang, targetLanguageRaw: target, accurate: useAccurate)
                             guard !blocks.isEmpty else { return }
-                            let translated = await LiveTranslationService.shared.translateBatch(blocks.map(\.text), target: target, useTor: useTor, accurate: useAccurate)
-                            for i in 0..<min(blocks.count, translated.count) {
-                                blocks[i].translatedText = translated[i]
+                            let strictRes = await LiveTranslationService.shared.translateBatchStrict(blocks.map(\.text), target: target, useTor: useTor, accurate: useAccurate)
+                            var readyBlocks: [OCRTextBlock] = []
+                            for i in 0..<min(blocks.count, strictRes.texts.count, strictRes.translatedFlags.count) {
+                                guard strictRes.translatedFlags[i] else { continue }
+                                let cand = strictRes.texts[i].trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !cand.isEmpty else { continue }
+                                blocks[i].translatedText = cand
+                                readyBlocks.append(blocks[i])
                             }
-                            ImageOCRService.storeCachedBlocks(blocks, forKey: cacheKey)
-                            sendOverlay(blocks)
+                            guard !readyBlocks.isEmpty else { return }
+                            ImageOCRService.storeCachedBlocks(readyBlocks, forKey: cacheKey)
+                            sendOverlay(readyBlocks)
                         }
                     }
 
@@ -1448,9 +1480,10 @@ struct WebViewContainer: UIViewRepresentable {
 
                 if pref.autoTranslateRU || shouldLiveTranslate {
                     let lang = self.parent.settings.translationTarget.rawValue
+                    let translateImgs = self.parent.settings.translateImagesOnPage
                     webView.evaluateJavaScript("Boolean(window.__doTranslateActive && window.__doTranslateLang === '\(lang)')", in: nil, in: .defaultClient) { [weak webView] res in
                         if case .success(let val) = res, (val as? Bool) == true { return }
-                        webView?.evaluateJavaScript(ContentBlockerService.livePageTranslateScriptSource(target: lang, accurate: true), in: nil, in: .defaultClient, completionHandler: nil)
+                        webView?.evaluateJavaScript(PageTranslationScript.livePageTranslateScriptSource(target: lang, translateImages: translateImgs), in: nil, in: .defaultClient, completionHandler: nil)
                     }
                 } else if pref.autoReaderMode {
                     self.parent.store.extractReaderCommand? { title, blocks in

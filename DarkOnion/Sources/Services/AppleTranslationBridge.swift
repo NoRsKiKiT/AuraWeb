@@ -7,8 +7,8 @@ import Translation
 #endif
 
 /// On-device Apple Neural Engine translation bridge (same Translation engine as Safari).
-/// Resolves bare language codes ("en", "ru", "zh-CN") against `LanguageAvailability().supportedLanguages`
-/// and reuses an active `TranslationSession` across batches to avoid false "pack not installed" errors.
+/// Resolves ANY source language dynamically against all regional variants in
+/// `LanguageAvailability().supportedLanguages` so downloaded packs are never falsely reported missing.
 @MainActor
 final class AppleTranslationBridge: ObservableObject {
     static let shared = AppleTranslationBridge()
@@ -47,8 +47,9 @@ final class AppleTranslationBridge: ObservableObject {
 
     private var queue: [PendingJob] = []
     private var isProcessing = false
-    private var cachedInstalledPairs: [String: (status: PackAvailability, checkedAt: Date)] = [:]
+    private var cachedInstalledPairs: [String: (status: PackAvailability, checkedAt: Date, src: Locale.Language, tgt: Locale.Language)] = [:]
     private var cachedSupportedLanguages: [Locale.Language] = []
+    private var autoPromptedPairs: Set<String> = []
     private var activePairKey: String = ""
     private var jobTimeoutTask: Task<Void, Never>?
     private nonisolated(unsafe) var activeObserver: NSObjectProtocol?
@@ -76,7 +77,7 @@ final class AppleTranslationBridge: ObservableObject {
     }
 
     static func detectDominantLanguage(in texts: [String]) -> String {
-        let sample = texts.prefix(28).joined(separator: " ").prefix(1400)
+        let sample = texts.prefix(32).joined(separator: " ").prefix(1600)
         guard !sample.isEmpty else { return "en" }
         let rec = NLLanguageRecognizer()
         rec.processString(String(sample))
@@ -107,72 +108,113 @@ final class AppleTranslationBridge: ObservableObject {
         return langs
     }
 
+    /// Returns ALL matching `Locale.Language` candidates (e.g. `en-US`, `en-GB`, `en`) so we detect
+    /// whichever regional pack is actually installed on the device instead of checking only one hardcoded locale.
     @available(iOS 18.0, *)
-    private func resolveSupportedLanguage(_ raw: String, in supported: [Locale.Language]) -> Locale.Language {
+    private func candidateLanguages(for raw: String, in supported: [Locale.Language]) -> [Locale.Language] {
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "_", with: "-")
         let lower = cleaned.lowercased()
         guard !lower.isEmpty, lower != "auto" else {
-            return resolveSupportedLanguage("en", in: supported)
+            return candidateLanguages(for: "en", in: supported)
         }
-        let candidate: String
+        let normalized: String
         if lower == "zh-cn" || lower == "zh-sg" || lower == "zh" {
-            candidate = "zh-Hans"
+            normalized = "zh-Hans"
         } else if lower == "zh-tw" || lower == "zh-hk" || lower == "zh-mo" {
-            candidate = "zh-Hant"
+            normalized = "zh-Hant"
         } else {
-            candidate = cleaned
+            normalized = cleaned
         }
 
-        // 1. Exact full identifier match
-        if let exact = supported.first(where: { $0.minimalIdentifier.lowercased() == candidate.lowercased() }) {
-            return exact
+        var out: [Locale.Language] = []
+        var seen = Set<String>()
+        func add(_ lang: Locale.Language) {
+            let key = lang.minimalIdentifier.lowercased()
+            if seen.insert(key).inserted { out.append(lang) }
         }
-        // 2. Match Chinese script specifically
-        if candidate.lowercased().hasPrefix("zh-hant"),
-           let match = supported.first(where: { $0.languageCode?.identifier == "zh" && $0.script?.identifier == "Hant" }) {
-            return match
+
+        // Exact match first
+        for l in supported where l.minimalIdentifier.lowercased() == normalized.lowercased() {
+            add(l)
         }
-        if candidate.lowercased().hasPrefix("zh-hans"),
-           let match = supported.first(where: { $0.languageCode?.identifier == "zh" && $0.script?.identifier == "Hans" }) {
-            return match
-        }
-        // 3. Match base languageCode (e.g. "en" -> "en-US", "ru" -> "ru-RU")
-        let wanted = Locale.Language(identifier: candidate)
-        if let base = wanted.languageCode?.identifier.lowercased() {
-            if let exactBase = supported.first(where: {
-                $0.languageCode?.identifier.lowercased() == base && $0.region == nil
-            }) {
-                return exactBase
-            }
-            if let anyBase = supported.first(where: {
-                $0.languageCode?.identifier.lowercased() == base
-            }) {
-                return anyBase
+        // Specific Chinese script match
+        if normalized.lowercased().hasPrefix("zh-hant") {
+            for l in supported where l.languageCode?.identifier == "zh" && l.script?.identifier == "Hant" { add(l) }
+        } else if normalized.lowercased().hasPrefix("zh-hans") {
+            for l in supported where l.languageCode?.identifier == "zh" && l.script?.identifier == "Hans" { add(l) }
+        } else {
+            let wanted = Locale.Language(identifier: normalized)
+            if let base = wanted.languageCode?.identifier.lowercased() {
+                // Base without region first, then preferred US/RU variants, then any other regional variant
+                for l in supported where l.languageCode?.identifier.lowercased() == base && l.region == nil { add(l) }
+                for l in supported where l.languageCode?.identifier.lowercased() == base { add(l) }
             }
         }
-        return wanted
+        if out.isEmpty {
+            add(Locale.Language(identifier: normalized))
+        }
+        return out
     }
 
     @available(iOS 18.0, *)
-    private func checkAvailability(from src: Locale.Language, to tgt: Locale.Language, using avail: LanguageAvailability) async -> PackAvailability {
-        let key = "\(src.minimalIdentifier)->\(tgt.minimalIdentifier)"
-        if let cached = cachedInstalledPairs[key] {
-            let ttl: TimeInterval = (cached.status == .installed) ? 300 : 10
+    private func resolveBestPair(
+        rawSource: String,
+        rawTarget: String,
+        sampleText: String?,
+        using avail: LanguageAvailability
+    ) async -> (status: PackAvailability, src: Locale.Language, tgt: Locale.Language) {
+        let supported = await loadSupportedLanguages(using: avail)
+        let srcCandidates = candidateLanguages(for: rawSource, in: supported)
+        let tgtCandidates = candidateLanguages(for: rawTarget, in: supported)
+        let primarySrc = srcCandidates[0]
+        let primaryTgt = tgtCandidates[0]
+
+        let cacheKey = "\(primarySrc.languageCode?.identifier ?? rawSource)->\(primaryTgt.languageCode?.identifier ?? rawTarget)"
+        if let cached = cachedInstalledPairs[cacheKey] {
+            let ttl: TimeInterval = (cached.status == .installed) ? 300 : 5
             if Date().timeIntervalSince(cached.checkedAt) < ttl {
-                return cached.status
+                return (cached.status, cached.src, cached.tgt)
             }
         }
-        let rawStatus = await avail.status(from: src, to: tgt)
-        let mapped: PackAvailability
-        switch rawStatus {
-        case .installed: mapped = .installed
-        case .supported: mapped = .supported
-        case .unsupported: mapped = .unsupported
-        @unknown default: mapped = .unavailable
+
+        // Check every regional pair candidate to find whichever pack is ACTUALLY downloaded on this iPhone!
+        var foundSupported: (Locale.Language, Locale.Language)?
+        for s in srcCandidates {
+            for t in tgtCandidates {
+                let st = await avail.status(from: s, to: t)
+                if st == .installed {
+                    cachedInstalledPairs[cacheKey] = (.installed, Date(), s, t)
+                    return (.installed, s, t)
+                }
+                if st == .supported && foundSupported == nil {
+                    foundSupported = (s, t)
+                }
+            }
         }
-        cachedInstalledPairs[key] = (mapped, Date())
-        return mapped
+
+        // Cross-check with status(for: sampleText, to:) when sample text is provided (handles mixed-script pages)
+        if let sampleText, sampleText.count >= 12 {
+            let trimmed = String(sampleText.prefix(400))
+            for t in tgtCandidates {
+                if let st = try? await avail.status(for: trimmed, to: t) {
+                    if st == .installed {
+                        cachedInstalledPairs[cacheKey] = (.installed, Date(), primarySrc, t)
+                        return (.installed, primarySrc, t)
+                    }
+                    if st == .supported && foundSupported == nil {
+                        foundSupported = (primarySrc, t)
+                    }
+                }
+            }
+        }
+
+        if let pair = foundSupported {
+            cachedInstalledPairs[cacheKey] = (.supported, Date(), pair.0, pair.1)
+            return (.supported, pair.0, pair.1)
+        }
+        cachedInstalledPairs[cacheKey] = (.unsupported, Date(), primarySrc, primaryTgt)
+        return (.unsupported, primarySrc, primaryTgt)
     }
     #endif
 
@@ -186,67 +228,74 @@ final class AppleTranslationBridge: ObservableObject {
         isCheckingPack = true
         defer { isCheckingPack = false }
         let avail = LanguageAvailability()
-        let supported = await loadSupportedLanguages(using: avail)
-        let srcLang = resolveSupportedLanguage(source, in: supported)
-        let tgtLang = resolveSupportedLanguage(target, in: supported)
-        let key = "\(srcLang.minimalIdentifier)->\(tgtLang.minimalIdentifier)"
-        cachedInstalledPairs.removeValue(forKey: key)
-        let st = await checkAvailability(from: srcLang, to: tgtLang, using: avail)
-        packStatusByTarget[target] = st
-        isPackInstalledForCurrentTarget = (st == .installed)
+        invalidateNegativeCache()
+        let resolved = await resolveBestPair(rawSource: source, rawTarget: target, sampleText: nil, using: avail)
+        packStatusByTarget[target] = resolved.status
+        isPackInstalledForCurrentTarget = (resolved.status == .installed)
         #else
         packStatusByTarget[target] = .unavailable
         isPackInstalledForCurrentTarget = false
         #endif
     }
 
-    func translateWithOutcome(_ texts: [String], sourceHint: String? = nil, target: String) async -> NativeTranslateOutcome {
+    func translateWithOutcome(
+        _ texts: [String],
+        sourceHint: String? = nil,
+        target: String,
+        allowAutoPrepare: Bool = true
+    ) async -> NativeTranslateOutcome {
         guard !texts.isEmpty else { return .translated([]) }
         guard #available(iOS 18.0, *) else { return .unsupportedPair }
         #if canImport(Translation)
         let avail = LanguageAvailability()
-        let supported = await loadSupportedLanguages(using: avail)
+        let detected = Self.detectDominantLanguage(in: texts)
         let rawSource: String
-        if let hint = sourceHint?.trimmingCharacters(in: .whitespacesAndNewlines), !hint.isEmpty, hint.lowercased() != "auto" {
-            rawSource = hint
+        if let hint = sourceHint?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !hint.isEmpty, hint.lowercased() != "auto" {
+            // Prefer dominant text detector when HTML lang disagrees or is missing (e.g. Russian site with en attr or vice-versa)
+            rawSource = texts.joined(separator: " ").count >= 24 ? detected : hint
         } else {
-            rawSource = Self.detectDominantLanguage(in: texts)
+            rawSource = detected
         }
-        let srcLang = resolveSupportedLanguage(rawSource, in: supported)
-        let tgtLang = resolveSupportedLanguage(target, in: supported)
-        if srcLang.languageCode == tgtLang.languageCode && srcLang.script == tgtLang.script {
+
+        let sample = texts.prefix(8).joined(separator: " ")
+        let resolved = await resolveBestPair(rawSource: rawSource, rawTarget: target, sampleText: sample, using: avail)
+        if resolved.src.languageCode == resolved.tgt.languageCode && resolved.src.script == resolved.tgt.script {
             return .translated(texts)
         }
 
-        let status = await checkAvailability(from: srcLang, to: tgtLang, using: avail)
-        packStatusByTarget[target] = status
-        isPackInstalledForCurrentTarget = (status == .installed)
+        packStatusByTarget[target] = resolved.status
+        isPackInstalledForCurrentTarget = (resolved.status == .installed)
+        let pairKey = "\(resolved.src.minimalIdentifier)->\(resolved.tgt.minimalIdentifier)"
 
-        switch status {
+        switch resolved.status {
         case .installed:
             break
         case .supported:
-            return .packNotInstalled(source: srcLang.minimalIdentifier, target: tgtLang.minimalIdentifier)
-        case .unsupported, .unavailable:
-            // Try fallback status(for: sample, to:) only if primary resolution reported unsupported
-            let sample = String(texts.prefix(8).joined(separator: " ").prefix(400))
-            if !sample.isEmpty, let sampleStatus = try? await avail.status(for: sample, to: tgtLang) {
-                if sampleStatus == .installed {
-                    break
-                } else if sampleStatus == .supported {
-                    return .packNotInstalled(source: srcLang.minimalIdentifier, target: tgtLang.minimalIdentifier)
+            if allowAutoPrepare && !autoPromptedPairs.contains(pairKey) {
+                autoPromptedPairs.insert(pairKey)
+                let torActive = TorManager.shared.torSessionWanted || TorManager.shared.phase.isConnected
+                if torActive {
+                    BrowserStore.shared.showToast(
+                        L10n.t("Загрузка пакета Apple идёт вне Tor (системная)", "Apple pack download runs outside Tor (system)"),
+                        symbol: "arrow.down.circle",
+                        style: .warning
+                    )
                 }
+                // Trigger native system prepareTranslation() prompt once so user doesn't get stuck on a dead banner!
+                requestLanguagePackDownload(source: resolved.src.minimalIdentifier, target: resolved.tgt.minimalIdentifier)
             }
+            return .packNotInstalled(source: resolved.src.minimalIdentifier, target: resolved.tgt.minimalIdentifier)
+        case .unsupported, .unavailable:
             return .unsupportedPair
         }
 
-        let pairKey = "\(srcLang.minimalIdentifier)->\(tgtLang.minimalIdentifier)"
         return await withCheckedContinuation { continuation in
             let job = PendingJob(
                 id: UUID(),
                 texts: texts,
-                sourceLang: srcLang,
-                targetLang: tgtLang,
+                sourceLang: resolved.src,
+                targetLang: resolved.tgt,
                 pairKey: pairKey,
                 prepareOnly: false
             ) { outcome in
@@ -260,12 +309,12 @@ final class AppleTranslationBridge: ObservableObject {
     }
 
     func translateIfInstalled(_ texts: [String], sourceHint: String? = nil, target: String) async -> [String]? {
-        let outcome = await translateWithOutcome(texts, sourceHint: sourceHint, target: target)
+        let outcome = await translateWithOutcome(texts, sourceHint: sourceHint, target: target, allowAutoPrepare: false)
         if case .translated(let list) = outcome { return list }
         return nil
     }
 
-    /// Prompts iOS to download the offline Apple language pack for the resolved pair (e.g. en-US -> ru-RU).
+    /// Prompts iOS to download the offline Apple language pack for the resolved pair.
     func requestLanguagePackDownload(source: String = "en", target: String) {
         guard #available(iOS 18.0, *) else { return }
         #if canImport(Translation)
@@ -274,8 +323,8 @@ final class AppleTranslationBridge: ObservableObject {
             guard let self else { return }
             let avail = LanguageAvailability()
             let supported = await self.loadSupportedLanguages(using: avail)
-            let srcLang = self.resolveSupportedLanguage(source, in: supported)
-            let tgtLang = self.resolveSupportedLanguage(target, in: supported)
+            let srcLang = self.candidateLanguages(for: source, in: supported)[0]
+            let tgtLang = self.candidateLanguages(for: target, in: supported)[0]
             let pairKey = "\(srcLang.minimalIdentifier)->\(tgtLang.minimalIdentifier)"
             let job = PendingJob(
                 id: UUID(),
@@ -313,10 +362,6 @@ final class AppleTranslationBridge: ObservableObject {
         queue.first
     }
 
-    fileprivate func needsConfigurationReset(for job: PendingJob) -> Bool {
-        activePairKey != job.pairKey
-    }
-
     fileprivate func markActivePair(_ pairKey: String) {
         activePairKey = pairKey
     }
@@ -351,7 +396,7 @@ final class AppleTranslationBridge: ObservableObject {
     }
 }
 
-/// Persistent invisible host mounted once on `RootBrowserView` so `TranslationSession` survives menu/sheet dismissal.
+/// Persistent invisible host mounted once on `RootBrowserView` so `TranslationSession` stays alive across sheets/menus.
 struct AppleTranslationHostView: View {
     @ObservedObject var bridge = AppleTranslationBridge.shared
 
@@ -385,7 +430,6 @@ private struct TranslationTaskRunner: View {
                 if var existing = config,
                    existing.source == src,
                    existing.target == tgt {
-                    // Invalidate only triggers `.translationTask` to re-run with a valid session for the next batch.
                     existing.invalidate()
                     config = existing
                 } else {
@@ -394,9 +438,8 @@ private struct TranslationTaskRunner: View {
                 }
             }
             .translationTask(config) { session in
-                // Drain queued jobs sharing the same language pair inside this live session to avoid repeated teardown!
-                while let job = await MainActor.run(body: { bridge.peekCurrentJob() }) {
-                    guard job.sourceLang == config?.source && job.targetLang == config?.target else {
+                while let (job, currentCfg) = await MainActor.run(body: { (bridge.peekCurrentJob(), config) }) {
+                    guard let job, job.sourceLang == currentCfg?.source && job.targetLang == currentCfg?.target else {
                         break
                     }
                     if job.prepareOnly {

@@ -547,7 +547,10 @@ enum Motion {
         override || UIAccessibility.isReduceMotionEnabled
     }
     static func spring(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .easeOut(duration: 0.14) : .spring(response: 0.32, dampingFraction: 0.86)
+        isReduced(reduced) ? .easeOut(duration: 0.14) : .spring(response: 0.34, dampingFraction: 0.86)
+    }
+    static func switcher(reduced: Bool = false) -> Animation {
+        isReduced(reduced) ? .easeOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.86)
     }
     static func interactive(reduced: Bool = false) -> Animation {
         isReduced(reduced) ? .easeOut(duration: 0.10) : .interactiveSpring(response: 0.28, dampingFraction: 0.82)

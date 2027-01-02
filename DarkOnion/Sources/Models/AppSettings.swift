@@ -101,6 +101,7 @@ final class AppSettings: ObservableObject {
     @Published var stripTrackingParams: Bool { didSet { save(stripTrackingParams, "stripTrackingParams") } }
     @Published var ocrSourceLanguage: OCRSourceLanguage { didSet { save(ocrSourceLanguage.rawValue, "ocrSourceLanguage") } }
     @Published var ocrQualityAccurate: Bool { didSet { save(ocrQualityAccurate, "ocrQualityAccurate") } }
+    @Published var translateImagesOnPage: Bool { didSet { save(translateImagesOnPage, "translateImagesOnPage") } }
     @Published var sitePreferences: [String: SitePreference] {
         didSet {
             SecureCryptoBox.saveEncrypted(sitePreferences, forKey: "sitePreferences")
@@ -230,6 +231,7 @@ final class AppSettings: ObservableObject {
             "translationTarget": TranslationLanguage.ru.rawValue,
             "ocrSourceLanguage": OCRSourceLanguage.auto.rawValue,
             "ocrQualityAccurate": true,
+            "translateImagesOnPage": true,
             "stripTrackingParams": true,
             "randomizeUserAgent": false,
             "saveHistory": true,
@@ -369,6 +371,7 @@ final class AppSettings: ObservableObject {
         translationTarget = TranslationLanguage(rawValue: defaults.string(forKey: "translationTarget") ?? "") ?? .ru
         ocrSourceLanguage = OCRSourceLanguage(rawValue: defaults.string(forKey: "ocrSourceLanguage") ?? "") ?? .auto
         ocrQualityAccurate = defaults.object(forKey: "ocrQualityAccurate") as? Bool ?? true
+        translateImagesOnPage = defaults.object(forKey: "translateImagesOnPage") as? Bool ?? true
         stripTrackingParams = defaults.bool(forKey: "stripTrackingParams")
         randomizeUserAgent = defaults.bool(forKey: "randomizeUserAgent")
         saveHistory = defaults.bool(forKey: "saveHistory")

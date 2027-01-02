@@ -233,6 +233,8 @@ struct OCRTextBlock: Identifiable, Equatable {
     /// Median normalized height of individual original lines inside this bubble (0...1)
     var avgLineHeight: CGFloat = 0.03
     var lineCount: Int = 1
+    /// Tight per-line bounding boxes (Vision normalized bottom-left coords) so overlays mask only glyphs
+    var lineBoxes: [CGRect] = []
 
     var displayText: String {
         if let t = translatedText, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -302,7 +304,7 @@ enum ImageOCRService {
         return q
     }()
 
-    static func recognizeBlocks(from image: UIImage, sourceLanguageRaw: String = "auto", accurate: Bool? = nil) async -> [OCRTextBlock] {
+    static func recognizeBlocks(from image: UIImage, sourceLanguageRaw: String = "auto", targetLanguageRaw: String = "ru", accurate: Bool? = nil) async -> [OCRTextBlock] {
         let useAccurate = accurate ?? true
         let maxDim: CGFloat = useAccurate ? 2400 : 960
         guard let baseCG = normalizedCGImage(image, maxDimension: maxDim),
@@ -351,7 +353,8 @@ enum ImageOCRService {
                                         fgHex: colors.1,
                                         isFloatingText: colors.2,
                                         avgLineHeight: obs.boundingBox.height,
-                                        lineCount: 1
+                                        lineCount: 1,
+                                        lineBoxes: [obs.boundingBox]
                                     ),
                                     best.confidence
                                 ))
@@ -379,7 +382,8 @@ enum ImageOCRService {
                     }
 
                     if useAccurate {
-                        // Stage 1: Strict Latin-only pass (autoLang: false prevents Vision from misreading English caps like "HUH" as Cyrillic "НИН")
+                        let targetIsCyrillic = targetLanguageRaw.lowercased().hasPrefix("ru") || targetLanguageRaw.lowercased().hasPrefix("uk")
+                        // Stage 1: Strict Latin pass (never mixes ru-RU so English caps like "HUH?" never become "НИН?").
                         let latinResult = runPass(
                             languages: ["en-US", "es-ES", "fr-FR", "de-DE", "pt-BR", "it-IT"],
                             level: .accurate,
@@ -389,17 +393,27 @@ enum ImageOCRService {
                             acc + blk.text.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
                         }
                         let latinAvgConf = latinLetters > 0 ? (latinResult.1 / Double(latinLetters)) : 0
-                        if latinLetters >= 12 && latinAvgConf >= 0.62 {
+                        if latinLetters >= 3 && latinAvgConf >= 0.48 {
                             finish(latinResult.0)
                             return
                         }
-                        // Stage 2: Check CJK / Cyrillic when Latin result is sparse or moderate-confidence
-                        let cjkCyrResult = runPass(
-                            languages: ["ja-JP", "ko-KR", "zh-Hans", "ru-RU"],
+                        // Stage 2: CJK (and Cyrillic ONLY when not translating to Cyrillic)
+                        let extraLangs = targetIsCyrillic
+                            ? ["ja-JP", "ko-KR", "zh-Hans", "zh-Hant"]
+                            : ["ja-JP", "ko-KR", "zh-Hans", "zh-Hant", "ru-RU"]
+                        let altResult = runPass(
+                            languages: extraLangs,
                             level: .accurate,
                             autoLang: false
                         )
-                        finish(cjkCyrResult.1 > latinResult.1 * 1.10 ? cjkCyrResult.0 : latinResult.0)
+                        let filteredAlt = targetIsCyrillic
+                            ? altResult.0.filter { !Self.looksLikeCyrillicHomoglyphNoise($0.text) }
+                            : altResult.0
+                        if !filteredAlt.isEmpty && altResult.1 > latinResult.1 * 1.18 {
+                            finish(filteredAlt)
+                        } else {
+                            finish(latinResult.0)
+                        }
                         return
                     }
 
@@ -411,11 +425,39 @@ enum ImageOCRService {
                         finish(fastLatin.0)
                         return
                     }
-                    let extraBlocks = runPass(languages: ["ja-JP", "ko-KR", "zh-Hans", "ru-RU"], level: .accurate, autoLang: false)
+                    let targetIsCyr = targetLanguageRaw.lowercased().hasPrefix("ru") || targetLanguageRaw.lowercased().hasPrefix("uk")
+                    let fastExtraLangs = targetIsCyr ? ["ja-JP", "ko-KR", "zh-Hans", "zh-Hant"] : ["ja-JP", "ko-KR", "zh-Hans", "ru-RU"]
+                    let extraBlocks = runPass(languages: fastExtraLangs, level: .accurate, autoLang: false)
                     finish(extraBlocks.0.isEmpty ? fastLatin.0 : extraBlocks.0)
                 }
             }
         }
+    }
+
+    private static func looksLikeCyrillicHomoglyphNoise(_ text: String) -> Bool {
+        let letters = text.unicodeScalars.filter { CharacterSet.letters.contains($0) }
+        guard !letters.isEmpty, letters.count <= 6 else { return false }
+        let homoglyphs = Set("АВЕКМНОРСТУХИавекмнорстухи".unicodeScalars)
+        return letters.allSatisfy { homoglyphs.contains($0) }
+    }
+
+    private static func dehyphenateAndJoin(_ prev: String, _ next: String) -> String {
+        let nextTrim = next.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !nextTrim.isEmpty else { return prev }
+        var left = prev.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !left.isEmpty else { return nextTrim }
+        let hyphens: Set<Character> = ["-", "–", "—", "¬", "‐", "‑", "\u{00AD}"]
+        if let last = left.last, hyphens.contains(last) {
+            let withoutHyphen = left.dropLast().trimmingCharacters(in: .whitespacesAndNewlines)
+            if let prevChar = withoutHyphen.last, prevChar.isLetter,
+               let firstNext = nextTrim.first, firstNext.isLetter {
+                // Join split hyphenated word cleanly (e.g. "UNDER-" + "STAND?" -> "UNDERSTAND?")
+                return withoutHyphen + nextTrim
+            }
+            left = withoutHyphen + " "
+            return left + nextTrim
+        }
+        return left + " " + nextTrim
     }
 
     private static func isMeaningfulDialogue(_ text: String) -> Bool {
@@ -503,9 +545,9 @@ enum ImageOCRService {
                 let sameTone = abs(lum - hexLuminance(last.bgHex)) < 0.26
 
                 if sameTone &&
-                    verticalGap >= -avgH * 0.50 &&
-                    verticalGap <= avgH * (isWhiteSpeech ? 1.65 : 1.40) &&
-                    (xOverlap / minW >= 0.18 || centerDelta <= maxCenterDelta) {
+                    verticalGap >= -avgH * 0.45 &&
+                    verticalGap <= avgH * (isWhiteSpeech ? 1.25 : 1.05) &&
+                    (xOverlap / minW >= 0.25 || centerDelta <= maxCenterDelta * 0.85) {
                     groups[idx].append(block)
                     groupUnions[idx] = gu.union(bb)
                     placed = true
@@ -528,16 +570,19 @@ enum ImageOCRService {
             }
             var mergedText = ""
             var unionBox = ordered[0].boundingBox
+            var collectedLines: [CGRect] = []
             for item in ordered {
                 unionBox = unionBox.union(item.boundingBox)
+                if item.lineBoxes.isEmpty {
+                    collectedLines.append(item.boundingBox)
+                } else {
+                    collectedLines.append(contentsOf: item.lineBoxes)
+                }
                 let piece = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if mergedText.isEmpty {
                     mergedText = piece
-                } else if mergedText.hasSuffix("-") && piece.first?.isLetter == true {
-                    mergedText.removeLast()
-                    mergedText += piece
                 } else {
-                    mergedText += " " + piece
+                    mergedText = Self.dehyphenateAndJoin(mergedText, piece)
                 }
             }
             let heights = ordered.map { $0.boundingBox.height }.sorted()
@@ -562,7 +607,8 @@ enum ImageOCRService {
                 fgHex: chosenFG,
                 isFloatingText: ordered.allSatisfy(\.isFloatingText),
                 avgLineHeight: medianH,
-                lineCount: ordered.count
+                lineCount: ordered.count,
+                lineBoxes: collectedLines
             )
         }
     }
@@ -609,8 +655,8 @@ enum ImageOCRService {
             var rs: [Double] = [], gs: [Double] = [], bs: [Double] = []
             var lums: [Double] = [], sats: [Double] = []
 
-            let xSteps = 5
-            let ySteps = 4
+            let xSteps = 6
+            let ySteps = 5
             for iy in 0...ySteps {
                 let fy = Double(iy) / Double(ySteps)
                 let y = y0 + Int(Double(y1 - y0) * fy)

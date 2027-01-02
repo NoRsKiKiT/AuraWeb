@@ -98,6 +98,8 @@ final class BrowserStore: ObservableObject {
     var mediaSeekToCommand: ((Double) -> Void)?
     var autoEnterPiPIfPlayingCommand: (() -> Void)?
     var translatePageCommand: ((String) -> Void)?
+    var setTranslateImagesCommand: ((Bool) -> Void)?
+    var captureActiveSnapshotCommand: (() -> Void)?
     var detectPageLanguageCommand: ((@escaping (String) -> Void) -> Void)?
     @Published var detectedPageLanguage: String = "en"
     @Published var activeTranslatedLanguage: String = ""
@@ -391,6 +393,9 @@ final class BrowserStore: ObservableObject {
         tabsPendingScrollRestore.removeValue(forKey: tab.id)
         tabs.removeAll { $0.id == tab.id }
 
+        let remainingInScope = tabs.filter { $0.scope == tabScope }
+        let remainingRealInScope = remainingInScope.filter { $0.url != nil }
+
         if wasActive {
             MediaNowPlayingService.shared.clear()
             detectedVideos.removeAll()
@@ -404,33 +409,38 @@ final class BrowserStore: ObservableObject {
             passwordFieldFocused = false
             showScrollEdgeButton = false
             isNearPageBottom = false
-            if let next = tabs.first(where: { $0.scope == tabScope }) {
+            if let next = remainingRealInScope.first ?? remainingInScope.first {
+                activeScope = tabScope
                 activeTabID = next.id
-            } else if tabScope == .regular {
-                let replacement = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
-                tabs.append(replacement)
-                activeTabID = replacement.id
-                showTabsOverview = false
-            } else {
-                activeScope = .regular
-                activeTabID = tabs(for: .regular).first?.id
-                if activeTabID == nil {
-                    let replacement = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
-                    tabs.append(replacement)
-                    activeTabID = replacement.id
+                if remainingRealInScope.isEmpty {
+                    showTabsOverview = false
                 }
+            } else {
+                let replacement = TabItem(scope: tabScope, title: "Aura Web", urlString: nil)
+                tabs.append(replacement)
+                activeScope = tabScope
+                activeTabID = replacement.id
                 showTabsOverview = false
             }
             syncActiveAddress()
-        } else if tabs.filter({ $0.scope == tabScope }).isEmpty && tabScope == .regular {
-            let replacement = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
-            tabs.append(replacement)
-            activeScope = .regular
-            activeTabID = replacement.id
-            isLoading = false
-            loadProgress = 0
-            showTabsOverview = false
-            syncActiveAddress()
+        } else if remainingRealInScope.isEmpty {
+            let targetTab: TabItem
+            if let existingEmpty = remainingInScope.first {
+                targetTab = existingEmpty
+            } else {
+                let replacement = TabItem(scope: tabScope, title: "Aura Web", urlString: nil)
+                tabs.append(replacement)
+                targetTab = replacement
+            }
+            if activeScope == tabScope || tabs.filter({ $0.url != nil }).isEmpty {
+                activeScope = tabScope
+                activeTabID = targetTab.id
+                isLoading = false
+                loadProgress = 0
+                isPageTranslated = false
+                showTabsOverview = false
+                syncActiveAddress()
+            }
         }
         saveTabs()
         Haptics.soft()
@@ -444,35 +454,25 @@ final class BrowserStore: ObservableObject {
             tabsPendingScrollRestore.removeValue(forKey: id)
         }
         tabs.removeAll { $0.scope == scope }
-        if activeScope == scope {
-            MediaNowPlayingService.shared.clear()
-            isLoading = false
-            loadProgress = 0
-            isPageTranslated = false
-            isHideElementMode = false
-            passwordFieldFocused = false
-            showScrollEdgeButton = false
-            isNearPageBottom = false
-        }
-        if scope == .regular {
-            let fresh = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
-            tabs.append(fresh)
-            activeScope = .regular
-            activeTabID = fresh.id
-            showTabsOverview = false
-        } else if activeScope == scope {
-            activeScope = .regular
-            activeTabID = tabs(for: .regular).first?.id
-            if activeTabID == nil {
-                let fresh = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
-                tabs.append(fresh)
-                activeTabID = fresh.id
-            }
-            showTabsOverview = false
-        }
+        MediaNowPlayingService.shared.clear()
+        isLoading = false
+        loadProgress = 0
+        isPageTranslated = false
+        activePageHasOnlySecureContent = true
+        isHideElementMode = false
+        passwordFieldFocused = false
+        showScrollEdgeButton = false
+        isNearPageBottom = false
+
+        let fresh = TabItem(scope: scope, title: "Aura Web", urlString: nil)
+        tabs.append(fresh)
+        activeScope = scope
+        activeTabID = fresh.id
+        showTabsOverview = false
+
         syncActiveAddress()
         saveTabs()
-        showToast("Вкладки очищены", symbol: "trash.fill", style: .info)
+        showToast(L10n.t("Вкладки очищены", "Tabs cleared"), symbol: "trash.fill", style: .info)
     }
 
     func duplicateTab(_ tab: TabItem) {
@@ -527,19 +527,21 @@ final class BrowserStore: ObservableObject {
             showScrollEdgeButton = false
             isNearPageBottom = false
         }
-        if tabs(for: .regular).isEmpty {
-            let fresh = TabItem(scope: .regular, title: "Aura Web", urlString: nil)
+        let remainingInScope = tabs(for: prevScope)
+        let remainingRealInScope = remainingInScope.filter { $0.url != nil }
+        if remainingInScope.isEmpty {
+            let fresh = TabItem(scope: prevScope, title: "Aura Web", urlString: nil)
             tabs.append(fresh)
-            if removedActive && prevScope == .regular {
-                activeScope = .regular
-                activeTabID = fresh.id
-            }
-        } else if removedActive {
-            if let next = tabs.first(where: { $0.scope == prevScope }) {
+            activeScope = prevScope
+            activeTabID = fresh.id
+            showTabsOverview = false
+        } else if removedActive || remainingRealInScope.isEmpty {
+            if let next = remainingRealInScope.first ?? remainingInScope.first {
+                activeScope = prevScope
                 activeTabID = next.id
-            } else {
-                activeScope = .regular
-                activeTabID = tabs(for: .regular).first?.id
+            }
+            if remainingRealInScope.isEmpty {
+                showTabsOverview = false
             }
         }
         syncActiveAddress()
@@ -548,11 +550,19 @@ final class BrowserStore: ObservableObject {
         showToast(L10n.t("Закрыто вкладок: \(closableIDs.count)", "Closed \(closableIDs.count) tabs"), symbol: "trash.fill", style: .info)
     }
 
+    func canSwitchTabByOffset(_ offset: Int) -> Bool {
+        let list = tabs(for: activeScope)
+        guard list.count > 1, let id = activeTabID, let idx = list.firstIndex(where: { $0.id == id }) else { return false }
+        let target = idx + offset
+        return target >= 0 && target < list.count
+    }
+
     func switchTabByOffset(_ offset: Int) {
         let list = tabs(for: activeScope)
         guard list.count > 1, let id = activeTabID, let idx = list.firstIndex(where: { $0.id == id }) else { return }
-        let nextIdx = (idx + offset + list.count) % list.count
-        selectTab(list[nextIdx])
+        let target = idx + offset
+        guard target >= 0 && target < list.count else { return }
+        selectTab(list[target])
     }
 
     // MARK: - Navigation & URL Resolution
