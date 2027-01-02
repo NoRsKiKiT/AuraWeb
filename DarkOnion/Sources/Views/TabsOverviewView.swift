@@ -295,6 +295,8 @@ struct TabsOverviewView: View {
                     .zIndex(50)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .preferredColorScheme(ThemePalette.colorScheme)
         .confirmationDialog(
             L10n.t("Закрыть все вкладки в этой группе?", "Close all tabs in this group?"),
@@ -778,66 +780,72 @@ struct TabsOverviewView: View {
         let maxIdx = CGFloat(max(0, slotList.count - 1))
 
         return ZStack {
-            // Outer glass track capsule
+            // Outer glass track capsule (strictly defines layout width inside dock!)
             LiquidGlassBackground(
                 shape: Capsule(),
                 tintOpacity: max(0.54, settings.glassOpacity * 0.88),
                 interactive: true,
                 specularStrength: 0.90
             )
-
-            // Bottom layer: muted gray strip (~40% opacity) with soft edge gradient fade
-            stripLabelsRow(slotList: slotList, widths: widths, spacing: spacing, highlighted: false)
-                .frame(width: totalW, height: 42)
-                .offset(x: shiftX)
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .black, location: 0.14),
-                            .init(color: .black, location: 0.86),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .allowsHitTesting(false)
-
-            // Center Liquid Glass Lens (interpolated width: wide for text, compact oval for +)
-            Capsule()
-                .fill(isLight ? Color.white.opacity(0.68) : Color.white.opacity(0.16))
-                .frame(width: lensW, height: 42)
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
+            .overlay {
+                ZStack {
+                    // Bottom layer: muted gray strip (~40% opacity) with soft edge gradient fade
+                    stripLabelsRow(slotList: slotList, widths: widths, spacing: spacing, highlighted: false)
+                        .frame(width: totalW, height: 42)
+                        .offset(x: shiftX)
+                        .mask(
                             LinearGradient(
-                                colors: [
-                                    Color.white.opacity(isLight ? 0.92 : 0.44),
-                                    Color.white.opacity(isLight ? 0.25 : 0.08),
-                                    Color.white.opacity(isLight ? 0.60 : 0.24)
+                                stops: [
+                                    .init(color: .clear, location: 0.0),
+                                    .init(color: .black, location: 0.14),
+                                    .init(color: .black, location: 0.86),
+                                    .init(color: .clear, location: 1.0)
                                 ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.9
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
                         )
-                )
-                .allowsHitTesting(false)
+                        .allowsHitTesting(false)
 
-            // Top layer: IDENTICAL bright white/black strip masked strictly to the center lens capsule!
-            stripLabelsRow(slotList: slotList, widths: widths, spacing: spacing, highlighted: true)
-                .frame(width: totalW, height: 42)
-                .offset(x: shiftX)
-                .mask(
+                    // Center Liquid Glass Lens (interpolated width: wide for text, compact oval for +)
                     Capsule()
+                        .fill(isLight ? Color.white.opacity(0.68) : Color.white.opacity(0.16))
                         .frame(width: lensW, height: 42)
-                )
-                .allowsHitTesting(false)
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [
+                                            Color.white.opacity(isLight ? 0.92 : 0.44),
+                                            Color.white.opacity(isLight ? 0.25 : 0.08),
+                                            Color.white.opacity(isLight ? 0.60 : 0.24)
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 0.9
+                                )
+                        )
+                        .allowsHitTesting(false)
 
-            // Invisible tap & horizontal drag scrubber layer across the entire track
-            stripTapTargets(slotList: slotList, widths: widths, spacing: spacing, totalW: totalW, shiftX: shiftX)
+                    // Top layer: IDENTICAL bright white/black strip masked strictly to the center lens capsule!
+                    stripLabelsRow(slotList: slotList, widths: widths, spacing: spacing, highlighted: true)
+                        .frame(width: totalW, height: 42)
+                        .offset(x: shiftX)
+                        .mask(
+                            Capsule()
+                                .frame(width: lensW, height: 42)
+                        )
+                        .allowsHitTesting(false)
+
+                    // Invisible tap & horizontal drag scrubber layer across the entire track
+                    stripTapTargets(slotList: slotList, widths: widths, spacing: spacing, totalW: totalW, shiftX: shiftX)
+                }
+                .clipShape(Capsule())
+            }
         }
+        .frame(maxWidth: .infinity)
+        .frame(height: 50)
         .clipShape(Capsule())
         .simultaneousGesture(
             DragGesture(minimumDistance: 10)
@@ -1326,7 +1334,7 @@ private struct TabPreviewCard: View {
                     let pred = v.predictedEndTranslation.width
                     if tab.isPinned {
                         if abs(dx) > 40 { Haptics.warning() }
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { dragOffsetX = 0 }
+                        withAnimation(.spring(response: 0.44, dampingFraction: 0.88)) { dragOffsetX = 0 }
                     } else if abs(dx) > 68 || abs(pred) > 125 {
                         isClosing = true
                         let direction: CGFloat = (abs(pred) > abs(dx) ? pred : dx) >= 0 ? 1 : -1
@@ -1334,13 +1342,13 @@ private struct TabPreviewCard: View {
                         withAnimation(Motion.snappy(reduced: AppSettings.shared.reducedMotionOverride)) {
                             dragOffsetX = direction * 300
                         }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
                             withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) {
                                 store.closeTab(tab)
                             }
                         }
                     } else {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { dragOffsetX = 0 }
+                        withAnimation(.spring(response: 0.44, dampingFraction: 0.88)) { dragOffsetX = 0 }
                     }
                 }
         )

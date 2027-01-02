@@ -74,23 +74,22 @@ actor LiveTranslationService {
         let normalizedOrder = uniqueOrder.map { Self.normalizeComicCase($0) }
         var origByNormalizedIndex: [String] = uniqueOrder
 
-        let (blockClearnet, torWanted, killSwitchOn) = await MainActor.run {
+        let (blockClearnet, torWanted) = await MainActor.run {
             (
                 TorManager.shared.shouldBlockClearnetRequests,
-                TorManager.shared.torSessionWanted || TorManager.shared.phase.isConnected || TorManager.shared.phase.isConnecting,
-                AppSettings.shared.failClosedKillSwitch
+                TorManager.shared.torSessionWanted || TorManager.shared.phase.isConnected || TorManager.shared.phase.isConnecting
             )
         }
-        let protectedMode = useTor || torWanted || blockClearnet || killSwitchOn
+        let protectedMode = useTor || torWanted || blockClearnet
 
-        // Always prefer Apple's native on-device Neural Engine Translation (zero network leak!)
+        // Always prefer Apple's native on-device Neural Engine Translation when pack is already installed (zero network leak!)
         var nativeOutcome: AppleTranslationBridge.NativeTranslateOutcome?
         if accurate || protectedMode {
             let outcome = await AppleTranslationBridge.shared.translateWithOutcome(
                 normalizedOrder,
                 sourceHint: detectedBatchSource == "auto" ? nil : detectedBatchSource,
                 target: target,
-                allowAutoPrepare: true
+                allowAutoPrepare: false
             )
             nativeOutcome = outcome
             if case .translated(let nativeTranslated) = outcome, nativeTranslated.count == uniqueOrder.count {

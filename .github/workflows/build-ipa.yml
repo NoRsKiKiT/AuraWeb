@@ -1,4 +1,4 @@
-name: Build DarkOnion IPA (Sideloadly)
+name: Build Aura Web IPA (Sideloadly)
 
 on:
   push:
@@ -75,7 +75,7 @@ jobs:
             -scheme DarkOnion \
             -clonedSourcePackagesDirPath .spm-cache
 
-      - name: Build DarkOnion (Release, unsigned arm64)
+      - name: Build Aura Web (Release, unsigned arm64)
         run: |
           xcodebuild build \
             -project DarkOnion.xcodeproj \
@@ -91,7 +91,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             AD_HOC_CODE_SIGNING_ALLOWED=YES
 
-      - name: Package Sideloadly-ready IPA & assert bundle Info.plists
+      - name: Package Sideloadly-ready AuraWeb.ipa & assert bundle Info.plists
         run: |
           APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos -name "DarkOnion.app" -type d | head -n 1)
           if [ -z "$APP_PATH" ]; then
@@ -126,21 +126,21 @@ jobs:
           done
           test -s "$APP_PATH/geoip" || echo "WARN: geoip missing"
           test -s "$APP_PATH/geoip6" || echo "WARN: geoip6 missing"
-          rm -rf build/Payload build/DarkOnion.ipa
+          rm -rf build/Payload build/AuraWeb.ipa
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
           # Remove any embedded provisioning/signature leftovers so Sideloadly signs cleanly
           rm -rf build/Payload/DarkOnion.app/_CodeSignature
           find build/Payload/DarkOnion.app/PlugIns -name "_CodeSignature" -type d -exec rm -rf {} + 2>/dev/null || true
           find build/Payload/DarkOnion.app -name "embedded.mobileprovision" -delete 2>/dev/null || true
-          cd build && zip -r -y DarkOnion.ipa Payload
-          ls -lh DarkOnion.ipa
+          cd build && zip -r -y AuraWeb.ipa Payload
+          ls -lh AuraWeb.ipa
 
-      - name: Upload DarkOnion.ipa artifact
+      - name: Upload AuraWeb.ipa artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DarkOnion-iOS-IPA
-          path: build/DarkOnion.ipa
+          name: AuraWeb-iOS-IPA
+          path: build/AuraWeb.ipa
           retention-days: 90
 
       - name: Publish rolling GitHub Release
@@ -151,14 +151,15 @@ jobs:
           SHORT_SHA="${GITHUB_SHA:0:7}"
           NOTES="Личный браузер для iPhone от энтузиаста — Tor с мостами, Aura Block, перевод, приватное хранилище под Face ID. <!-- build-commit:${SHORT_SHA} -->"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" build/DarkOnion.ipa --clobber
+            gh release upload "$TAG" build/AuraWeb.ipa --clobber
+            gh release delete-asset "$TAG" DarkOnion.ipa --yes 2>/dev/null || true
             gh release edit "$TAG" \
               --draft=false \
               --latest \
               --title "Aura Web V 1.0" \
               --notes "$NOTES"
           else
-            gh release create "$TAG" build/DarkOnion.ipa \
+            gh release create "$TAG" build/AuraWeb.ipa \
               --title "Aura Web V 1.0" \
               --notes "$NOTES" \
               --latest

@@ -28,47 +28,31 @@ struct PersonalizationView: View {
                     .listRowBackground(Color.clear)
             }
 
-            // 2. Appearance (System / Light / Dark / OLED + macOS circular accent swatches)
+            // 2. macOS System Settings Appearance (visual mini-window cards + compact accent dots)
             Section {
-                HStack(spacing: 12) {
-                    TelegramSquircleIcon(symbol: "circle.lefthalf.filled", colors: [Color(hex: "5856D6")], size: 29)
-                    Picker(selection: Binding(
-                        get: { settings.themeMode },
-                        set: { mode in
-                            Haptics.selection()
-                            withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
-                                settings.themeMode = mode
-                            }
-                        }
-                    )) {
-                        ForEach(AppThemeMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    } label: {
-                        Text(L10n.t("Тема", "Appearance"))
-                            .font(ThemePalette.uiFont(16, weight: .regular))
-                            .foregroundStyle(primary)
-                            .lineLimit(1)
+                HStack(spacing: 10) {
+                    ForEach(AppThemeMode.allCases) { mode in
+                        macOSThemeCard(mode)
                     }
-                    .pickerStyle(.menu)
-                    .tint(secondary)
                 }
+                .padding(.vertical, 6)
+                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
                 .listRowBackground(rowBg)
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text(L10n.t("Цвет акцента", "Accent Color"))
-                            .font(ThemePalette.uiFont(16, weight: .regular))
+                            .font(ThemePalette.uiFont(15.5, weight: .regular))
                             .foregroundStyle(primary)
                             .lineLimit(1)
                         Spacer(minLength: 8)
                         Text(settings.autoAccentFromWallpaper ? L10n.t("Авто", "Auto") : settings.accentPalette.title)
-                            .font(ThemePalette.uiFont(14))
+                            .font(ThemePalette.uiFont(13.5))
                             .foregroundStyle(secondary)
                             .lineLimit(1)
                     }
 
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 10) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 8) {
                         ForEach(orderedPalettes) { pal in
                             let active = settings.accentPalette == pal && !settings.autoAccentFromWallpaper
                             Button {
@@ -86,14 +70,14 @@ struct PersonalizationView: View {
                                 ZStack {
                                     Circle()
                                         .fill(pal.color)
-                                        .frame(width: active ? 24 : 28, height: active ? 24 : 28)
+                                        .frame(width: active ? 22 : 26, height: active ? 22 : 26)
                                     if active {
                                         Circle()
-                                            .strokeBorder(pal.color, lineWidth: 2.2)
-                                            .frame(width: 34, height: 34)
+                                            .strokeBorder(pal.color, lineWidth: 2.0)
+                                            .frame(width: 31, height: 31)
                                     }
                                 }
-                                .frame(height: 36)
+                                .frame(height: 32)
                                 .frame(maxWidth: .infinity)
                                 .contentShape(Rectangle())
                             }
@@ -107,10 +91,10 @@ struct PersonalizationView: View {
                 Text(L10n.t("ОФОРМЛЕНИЕ", "APPEARANCE"))
             }
 
-            // 3. Bottom Bar & Tabs (clean single-line native pickers — zero word wrapping on 390pt)
+            // 3. Essentials only: Panel & Gestures (no duplicate Size picker!)
             Section {
                 HStack(spacing: 12) {
-                    TelegramSquircleIcon(symbol: "dock.rectangle", colors: [Color(hex: "007AFF")], size: 29)
+                    TelegramSquircleIcon(symbol: "dock.rectangle", colors: [Color(hex: "007AFF")], size: 28)
                     Picker(selection: Binding(
                         get: { settings.bottomBarSize == .compact ? BottomBarSize.compact : .standard },
                         set: { newVal in
@@ -124,10 +108,10 @@ struct PersonalizationView: View {
                         Text(L10n.t("Компактная", "Compact")).tag(BottomBarSize.compact)
                     } label: {
                         Text(L10n.t("Стиль панели", "Bar Style"))
-                            .font(ThemePalette.uiFont(16, weight: .regular))
+                            .font(ThemePalette.uiFont(15.5, weight: .regular))
                             .foregroundStyle(primary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .minimumScaleFactor(0.84)
                             .layoutPriority(1)
                     }
                     .pickerStyle(.menu)
@@ -136,48 +120,25 @@ struct PersonalizationView: View {
                 .listRowBackground(rowBg)
 
                 toggleRow("arrow.up.and.down", Color(hex: "32ADE6"),
-                          L10n.t("Сворачивать панель при скролле", "Collapse Bar on Scroll"),
+                          L10n.t("Сворачивать при скролле", "Collapse on Scroll"),
                           isOn: $settings.autoHideBarOnScroll)
 
-                HStack(spacing: 12) {
-                    TelegramSquircleIcon(symbol: "slider.horizontal.3", colors: [Color(hex: "5856D6")], size: 29)
-                    Picker(selection: $settings.bottomBarSize) {
-                        ForEach(BottomBarSize.allCases) { sz in
-                            Text(sz.title).tag(sz)
-                        }
-                    } label: {
-                        Text(L10n.t("Размер панели", "Bar Size"))
-                            .font(ThemePalette.uiFont(16, weight: .regular))
-                            .foregroundStyle(primary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                            .layoutPriority(1)
-                    }
-                    .pickerStyle(.menu)
-                    .tint(secondary)
-                }
-                .listRowBackground(rowBg)
-
                 toggleRow("arrow.left.and.right", Color(hex: "FF9500"),
-                          L10n.t("Свайп панели меняет вкладки", "Swipe Bar Switches Tabs"),
+                          L10n.t("Свайп между вкладками", "Swipe Switches Tabs"),
                           isOn: $settings.swipeBarSwitchesTabs)
 
-                toggleRow("chevron.left.to.line", Color(hex: "00C7BE"),
-                          L10n.t("Свайп от края Назад/Вперёд", "Edge Swipe Navigation"),
-                          isOn: $settings.edgeSwipeNavigation)
-
                 HStack(spacing: 12) {
-                    TelegramSquircleIcon(symbol: "waveform", colors: [Color(hex: "FF2D55")], size: 29)
+                    TelegramSquircleIcon(symbol: "waveform", colors: [Color(hex: "FF2D55")], size: 28)
                     Picker(selection: $settings.hapticsStrength) {
                         ForEach(HapticsStrength.allCases) { hs in
                             Text(hs.title).tag(hs)
                         }
                     } label: {
                         Text(L10n.t("Тактильный отклик", "Haptics"))
-                            .font(ThemePalette.uiFont(16, weight: .regular))
+                            .font(ThemePalette.uiFont(15.5, weight: .regular))
                             .foregroundStyle(primary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .minimumScaleFactor(0.84)
                             .layoutPriority(1)
                     }
                     .pickerStyle(.menu)
@@ -185,16 +146,16 @@ struct PersonalizationView: View {
                 }
                 .listRowBackground(rowBg)
             } header: {
-                Text(L10n.t("ПАНЕЛЬ И ВКЛАДКИ", "BAR & TABS"))
+                Text(L10n.t("ПАНЕЛЬ И ЖЕСТЫ", "BAR & GESTURES"))
             }
 
-            // 4. Native Settings Subscreens (no duplicated wallpaper picker on main screen!)
+            // 4. Clean macOS subscreens (single place each, zero duplication)
             Section {
                 NavigationLink {
                     WallpaperPickerSubView(settings: settings)
                 } label: {
                     navRow("photo.fill", Color(hex: "007AFF"),
-                           L10n.t("Обои стартовой страницы", "Start Page Wallpaper"),
+                           L10n.t("Обои", "Wallpaper"),
                            settings.wallpaper.title)
                 }
                 .listRowBackground(rowBg)
@@ -212,12 +173,12 @@ struct PersonalizationView: View {
                     StartPageGridSubView(settings: settings)
                 } label: {
                     navRow("square.grid.2x2.fill", Color(hex: "34C759"),
-                           L10n.t("Стартовая страница и сетка", "Start Page & Grid"),
+                           L10n.t("Сетка и текст", "Grid & Text"),
                            L10n.t("\(settings.favoriteColumns) кол.", "\(settings.favoriteColumns) col"))
                 }
                 .listRowBackground(rowBg)
             } header: {
-                Text(L10n.t("НАСТРОЙКА", "CUSTOMIZE"))
+                Text(L10n.t("СТАРТОВАЯ И ИКОНКА", "START PAGE & ICON"))
             }
         }
         .listStyle(.insetGrouped)
@@ -228,6 +189,78 @@ struct PersonalizationView: View {
         .tint(accent)
         .navigationTitle(L10n.t("Персонализация", "Personalization"))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func macOSThemeCard(_ mode: AppThemeMode) -> some View {
+        let active = settings.themeMode == mode
+        let topColor: Color = {
+            switch mode {
+            case .system: return Color(hex: "E5E5EA")
+            case .light: return Color(hex: "F5F5F7")
+            case .dark: return Color(hex: "2C2C32")
+            case .oled: return Color.black
+            }
+        }()
+        let bottomColor: Color = {
+            switch mode {
+            case .system: return Color(hex: "1C1C22")
+            case .light: return Color.white
+            case .dark: return Color(hex: "1A1A20")
+            case .oled: return Color.black
+            }
+        }()
+
+        return Button {
+            Haptics.selection()
+            withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                settings.themeMode = mode
+            }
+        } label: {
+            VStack(spacing: 6) {
+                ZStack {
+                    if mode == .system {
+                        HStack(spacing: 0) {
+                            topColor
+                            bottomColor
+                        }
+                    } else {
+                        bottomColor
+                    }
+                    // Tiny macOS window bar dots
+                    VStack(spacing: 0) {
+                        HStack(spacing: 2.5) {
+                            Circle().fill(Color(hex: "FF5F57")).frame(width: 4.5, height: 4.5)
+                            Circle().fill(Color(hex: "FEBC2E")).frame(width: 4.5, height: 4.5)
+                            Circle().fill(Color(hex: "28C840")).frame(width: 4.5, height: 4.5)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.top, 5)
+                        Spacer()
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(accent.opacity(0.85))
+                            .frame(height: 5)
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 7)
+                    }
+                }
+                .frame(height: 46)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(active ? accent : (isLight ? Color.black.opacity(0.12) : Color.white.opacity(0.16)), lineWidth: active ? 2.2 : 0.7)
+                )
+
+                Text(mode.title)
+                    .font(ThemePalette.uiFont(11.5, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? accent : primary.opacity(0.85))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func toggleRow(_ symbol: String, _ color: Color, _ title: String, isOn: Binding<Bool>) -> some View {

@@ -1095,7 +1095,7 @@ struct WebViewContainer: UIViewRepresentable {
             })
             sheet.addAction(UIAlertAction(title: L10n.t("Открыть в новой вкладке", "Open in New Tab"), style: .default) { [weak self] _ in
                 guard let self else { return }
-                Task { @MainActor in self.parent.store.newTab(scope: self.tabSnapshot.scope, groupID: self.tabSnapshot.groupID, url: imageURL, makeActive: false) }
+                Task { @MainActor in self.parent.store.newTab(scope: self.tabSnapshot.scope, groupID: self.tabSnapshot.groupID, url: imageURL, makeActive: true) }
             })
             sheet.addAction(UIAlertAction(title: L10n.t("Скопировать ссылку", "Copy Link"), style: .default) { _ in
                 Task { @MainActor in
@@ -2026,7 +2026,7 @@ struct WebViewContainer: UIViewRepresentable {
                 }
                 items.append(UIAction(title: L10n.t("В новой вкладке", "Open in New Tab"), image: UIImage(systemName: "plus.square.on.square")) { _ in
                     guard let self else { return }
-                    Task { @MainActor in self.parent.store.newTab(scope: self.tabSnapshot.scope, groupID: self.tabSnapshot.groupID, url: linkURL, makeActive: false) }
+                    Task { @MainActor in self.parent.store.newTab(scope: self.tabSnapshot.scope, groupID: self.tabSnapshot.groupID, url: linkURL, makeActive: true) }
                 })
                 items.append(UIAction(title: L10n.t("В приватную папку", "Send to Private Folder"), image: UIImage(systemName: "lock.fill")) { _ in
                     guard let self else { return }

@@ -604,22 +604,22 @@ enum Motion {
         override || UIAccessibility.isReduceMotionEnabled
     }
     static func spring(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .easeOut(duration: 0.14) : .spring(response: 0.34, dampingFraction: 0.86)
+        isReduced(reduced) ? .easeOut(duration: 0.16) : .spring(response: 0.46, dampingFraction: 0.90)
     }
     static func switcher(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .easeOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.86)
+        isReduced(reduced) ? .easeOut(duration: 0.18) : .spring(response: 0.48, dampingFraction: 0.90)
     }
     static func interactive(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .easeOut(duration: 0.10) : .interactiveSpring(response: 0.28, dampingFraction: 0.82)
+        isReduced(reduced) ? .easeOut(duration: 0.12) : .interactiveSpring(response: 0.36, dampingFraction: 0.88)
     }
     static func snappy(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .easeOut(duration: 0.10) : .spring(response: 0.28, dampingFraction: 0.86)
+        isReduced(reduced) ? .easeOut(duration: 0.12) : .spring(response: 0.38, dampingFraction: 0.90)
     }
     static func smooth(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .easeOut(duration: 0.14) : .smooth(duration: 0.30)
+        isReduced(reduced) ? .easeOut(duration: 0.16) : .smooth(duration: 0.42)
     }
     static func popover(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .easeOut(duration: 0.12) : .spring(response: 0.32, dampingFraction: 0.84)
+        isReduced(reduced) ? .easeOut(duration: 0.14) : .spring(response: 0.40, dampingFraction: 0.88)
     }
     static func progress(reduced: Bool = false) -> Animation {
         isReduced(reduced) ? .linear(duration: 0.08) : .easeOut(duration: 0.22)

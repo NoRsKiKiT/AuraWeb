@@ -279,19 +279,6 @@ final class AppleTranslationBridge: ObservableObject {
         case .installed:
             break
         case .supported:
-            if allowAutoPrepare && !autoPromptedPairs.contains(pairKey) {
-                autoPromptedPairs.insert(pairKey)
-                let torActive = TorManager.shared.torSessionWanted || TorManager.shared.phase.isConnected || AppSettings.shared.failClosedKillSwitch
-                if torActive {
-                    pendingPackDownloadPrompt = PendingPackPrompt(
-                        source: resolved.src.minimalIdentifier,
-                        target: resolved.tgt.minimalIdentifier
-                    )
-                } else {
-                    // No Tor / Kill-Switch active — open native system prepareTranslation() sheet right away!
-                    requestLanguagePackDownload(source: resolved.src.minimalIdentifier, target: resolved.tgt.minimalIdentifier)
-                }
-            }
             return .packNotInstalled(source: resolved.src.minimalIdentifier, target: resolved.tgt.minimalIdentifier)
         case .unsupported, .unavailable:
             return .unsupportedPair

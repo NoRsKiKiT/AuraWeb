@@ -8,7 +8,6 @@ struct RootBrowserView: View {
     @ObservedObject var vaultAuth: VaultAuthManager
     @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
     @ObservedObject private var passwordManager = PasswordManagerService.shared
-    @ObservedObject private var translationBridge = AppleTranslationBridge.shared
 
     @StateObject private var voiceService = VoiceSearchService()
     @State private var showVoiceSheet = false
@@ -410,22 +409,6 @@ struct RootBrowserView: View {
             Text(L10n.t(
                 "Без подключения к сети Tor сайт .onion не откроется. Включить Tor сейчас?",
                 "You cannot access .onion sites without Tor. Connect Tor now?"
-            ))
-        }
-        .alert(L10n.t("Скачать пакет перевода?", "Download Language Pack?"), isPresented: Binding(
-            get: { translationBridge.pendingPackDownloadPrompt != nil },
-            set: { if !$0 { translationBridge.dismissPendingPackDownload() } }
-        )) {
-            Button(L10n.t("Отмена", "Cancel"), role: .cancel) {
-                translationBridge.dismissPendingPackDownload()
-            }
-            Button(L10n.t("Скачать локально", "Download Locally")) {
-                translationBridge.confirmPendingPackDownload()
-            }
-        } message: {
-            Text(L10n.t(
-                "Загрузка языкового пакета выполняется системной службой Apple вне Tor. Скачать локальный пакет?",
-                "Downloading the language pack uses Apple's system service outside Tor. Download the local pack?"
             ))
         }
     }
@@ -1322,7 +1305,7 @@ private struct ActiveTabBrowserLayer: View {
         let showWebView = (currentURL != nil) && !isBlockedByTor
         let barCollapsed = settings.autoHideBarOnScroll && telemetry.isBarCollapsed && (currentURL != nil)
         let barInset: CGFloat = barCollapsed
-            ? (36 + max(4, metrics.bottomBarPaddingBottom - 10) + 10)
+            ? (38 + max(6, metrics.bottomBarPaddingBottom - 8) + 10)
             : (metrics.bottomBarCapsuleHeight + metrics.bottomBarPaddingBottom + 16)
 
         ZStack {

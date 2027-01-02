@@ -70,8 +70,8 @@ struct BottomLiquidBar: View {
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, collapsed ? max(metrics.horizontalPadding, 76) : metrics.horizontalPadding)
-        .padding(.bottom, collapsed ? max(4, metrics.bottomBarPaddingBottom - 10) : metrics.bottomBarPaddingBottom)
+        .padding(.horizontal, metrics.horizontalPadding)
+        .padding(.bottom, collapsed ? max(6, metrics.bottomBarPaddingBottom - 8) : metrics.bottomBarPaddingBottom)
         .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: collapsed)
         .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: store.isHideElementMode)
     }
@@ -156,35 +156,34 @@ struct BottomLiquidBar: View {
 
     private func normalBar(collapsed: Bool) -> some View {
         let dragScale: CGFloat = collapsed ? 0.99 : max(0.96, 1.0 - abs(capsuleDragY) / 1100.0)
-        return HStack(spacing: collapsed ? 0 : (metrics.isCompact ? 9 : 11)) {
-            // LEFT: Back Button (smoothly collapses out into mini-capsule mode)
-            if !collapsed {
-                Button {
-                    guard !isOnHomePage else { return }
-                    Haptics.light()
-                    if store.canGoBack { store.goBackCommand?() }
-                    else { store.openHomePage() }
-                } label: {
-                    ZStack {
-                        LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: !isOnHomePage)
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: metrics.isCompact ? 17 : 19, weight: .medium))
-                            .foregroundStyle(iconTint.opacity(isOnHomePage ? 0.22 : (store.canGoBack ? 0.94 : 0.68)))
-                    }
-                    .frame(width: metrics.bottomBarButtonSize, height: metrics.bottomBarButtonSize)
+        let btnSize: CGFloat = collapsed ? 38 : metrics.bottomBarButtonSize
+        let capsuleH: CGFloat = collapsed ? 38 : metrics.bottomBarCapsuleHeight
+        return HStack(spacing: collapsed ? 8 : (metrics.isCompact ? 9 : 11)) {
+            // LEFT: Back Button (stays visible & compact when bar shrinks on scroll, just like Safari!)
+            Button {
+                guard !isOnHomePage else { return }
+                Haptics.light()
+                if store.canGoBack { store.goBackCommand?() }
+                else { store.openHomePage() }
+            } label: {
+                ZStack {
+                    LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: !isOnHomePage)
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: collapsed ? 15 : (metrics.isCompact ? 17 : 19), weight: .medium))
+                        .foregroundStyle(iconTint.opacity(isOnHomePage ? 0.22 : (store.canGoBack ? 0.94 : 0.68)))
                 }
-                .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
-                .disabled(isOnHomePage)
-                .transition(.scale(scale: 0.72).combined(with: .opacity))
-                .contextMenu {
-                    if !isOnHomePage {
-                        if store.canGoForward { Button(L10n.t("Вперёд", "Forward"), systemImage: "chevron.right") { store.goForwardCommand?() } }
-                        Button(L10n.t("На главную", "Home"), systemImage: "house") { store.openHomePage() }
-                        Button(L10n.t("Настройки сайта", "Site Settings"), systemImage: "slider.horizontal.3") { store.showPerSiteSheet = true }
-                        Button(L10n.t("Оффлайн-архив", "Offline Archive"), systemImage: "tray.full") { store.showOfflineArchive = true }
-                        Button(L10n.t("История", "History"), systemImage: "clock") { store.showHistorySheet = true }
-                        Button(L10n.t("Загрузки", "Downloads"), systemImage: "arrow.down.circle") { store.showDownloadsSheet = true }
-                    }
+                .frame(width: btnSize, height: btnSize)
+            }
+            .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
+            .disabled(isOnHomePage)
+            .contextMenu {
+                if !isOnHomePage {
+                    if store.canGoForward { Button(L10n.t("Вперёд", "Forward"), systemImage: "chevron.right") { store.goForwardCommand?() } }
+                    Button(L10n.t("На главную", "Home"), systemImage: "house") { store.openHomePage() }
+                    Button(L10n.t("Настройки сайта", "Site Settings"), systemImage: "slider.horizontal.3") { store.showPerSiteSheet = true }
+                    Button(L10n.t("Оффлайн-архив", "Offline Archive"), systemImage: "tray.full") { store.showOfflineArchive = true }
+                    Button(L10n.t("История", "History"), systemImage: "clock") { store.showHistorySheet = true }
+                    Button(L10n.t("Загрузки", "Downloads"), systemImage: "arrow.down.circle") { store.showDownloadsSheet = true }
                 }
             }
 
@@ -331,59 +330,6 @@ struct BottomLiquidBar: View {
                             store.closeAllTabs(in: store.activeScope, groupID: store.activeGroupID)
                         }
                     }
-
-                    // Safari-style A文 translation indicator when active on page
-                    if !collapsed && !isOnHomePage && store.isPageTranslated {
-                        Menu {
-                            Button {
-                                Haptics.selection()
-                                let code = store.activeTranslatedLanguage.isEmpty ? settings.translationTarget.rawValue : store.activeTranslatedLanguage
-                                store.translatePageCommand?(code)
-                            } label: {
-                                Label(L10n.t("Показать оригинал", "Show Original"), systemImage: "arrow.uturn.backward")
-                            }
-
-                            Menu {
-                                ForEach(TranslationLanguage.allCases) { lang in
-                                    Button {
-                                        Haptics.selection()
-                                        settings.translationTarget = lang
-                                        store.translatePageCommand?(lang.rawValue)
-                                    } label: {
-                                        if settings.translationTarget == lang {
-                                            Label(lang.title, systemImage: "checkmark")
-                                        } else {
-                                            Text(lang.title)
-                                        }
-                                    }
-                                }
-                            } label: {
-                                Label(L10n.t("Язык перевода", "Translation Language"), systemImage: "globe")
-                            }
-
-                            Button {
-                                Haptics.selection()
-                                let next = !settings.translateImagesOnPage
-                                settings.translateImagesOnPage = next
-                                store.setTranslateImagesCommand?(next)
-                            } label: {
-                                Label(
-                                    L10n.t("Переводить картинки", "Translate Images"),
-                                    systemImage: settings.translateImagesOnPage ? "checkmark.circle.fill" : "photo"
-                                )
-                            }
-                        } label: {
-                            Text("A文")
-                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(wpTheme.activeAccent))
-                                .contentShape(Capsule())
-                        }
-                        .transition(.scale(scale: 0.72).combined(with: .opacity))
-                    }
-
                     if !collapsed {
                         Group {
                             if isOnHomePage {
@@ -433,7 +379,7 @@ struct BottomLiquidBar: View {
                 .padding(.horizontal, collapsed ? 2 : 6)
                 .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: store.isPageTranslated)
             }
-            .frame(height: collapsed ? 36 : metrics.bottomBarCapsuleHeight)
+            .frame(height: capsuleH)
             .scaleEffect(dragScale)
             .offset(x: capsuleDragX, y: dragAxis == .vertical ? max(-24, min(20, capsuleDragY * 0.22)) : 0)
             .simultaneousGesture(
@@ -523,45 +469,42 @@ struct BottomLiquidBar: View {
                     }
             )
 
-            // RIGHT: Tabs Button (smoothly collapses out into mini-capsule mode)
-            if !collapsed {
-                let realTabCount = store.visibleBadgeCount
-                Button {
-                    Haptics.medium()
-                    if let onOpenTabsOverview {
-                        onOpenTabsOverview()
-                    } else {
-                        withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
-                            store.showTabsOverview = true
-                        }
+            // RIGHT: Tabs Button (stays visible & compact when bar shrinks on scroll, just like Safari!)
+            let realTabCount = store.visibleBadgeCount
+            Button {
+                Haptics.medium()
+                if let onOpenTabsOverview {
+                    onOpenTabsOverview()
+                } else {
+                    withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                        store.showTabsOverview = true
                     }
-                } label: {
-                    ZStack {
-                        LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: true)
-                        Image(systemName: "square.on.square")
-                            .font(.system(size: metrics.isCompact ? 17 : 18.5, weight: .medium))
-                            .foregroundStyle(iconTint.opacity(0.94))
-                        if realTabCount > 0 {
-                            Text(realTabCount > 99 ? "99+" : "\(realTabCount)")
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(isLight ? .white : .black)
-                                .contentTransition(.numericText())
-                                .padding(.horizontal, 4.5)
-                                .padding(.vertical, 1.5)
-                                .background(Capsule().fill(isPrivateScope ? Color(hex: "818CF8") : iconTint))
-                                .offset(x: 13, y: -12)
-                                .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: realTabCount)
-                        }
+                }
+            } label: {
+                ZStack {
+                    LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: true)
+                    Image(systemName: "square.on.square")
+                        .font(.system(size: collapsed ? 15 : (metrics.isCompact ? 17 : 18.5), weight: .medium))
+                        .foregroundStyle(iconTint.opacity(0.94))
+                    if realTabCount > 0 {
+                        Text(realTabCount > 99 ? "99+" : "\(realTabCount)")
+                            .font(.system(size: collapsed ? 8.5 : 9.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(isLight ? .white : .black)
+                            .contentTransition(.numericText())
+                            .padding(.horizontal, collapsed ? 3.5 : 4.5)
+                            .padding(.vertical, collapsed ? 1.0 : 1.5)
+                            .background(Capsule().fill(isPrivateScope ? Color(hex: "818CF8") : iconTint))
+                            .offset(x: collapsed ? 11 : 13, y: collapsed ? -10 : -12)
+                            .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: realTabCount)
                     }
-                    .frame(width: metrics.bottomBarButtonSize, height: metrics.bottomBarButtonSize)
                 }
-                .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
-                .transition(.scale(scale: 0.72).combined(with: .opacity))
-                .contextMenu {
-                    Button(L10n.t("Новая вкладка", "New Tab"), systemImage: "plus") { store.newTab(scope: .regular) }
-                    Button(L10n.t("Поиск вкладок", "Search Tabs"), systemImage: "magnifyingglass") { store.showTabSearch = true }
-                    Button(L10n.t("Частный доступ", "Private"), systemImage: "eyeglasses") { store.newTab(scope: .incognito) }
-                }
+                .frame(width: btnSize, height: btnSize)
+            }
+            .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
+            .contextMenu {
+                Button(L10n.t("Новая вкладка", "New Tab"), systemImage: "plus") { store.newTab(scope: .regular) }
+                Button(L10n.t("Поиск вкладок", "Search Tabs"), systemImage: "magnifyingglass") { store.showTabSearch = true }
+                Button(L10n.t("Частный доступ", "Private"), systemImage: "eyeglasses") { store.newTab(scope: .incognito) }
             }
         }
     }
