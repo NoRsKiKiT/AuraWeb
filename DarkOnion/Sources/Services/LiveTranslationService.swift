@@ -83,43 +83,58 @@ actor LiveTranslationService {
         let protectedMode = useTor || torWanted || blockClearnet || killSwitchOn
 
         // Always prefer Apple's native on-device Neural Engine Translation when language pack is installed (zero network leak!)
-        if accurate || protectedMode,
-           let nativeTranslated = await AppleTranslationBridge.shared.translateIfInstalled(
-               normalizedOrder,
-               sourceHint: detectedBatchSource == "auto" ? nil : detectedBatchSource,
-               target: target
-           ),
-           nativeTranslated.count == uniqueOrder.count {
-            var remainingIndices: [Int] = []
-            for idx in 0..<uniqueOrder.count {
-                let clean = nativeTranslated[idx].trimmingCharacters(in: .whitespacesAndNewlines)
-                let orig = origByNormalizedIndex[idx]
-                if !clean.isEmpty && !Self.looksUntranslated(original: orig, candidate: clean, target: target) {
-                    cache["\(target)|a|\(orig)"] = clean
-                    if let outIndices = uniqueToIndices[orig] {
-                        for outIdx in outIndices {
-                            output[outIdx] = Self.applyOriginalPadding(from: cappedTexts[outIdx], translated: clean)
+        var nativeOutcome: AppleTranslationBridge.NativeTranslateOutcome?
+        if accurate || protectedMode {
+            let outcome = await AppleTranslationBridge.shared.translateWithOutcome(
+                normalizedOrder,
+                sourceHint: detectedBatchSource == "auto" ? nil : detectedBatchSource,
+                target: target
+            )
+            nativeOutcome = outcome
+            if case .translated(let nativeTranslated) = outcome, nativeTranslated.count == uniqueOrder.count {
+                var remainingIndices: [Int] = []
+                for idx in 0..<uniqueOrder.count {
+                    let clean = nativeTranslated[idx].trimmingCharacters(in: .whitespacesAndNewlines)
+                    let orig = origByNormalizedIndex[idx]
+                    if !clean.isEmpty && !Self.looksUntranslated(original: orig, candidate: clean, target: target) {
+                        cache["\(target)|\(accurate ? "a" : "f")|\(orig)"] = clean
+                        if let outIndices = uniqueToIndices[orig] {
+                            for outIdx in outIndices {
+                                output[outIdx] = Self.applyOriginalPadding(from: cappedTexts[outIdx], translated: clean)
+                            }
                         }
+                    } else if protectedMode {
+                        // In protected/on-device mode, keep original text for brand names, acronyms, and proper nouns
+                        // without falsely claiming the language pack is missing!
+                        if let outIndices = uniqueToIndices[orig] {
+                            for outIdx in outIndices where !clean.isEmpty {
+                                output[outIdx] = Self.applyOriginalPadding(from: cappedTexts[outIdx], translated: clean)
+                            }
+                        }
+                    } else {
+                        remainingIndices.append(idx)
                     }
-                } else {
-                    remainingIndices.append(idx)
                 }
+                if protectedMode || remainingIndices.isEmpty { return output }
+                origByNormalizedIndex = remainingIndices.map { uniqueOrder[$0] }
             }
-            if remainingIndices.isEmpty { return output }
-            origByNormalizedIndex = remainingIndices.map { uniqueOrder[$0] }
         }
 
-        // In Tor or Kill Switch mode, never silently leak page text to external HTTP translation APIs when Apple's offline pack is absent.
+        // In Tor or Kill Switch mode, never silently leak page text to external HTTP translation APIs.
         if protectedMode {
-            if Date().timeIntervalSince(lastFallbackWarningAt) > 20 {
+            if case .packNotInstalled(let srcCode, let tgtCode) = nativeOutcome,
+               Date().timeIntervalSince(lastFallbackWarningAt) > 20 {
                 lastFallbackWarningAt = Date()
                 await MainActor.run {
+                    let torWarn = (useTor || torWanted)
+                        ? L10n.t(" (Tor активен — внешний перевод заблокирован)", " (Tor active — external translation blocked)")
+                        : ""
                     BrowserStore.shared.showToast(
                         L10n.t(
-                            "Нет офлайн-пакета Apple — внешний перевод отключён в Tor/Kill Switch",
-                            "Apple offline pack missing — external translation blocked in Tor/Kill Switch"
+                            "Скачайте пакет \(srcCode)→\(tgtCode) в Настройках → Перевод\(torWarn)",
+                            "Download \(srcCode)→\(tgtCode) pack in Settings → Translation\(torWarn)"
                         ),
-                        symbol: "translate",
+                        symbol: "arrow.down.circle",
                         style: .warning
                     )
                 }

@@ -29,7 +29,9 @@ struct WebViewContainer: UIViewRepresentable {
 
     @MainActor
     static func applyLockdownModeSafely(to preferences: WKWebpagePreferences, enabled: Bool) {
-        guard !lockdownModeDisabledByOSException else { return }
+        // iOS 27.3 raises NSInternalInconsistencyException when setting lockdownModeEnabled = false
+        // without com.apple.developer.web-browser entitlement. Only ever pass true when Tor/Lockdown is requested.
+        guard enabled, !lockdownModeDisabledByOSException else { return }
         if !lockdownModeProbeCompleted {
             lockdownModeProbeCompleted = true
             let probe = WKWebpagePreferences()
@@ -38,9 +40,9 @@ struct WebViewContainer: UIViewRepresentable {
                 TorManager.shared.appendLog("LockdownMode NSException (\(probeErr)) — защита Tor активна через JS/RuleList/Kill-Switch")
                 return
             }
-            TorManager.shared.appendLog("LockdownMode probe OK")
+            TorManager.shared.appendLog("LockdownMode probe OK (true)")
         }
-        if let err = DarkOnionSafeSetLockdownMode(preferences, enabled) {
+        if let err = DarkOnionSafeSetLockdownMode(preferences, true) {
             lockdownModeDisabledByOSException = true
             TorManager.shared.appendLog("LockdownMode NSException (\(err)) — защита Tor активна через JS/RuleList/Kill-Switch")
         }
@@ -50,6 +52,7 @@ struct WebViewContainer: UIViewRepresentable {
         let (webView, pendingRules) = buildWebView(coordinator: context.coordinator)
         let initPref = settings.preference(for: url.host)
         context.coordinator.currentTabID = tab.id
+        context.coordinator.lastRequestedURLString = url.absoluteString
         context.coordinator.lastCircuitResetEpoch = tor.circuitResetEpoch
         context.coordinator.lastSocksPort = tor.socksPort
         context.coordinator.lastDesktopState = initPref.desktopMode ?? tab.desktopMode
@@ -104,8 +107,11 @@ struct WebViewContainer: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.parent = self
-        if context.coordinator.currentTabID != tab.id {
+        let tabChanged = context.coordinator.currentTabID != tab.id
+        let requestedURLChanged = context.coordinator.lastRequestedURLString != url.absoluteString
+        if tabChanged || requestedURLChanged {
             context.coordinator.currentTabID = tab.id
+            context.coordinator.lastRequestedURLString = url.absoluteString
             if webView.url?.absoluteString != url.absoluteString {
                 if url.isFileURL {
                     if Self.isAllowedLocalFileURL(url) {
@@ -113,6 +119,7 @@ struct WebViewContainer: UIViewRepresentable {
                         webView.loadFileURL(url, allowingReadAccessTo: url)
                     }
                 } else if !tor.shouldBlockClearnetRequests {
+                    TorManager.shared.appendLog("WKWebView updateUIView load (port=\(tor.socksPort))")
                     webView.load(URLRequest(url: url))
                 }
             }
@@ -363,6 +370,7 @@ struct WebViewContainer: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var parent: WebViewContainer
         var currentTabID: UUID?
+        var lastRequestedURLString: String?
         var lastCircuitResetEpoch: Int = 0
         var lastSocksPort: UInt16 = 0
         var lastDesktopState = false
@@ -410,10 +418,13 @@ struct WebViewContainer: UIViewRepresentable {
             progressObs = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
                 let p = wv.estimatedProgress
                 guard let self else { return }
-                if abs(p - self.lastEmittedProgress) >= 0.02 || p == 0 || p >= 1.0 {
+                if abs(p - self.lastEmittedProgress) >= 0.015 || p == 0 || p >= 1.0 {
                     self.lastEmittedProgress = p
                     DispatchQueue.main.async { [weak self] in
-                        self?.parent.store.loadProgress = p
+                        guard let self else { return }
+                        withAnimation(Motion.progress(reduced: self.parent.settings.reducedMotionOverride)) {
+                            self.parent.store.loadProgress = p
+                        }
                     }
                 }
             }
@@ -622,25 +633,56 @@ struct WebViewContainer: UIViewRepresentable {
                 let hex = WallpaperThemeEngine.shared.activeAccentHex
                 webView?.evaluateJavaScript(ContentBlockerService.hideElementPickerScriptSource(action: action, hideLabel: label, accentHex: hex), in: nil, in: .defaultClient, completionHandler: nil)
             }
-            store.fillLoginCommand = { [weak webView] user, pass in
-                guard let webView, let activeURL = webView.url else { return }
+            store.fillLoginCommand = { [weak self, weak webView] user, pass, expectedHost, completion in
+                guard let self, let webView, let activeURL = webView.url else { completion(false); return }
                 let s = activeURL.scheme?.lowercased() ?? ""
                 let h = activeURL.host?.lowercased() ?? ""
-                guard s == "https" || h.hasSuffix(".onion") else { return }
+                let normExp = (expectedHost ?? "").lowercased().replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+                let normAct = h.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+                guard (s == "https" && webView.hasOnlySecureContent) || ((s == "http" || s == "https") && h.hasSuffix(".onion")) else {
+                    completion(false); return
+                }
+                guard normExp.isEmpty || normAct == normExp else {
+                    completion(false); return
+                }
                 guard let data = try? JSONSerialization.data(withJSONObject: [user, pass], options: []),
-                      let json = String(data: data, encoding: .utf8) else { return }
-                let js = "var a=\(json); window.__darkOnionFillLogin && window.__darkOnionFillLogin(a[0], a[1]);"
-                webView.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
+                      let json = String(data: data, encoding: .utf8) else { completion(false); return }
+                let js = "var a=\(json); Boolean(window.__darkOnionFillLogin && window.__darkOnionFillLogin(a[0], a[1]));"
+                webView.evaluateJavaScript(js, in: nil, in: .defaultClient) { result in
+                    Task { @MainActor in
+                        _ = self.parent.store
+                        if case .success(let val) = result {
+                            completion((val as? Bool) == true)
+                        } else {
+                            completion(false)
+                        }
+                    }
+                }
             }
-            store.fillGeneratedPasswordCommand = { [weak webView] pass in
-                guard let webView, let activeURL = webView.url else { return }
+            store.fillGeneratedPasswordCommand = { [weak webView] pass, expectedHost, completion in
+                guard let webView, let activeURL = webView.url else { completion(false); return }
                 let s = activeURL.scheme?.lowercased() ?? ""
                 let h = activeURL.host?.lowercased() ?? ""
-                guard s == "https" || h.hasSuffix(".onion") else { return }
+                let normExp = (expectedHost ?? "").lowercased().replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+                let normAct = h.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+                guard (s == "https" && webView.hasOnlySecureContent) || ((s == "http" || s == "https") && h.hasSuffix(".onion")) else {
+                    completion(false); return
+                }
+                guard normExp.isEmpty || normAct == normExp else {
+                    completion(false); return
+                }
                 guard let data = try? JSONSerialization.data(withJSONObject: [pass], options: []),
-                      let json = String(data: data, encoding: .utf8) else { return }
-                let js = "var a=\(json); window.__darkOnionFillPassword && window.__darkOnionFillPassword(a[0]);"
-                webView.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
+                      let json = String(data: data, encoding: .utf8) else { completion(false); return }
+                let js = "var a=\(json); Boolean(window.__darkOnionFillPassword && window.__darkOnionFillPassword(a[0]));"
+                webView.evaluateJavaScript(js, in: nil, in: .defaultClient) { result in
+                    Task { @MainActor in
+                        if case .success(let val) = result {
+                            completion((val as? Bool) == true)
+                        } else {
+                            completion(false)
+                        }
+                    }
+                }
             }
             store.scrollToEdgeCommand = { [weak webView] toTop in
                 guard let webView else { return }
@@ -893,10 +935,10 @@ struct WebViewContainer: UIViewRepresentable {
             }
             guard parent.settings.autoHideBarOnScroll, !parent.store.isEditingAddress else { return }
             let delta = clampedY - lastScrollOffsetY
-            if clampedY < 40 {
+            if clampedY < 32 {
                 lastScrollOffsetY = clampedY
                 if parent.store.isBarCollapsed {
-                    withAnimation(Motion.snappy(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
+                    withAnimation(Motion.spring(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
                 }
                 return
             }
@@ -905,15 +947,15 @@ struct WebViewContainer: UIViewRepresentable {
                 lastScrollOffsetY = clampedY
                 return
             }
-            if delta > 14 {
+            if delta > 16 {
                 lastScrollOffsetY = clampedY
                 if !parent.store.isBarCollapsed {
-                    withAnimation(Motion.snappy(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = true }
+                    withAnimation(Motion.spring(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = true }
                 }
             } else if delta < -10 {
                 lastScrollOffsetY = clampedY
                 if parent.store.isBarCollapsed {
-                    withAnimation(Motion.snappy(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
+                    withAnimation(Motion.spring(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
                 }
             }
         }
@@ -926,6 +968,15 @@ struct WebViewContainer: UIViewRepresentable {
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
             parent.store.commitPendingScrollProgress()
+        }
+
+        func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+            if parent.store.isBarCollapsed {
+                withAnimation(Motion.spring(reduced: parent.settings.reducedMotionOverride)) {
+                    parent.store.isBarCollapsed = false
+                }
+            }
+            return true
         }
 
         private func allowStatsEvent() -> Bool {
@@ -1047,8 +1098,9 @@ struct WebViewContainer: UIViewRepresentable {
                         hint: String(((v["hint"] as? String) ?? "").prefix(40))
                     )
                 }
-                let isSecureOrigin = currentScheme == "https" || (currentHost?.hasSuffix(".onion") == true)
-                if mainOriginMatches && (currentScheme == "http" || currentScheme == "https") && self.parent.settings.offerSavePasswords && self.parent.tab.scope != .incognito {
+                let isSecureOrigin = (currentScheme == "https" && self.parent.store.activePageHasOnlySecureContent)
+                    || ((currentScheme == "http" || currentScheme == "https") && currentHost?.hasSuffix(".onion") == true)
+                if mainOriginMatches && isSecureOrigin && self.parent.settings.offerSavePasswords && self.parent.tab.scope != .incognito {
                     if let focused = dict["passwordFieldFocused"] as? Bool {
                         if self.parent.store.passwordFieldFocused != focused {
                             withAnimation(Motion.snappy(reduced: self.parent.settings.reducedMotionOverride)) {
@@ -1084,9 +1136,10 @@ struct WebViewContainer: UIViewRepresentable {
                    let wv = message.webView {
                     let useTor = self.parent.tor.hasLiveProxy || self.parent.tor.torSessionWanted
                     let useAccurate = true
+                    let sourceHint = (batch["sourceLang"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                     let safeTexts = Array(texts.prefix(200))
                     Task { [weak wv] in
-                        let translated = await LiveTranslationService.shared.translateBatch(safeTexts, target: target, useTor: useTor, accurate: useAccurate)
+                        let translated = await LiveTranslationService.shared.translateBatch(safeTexts, sourceHint: sourceHint, target: target, useTor: useTor, accurate: useAccurate)
                         guard let jsonData = try? JSONSerialization.data(withJSONObject: translated, options: []),
                               let jsonStr = String(data: jsonData, encoding: .utf8) else { return }
                         await MainActor.run {
@@ -1321,6 +1374,7 @@ struct WebViewContainer: UIViewRepresentable {
             errorPageFailingURL = nil
             if parent.store.showScrollEdgeButton { parent.store.showScrollEdgeButton = false }
             if parent.store.isNearPageBottom { parent.store.isNearPageBottom = false }
+            if parent.store.passwordFieldFocused { parent.store.passwordFieldFocused = false }
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {

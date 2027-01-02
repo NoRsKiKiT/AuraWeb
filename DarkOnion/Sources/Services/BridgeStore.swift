@@ -347,6 +347,28 @@ final class BridgeStore: ObservableObject {
         return Array((filtered.isEmpty ? enabled : filtered).prefix(4))
     }
 
+    func bridges(ofTransport transport: BridgeTransport, for network: NetworkKind, limit: Int = 6, excluding excludedIDs: Set<UUID> = []) -> [TorBridge] {
+        let enabled = bridges.filter { $0.isEnabled && $0.lastStatus != .offline && $0.transport == transport }
+        let preferred = enabled.filter { !excludedIDs.contains($0.id) }
+        let pool = preferred.count >= 4 ? preferred : enabled
+        let ranked = pool.sorted { a, b in
+            let score: (TorBridge) -> Int = { x in
+                let worked = (network == .wifi && x.workedOnWifi) || (network == .cellular && x.workedOnCellular)
+                let isIPv4 = !x.testHost.contains(":") && x.testHost.contains(".")
+                if x.isCustom { return 0 }
+                if worked && isIPv4 { return 1 }
+                if worked { return 2 }
+                if x.lastStatus == .online && isIPv4 { return 3 }
+                if x.lastStatus == .online { return 4 }
+                return isIPv4 ? 5 : 6
+            }
+            let sa = score(a), sb = score(b)
+            if sa != sb { return sa < sb }
+            return (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
+        }
+        return Array(Self.deduplicatedByFingerprint(ranked).prefix(limit))
+    }
+
     // MARK: - Parser
 
     static func parseBridgeLines(_ rawText: String, isCustom: Bool) -> [TorBridge] {
@@ -755,7 +777,7 @@ final class BridgeStore: ObservableObject {
 
     func testBridges(filter: BridgeTransport = .all, limit: Int = 35, autoSelectBest: Bool = false) async {
         guard !isTesting else { return }
-        if TorManager.shared.phase.isConnected || TorManager.shared.shouldBlockClearnetRequests || (TorManager.shared.torSessionWanted && !TorManager.shared.hasLiveProxy) {
+        if AppSettings.shared.failClosedKillSwitch || TorManager.shared.phase.isConnected || TorManager.shared.shouldBlockClearnetRequests || (TorManager.shared.torSessionWanted && !TorManager.shared.hasLiveProxy) {
             lastStatusMessage = "Для прямого пинга мостов отключите Tor / Kill-Switch (защита от утечки IP)."
             Haptics.warning()
             return

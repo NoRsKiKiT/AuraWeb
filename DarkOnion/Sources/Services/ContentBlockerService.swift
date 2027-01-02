@@ -1257,7 +1257,17 @@ final class ContentBlockerService {
             var nodes = window.__doBatchMap[batchId];
             if (nodes && translatedArray) {
               for (var i = 0; i < nodes.length && i < translatedArray.length; i++) {
-                if (translatedArray[i]) nodes[i].nodeValue = translatedArray[i];
+                var tr = translatedArray[i];
+                var targetNode = nodes[i];
+                if (!targetNode || !tr) continue;
+                if (targetNode.__isBlockRef && targetNode.first) {
+                  targetNode.first.nodeValue = tr;
+                  for (var ri = 0; ri < targetNode.rest.length; ri++) {
+                    targetNode.rest[ri].node.nodeValue = '';
+                  }
+                } else {
+                  targetNode.nodeValue = tr;
+                }
               }
             }
             delete window.__doBatchMap[batchId];
@@ -1460,7 +1470,10 @@ final class ContentBlockerService {
             window.__doTranslateLang = '';
             var saved = window.__doOrigTextNodes || [];
             for (var i = 0; i < saved.length; i++) {
-              try { saved[i].node.nodeValue = saved[i].orig; } catch(e) {}
+              try {
+                saved[i].node.nodeValue = saved[i].orig;
+                if (saved[i].owner && saved[i].owner.removeAttribute) saved[i].owner.removeAttribute('data-orig-text');
+              } catch(e) {}
             }
             window.__doOrigTextNodes = [];
             window.__doBatchMap = {};
@@ -1476,13 +1489,28 @@ final class ContentBlockerService {
 
           var skipTags = {
             SCRIPT:1, STYLE:1, NOSCRIPT:1, CODE:1, PRE:1, TEXTAREA:1, INPUT:1, SELECT:1, SVG:1,
-            OPTION:1, KBD:1, SAMP:1, VAR:1, TITLE:1
+            MATH:1, OPTION:1, KBD:1, SAMP:1, VAR:1, TITLE:1
           };
+          var blockTags = {
+            P:1, H1:1, H2:1, H3:1, H4:1, H5:1, H6:1, LI:1, TD:1, TH:1, BLOCKQUOTE:1,
+            FIGCAPTION:1, LABEL:1, BUTTON:1, A:1, SUMMARY:1, DT:1, DD:1, CAPTION:1
+          };
+
+          function isIconFontElement(el) {
+            try {
+              var cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+              if (/\b(fa|fas|far|fab|fal|material-icons|material-symbols|icon|iconfont|glyphicon|lucide|bi-|ri-)\b/.test(cls)) return true;
+              var st = window.getComputedStyle(el);
+              if (st && st.fontFamily && /font\s?awesome|material\s?(icons|symbols)|icomoon|glyphicons|ionicons/i.test(st.fontFamily)) return true;
+            } catch(e) {}
+            return false;
+          }
 
           function shouldSkipParent(parent) {
             if (!parent || skipTags[parent.tagName]) return true;
             if (parent.isContentEditable) return true;
-            if (parent.closest && parent.closest('.__do-ocr-layer, .notranslate, [translate="no"], [contenteditable="true"], code, pre, svg')) return true;
+            if (parent.closest && parent.closest('.__do-ocr-layer, .notranslate, [translate="no"], [contenteditable="true"], code, pre, kbd, samp, svg, math, script, style, noscript, input, textarea, select')) return true;
+            if (isIconFontElement(parent)) return true;
             try {
               var st = window.getComputedStyle(parent);
               if (st && (st.display === 'none' || st.visibility === 'hidden')) return true;
@@ -1491,11 +1519,12 @@ final class ContentBlockerService {
           }
 
           function shouldSkipText(val) {
-            if (val.length < 2 || val.length > 1600) return true;
+            if (val.length < 2 || val.length > 2200) return true;
+            if (/^[\s\d.,:;!?()\[\]{}+\-*/=%$€£₽¥@#&|~^<>]+$/.test(val)) return true;
             if (/^(https?:\/\/|www\.|mailto:|@[\w.-]+)/i.test(val)) return true;
             if (/^[\w.+-]+@[\w-]+\.[\w.-]+$/.test(val)) return true;
             if (/^v?\d+(\.\d+){1,4}(-[\w.-]+)?$/i.test(val)) return true;
-            var letMatch = val.match(/[A-Za-z\u00C0-\u024F\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g);
+            var letMatch = val.match(/[A-Za-z\u00C0-\u024F\u0400-\u04FF\u0600-\u06FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g);
             if (!letMatch || letMatch.length < 2) return true;
             if (targetLang === 'ru' || targetLang === 'uk') {
               var cyr = val.match(/[\u0400-\u04FF]/g);
@@ -1504,8 +1533,29 @@ final class ContentBlockerService {
             return false;
           }
 
+          function hasNestedBlock(el) {
+            var kids = el.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,td,th,blockquote,figcaption,div,section,article,ul,ol,table,form');
+            for (var i = 0; i < kids.length; i++) {
+              if (!skipTags[kids[i].tagName]) return true;
+            }
+            return false;
+          }
+
+          function hasOnlySafeInlineChildren(el) {
+            var allowed = { A:1, B:1, STRONG:1, I:1, EM:1, U:1, S:1, SPAN:1, SMALL:1, SUB:1, SUP:1, MARK:1, BR:1, TIME:1, ABBR:1, Q:1, CITE:1 };
+            var all = el.querySelectorAll('*');
+            for (var i = 0; i < all.length; i++) {
+              var k = all[i];
+              if (skipTags[k.tagName] || isIconFontElement(k)) return false;
+              if (!allowed[k.tagName]) return false;
+              if (k.querySelector('img, svg, video, input, button')) return false;
+            }
+            return true;
+          }
+
           function dispatchBatches(ordered, firstSize, nextSize) {
             if (!ordered.length) return;
+            var docLang = (document.documentElement && document.documentElement.lang) ? String(document.documentElement.lang).trim() : '';
             var pos = 0;
             var step = firstSize;
             while (pos < ordered.length) {
@@ -1520,7 +1570,7 @@ final class ContentBlockerService {
               var bid = ++window.__doTextBatchSeq;
               window.__doBatchMap[bid] = bNodes;
               window.__doPendingBatches++;
-              notify({ translatePageBatch: { id: bid, texts: bTexts, target: targetLang } });
+              notify({ translatePageBatch: { id: bid, texts: bTexts, target: targetLang, sourceLang: docLang } });
             }
           }
 
@@ -1528,12 +1578,81 @@ final class ContentBlockerService {
             if (!window.__doTranslateActive || !roots || !roots.length) return;
             var vh = window.innerHeight || 844;
             var visibleItems = [], offscreenItems = [];
+            var claimedTextNodes = new WeakSet();
+
+            function enqueueEntry(entry, el) {
+              if (useViewportPriority && el && el.getBoundingClientRect) {
+                var rect = el.getBoundingClientRect();
+                if (rect.bottom >= -150 && rect.top <= vh + 350) visibleItems.push(entry);
+                else offscreenItems.push(entry);
+              } else {
+                visibleItems.push(entry);
+              }
+            }
+
+            // Pass 1: translate coherent block-level sentences together (preserves word order & inline spacing)
+            for (var bIdx = 0; bIdx < roots.length; bIdx++) {
+              var broot = roots[bIdx];
+              if (!broot || (broot.nodeType !== 1 && broot.nodeType !== 9)) continue;
+              if (window.__doOrigTextNodes.length >= 2600) break;
+              var candidates = [];
+              if (broot.nodeType === 1 && blockTags[broot.tagName]) candidates.push(broot);
+              if (broot.querySelectorAll) {
+                var found = broot.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,td,th,blockquote,figcaption,label,button,a,summary,dt,dd,caption');
+                for (var fi = 0; fi < found.length; fi++) candidates.push(found[fi]);
+              }
+              for (var ci = 0; ci < candidates.length; ci++) {
+                var el = candidates[ci];
+                if (window.__doSeenNodes.has(el) || shouldSkipParent(el)) continue;
+                if (hasNestedBlock(el) || !hasOnlySafeInlineChildren(el)) continue;
+                var innerText = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+                if (shouldSkipText(innerText)) continue;
+                var tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+                var subNodes = [];
+                var tn;
+                var alreadyClaimed = false;
+                while ((tn = tw.nextNode())) {
+                  if (claimedTextNodes.has(tn) || window.__doSeenNodes.has(tn)) { alreadyClaimed = true; break; }
+                  subNodes.push(tn);
+                }
+                if (alreadyClaimed || !subNodes.length) continue;
+                if (subNodes.length === 1) {
+                  var sn = subNodes[0];
+                  var sraw = sn.nodeValue || '';
+                  if (shouldSkipText(sraw.trim())) continue;
+                  window.__doSeenNodes.add(el);
+                  window.__doSeenNodes.add(sn);
+                  claimedTextNodes.add(sn);
+                  try { el.setAttribute('data-orig-text', sraw); } catch(e) {}
+                  window.__doOrigTextNodes.push({ node: sn, orig: sraw, owner: el });
+                  enqueueEntry({ node: sn, text: sraw }, el);
+                } else if (!el.querySelector('a, button')) {
+                  var firstNode = subNodes[0];
+                  var origRecords = [];
+                  for (var si = 0; si < subNodes.length; si++) {
+                    var nodeRef = subNodes[si];
+                    claimedTextNodes.add(nodeRef);
+                    window.__doSeenNodes.add(nodeRef);
+                    origRecords.push({ node: nodeRef, orig: nodeRef.nodeValue || '' });
+                    window.__doOrigTextNodes.push({ node: nodeRef, orig: nodeRef.nodeValue || '', owner: si === 0 ? el : null });
+                  }
+                  window.__doSeenNodes.add(el);
+                  try { el.setAttribute('data-orig-text', innerText); } catch(e) {}
+                  var blockNode = { __isBlockRef: true, first: firstNode, rest: origRecords.slice(1) };
+                  enqueueEntry({ node: blockNode, text: innerText }, el);
+                }
+                if (window.__doOrigTextNodes.length >= 2600) break;
+              }
+            }
+
+            // Pass 2: fallback for standalone text nodes outside block tags
             for (var rIdx = 0; rIdx < roots.length; rIdx++) {
+              if (window.__doOrigTextNodes.length >= 2600) break;
               var root = roots[rIdx];
               if (!root || (root.nodeType !== 1 && root.nodeType !== 3 && root.nodeType !== 9)) continue;
               if (root.nodeType === 3) {
                 var tp = root.parentElement;
-                if (window.__doSeenNodes.has(root) || shouldSkipParent(tp)) continue;
+                if (window.__doSeenNodes.has(root) || claimedTextNodes.has(root) || shouldSkipParent(tp)) continue;
                 var tv = (root.nodeValue || '').trim();
                 if (shouldSkipText(tv)) continue;
                 window.__doSeenNodes.add(root);
@@ -1544,7 +1663,7 @@ final class ContentBlockerService {
               var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
               var n;
               while ((n = walker.nextNode())) {
-                if (window.__doSeenNodes.has(n)) continue;
+                if (window.__doSeenNodes.has(n) || claimedTextNodes.has(n)) continue;
                 var parent = n.parentElement;
                 if (shouldSkipParent(parent)) continue;
                 var raw = n.nodeValue || '';
@@ -1552,19 +1671,12 @@ final class ContentBlockerService {
                 if (shouldSkipText(val)) continue;
                 window.__doSeenNodes.add(n);
                 window.__doOrigTextNodes.push({ node: n, orig: raw });
-                var entry = { node: n, text: raw };
-                if (useViewportPriority && parent.getBoundingClientRect) {
-                  var rect = parent.getBoundingClientRect();
-                  if (rect.bottom >= -150 && rect.top <= vh + 350) visibleItems.push(entry);
-                  else offscreenItems.push(entry);
-                } else {
-                  visibleItems.push(entry);
-                }
+                enqueueEntry({ node: n, text: raw }, parent);
                 if (window.__doOrigTextNodes.length >= 2600) break;
               }
             }
             var ordered = visibleItems.concat(offscreenItems);
-            dispatchBatches(ordered, useViewportPriority ? 12 : 56, 64);
+            dispatchBatches(ordered, useViewportPriority ? 18 : 48, 48);
           }
 
           function tryCanvasDataURL(img) {
@@ -1847,110 +1959,224 @@ final class ContentBlockerService {
     (function() {
       if (window.__darkOnionPwdHook) return;
       window.__darkOnionPwdHook = true;
+      var lastFocusedField = null;
+      var lastUserValue = '';
+      var blurTimer = null;
+      var loginHintRx = /user|login|email|e-mail|mail|phone|tel|account|nick|signin|sign-in|identifier|логин|почт|телефон/i;
       function send(payload) {
         try { window.webkit.messageHandlers.darkOnionClient.postMessage(payload); } catch(e) {}
       }
-      function isSecureSubmitOrigin() {
+      function isSecureOrigin() {
         var proto = (location.protocol || '').toLowerCase();
         var host = (location.hostname || '').toLowerCase();
         return proto === 'https:' || host.endsWith('.onion');
       }
+      function isVisibleInput(el) {
+        if (!el || el.disabled || el.readOnly) return false;
+        var t = (el.type || 'text').toLowerCase();
+        if (t === 'hidden' || t === 'checkbox' || t === 'radio' || t === 'submit' || t === 'button' || t === 'reset' || t === 'file') return false;
+        try {
+          var st = window.getComputedStyle(el);
+          if (st && (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0)) return false;
+          var r = el.getBoundingClientRect();
+          if (r.width < 12 || r.height < 12) return false;
+        } catch(e) {}
+        return true;
+      }
+      function isPasswordField(el) {
+        if (!el || el.tagName !== 'INPUT') return false;
+        var t = (el.type || '').toLowerCase();
+        var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+        return t === 'password' || ac.indexOf('current-password') >= 0 || ac.indexOf('new-password') >= 0;
+      }
+      function fieldHintText(el) {
+        return [
+          el.name || '', el.id || '', el.placeholder || '',
+          el.getAttribute('aria-label') || '', el.getAttribute('autocomplete') || ''
+        ].join(' ').toLowerCase();
+      }
+      function isLoginField(el) {
+        if (!el || el.tagName !== 'INPUT' || isPasswordField(el)) return false;
+        var t = (el.type || 'text').toLowerCase();
+        if (t === 'search' || t === 'number' || t === 'date' || t === 'hidden') return false;
+        var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+        if (/\\b(username|email|tel)\\b/.test(ac)) return true;
+        if (t === 'email' || t === 'tel') return true;
+        if (t === 'text') {
+          if (loginHintRx.test(fieldHintText(el))) return true;
+          var container = el.form || (el.closest && el.closest('[role="dialog"], main, section, .login, .auth, .signin'));
+          if (container && container.querySelector) {
+            var pw = container.querySelector('input[type="password"], input[autocomplete*="password"]');
+            if (pw && el.compareDocumentPosition && (el.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+      function isAuthField(el) {
+        return isVisibleInput(el) && (isPasswordField(el) || isLoginField(el));
+      }
+      function eventTarget(e) {
+        if (e.composedPath) {
+          var path = e.composedPath();
+          if (path && path.length) return path[0];
+        }
+        return e.target;
+      }
+      function findAllInputs(root) {
+        var out = [];
+        try {
+          var list = (root || document).querySelectorAll('input');
+          for (var i = 0; i < list.length; i++) out.push(list[i]);
+        } catch(e) {}
+        return out;
+      }
       function findUserField(root, pwInput) {
-        var inputs = (root || document).querySelectorAll('input');
+        var inputs = findAllInputs(root || document);
         var candidate = null;
         for (var i = 0; i < inputs.length; i++) {
           var el = inputs[i];
-          if (el === pwInput) break;
-          var t = (el.type || 'text').toLowerCase();
-          if (t === 'email' || t === 'text' || t === 'tel' || el.autocomplete === 'username') {
-            if (el.offsetParent !== null || el.value) candidate = el;
+          if (pwInput && el === pwInput) break;
+          if (!isVisibleInput(el) && !el.value) continue;
+          if (isLoginField(el)) candidate = el;
+          else if (!candidate && pwInput) {
+            var t = (el.type || 'text').toLowerCase();
+            if (t === 'text' || t === 'email' || t === 'tel') candidate = el;
+          }
+        }
+        if (!candidate && !pwInput) {
+          if (lastFocusedField && isLoginField(lastFocusedField) && isVisibleInput(lastFocusedField)) return lastFocusedField;
+          for (var j = 0; j < inputs.length; j++) {
+            if (isVisibleInput(inputs[j]) && isLoginField(inputs[j])) return inputs[j];
           }
         }
         return candidate;
       }
       function setNativeValue(el, value) {
-        if (!el) return;
-        var proto = window.HTMLInputElement && window.HTMLInputElement.prototype;
-        var desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
-        if (desc && desc.set) desc.set.call(el, value);
-        else el.value = value;
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-      document.addEventListener('focusin', function(e) {
-        var t = e.target;
-        if (t && t.tagName === 'INPUT' && (t.type || '').toLowerCase() === 'password') {
-          send({ passwordFieldFocused: true });
+        if (!el) return false;
+        try {
+          var prev = el.value;
+          var proto = window.HTMLInputElement && window.HTMLInputElement.prototype;
+          var desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
+          if (desc && desc.set) desc.set.call(el, value);
+          else el.value = value;
+          if (el._valueTracker && el._valueTracker.setValue) {
+            el._valueTracker.setValue(prev);
+          }
+          el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          el.dispatchEvent(new Event('blur', { bubbles: true, composed: true }));
+          return true;
+        } catch(e) {
+          return false;
         }
+      }
+      function notifyFocus(el, kind) {
+        if (blurTimer) { clearTimeout(blurTimer); blurTimer = null; }
+        lastFocusedField = el;
+        send({ passwordFieldFocused: true, authFieldKind: kind });
+      }
+      function handlePossibleFocus(e) {
+        var t = eventTarget(e);
+        if (!isAuthField(t)) return;
+        if (!isSecureOrigin()) return;
+        notifyFocus(t, isPasswordField(t) ? 'password' : 'username');
+      }
+      document.addEventListener('focusin', handlePossibleFocus, true);
+      document.addEventListener('click', handlePossibleFocus, true);
+      document.addEventListener('input', function(e) {
+        var t = eventTarget(e);
+        if (t && isLoginField(t) && t.value) lastUserValue = String(t.value).trim();
       }, true);
       document.addEventListener('focusout', function(e) {
-        var t = e.target;
-        if (t && t.tagName === 'INPUT' && (t.type || '').toLowerCase() === 'password') {
-          setTimeout(function() {
-            var a = document.activeElement;
-            if (!a || a.tagName !== 'INPUT' || (a.type || '').toLowerCase() !== 'password') {
-              send({ passwordFieldFocused: false });
-            }
-          }, 220);
-        }
+        var t = eventTarget(e);
+        if (!t || t.tagName !== 'INPUT') return;
+        if (!isPasswordField(t) && !isLoginField(t)) return;
+        if (blurTimer) clearTimeout(blurTimer);
+        blurTimer = setTimeout(function() {
+          var a = document.activeElement;
+          if (!a || !isAuthField(a)) {
+            send({ passwordFieldFocused: false });
+          }
+        }, 280);
       }, true);
+      try {
+        var mo = new MutationObserver(function() {
+          var a = document.activeElement;
+          if (isAuthField(a) && isSecureOrigin()) {
+            notifyFocus(a, isPasswordField(a) ? 'password' : 'username');
+          }
+        });
+        mo.observe(document.documentElement || document, { childList: true, subtree: true });
+      } catch(e) {}
       document.addEventListener('submit', function(e) {
         try {
-          if (!isSecureSubmitOrigin()) return;
+          if (!isSecureOrigin()) return;
           var form = e.target;
           if (!form || !form.querySelector) return;
-          var pw = form.querySelector('input[type="password"]');
-          if (!pw || !pw.value || pw.value.length < 1) return;
+          var actionAttr = (form.getAttribute && form.getAttribute('action')) || '';
+          if (/^http:\\/\\//i.test(actionAttr) && !(location.hostname || '').toLowerCase().endsWith('.onion')) return;
+          var pws = form.querySelectorAll('input[type="password"], input[autocomplete*="password"]');
+          var pw = null;
+          for (var i = 0; i < pws.length; i++) {
+            if (pws[i].value && pws[i].value.length >= 1) { pw = pws[i]; break; }
+          }
+          if (!pw) return;
           var uf = findUserField(form, pw);
+          var uname = uf && uf.value ? uf.value.trim() : lastUserValue;
           send({
             passwordSubmitted: {
               host: location.hostname || '',
-              username: uf ? (uf.value || '').trim() : '',
+              username: uname || '',
               password: pw.value
             }
           });
         } catch(err) {}
       }, true);
       window.__darkOnionFillLogin = function(user, pass) {
-        function visiblePw() {
-          var list = document.querySelectorAll('input[type="password"]');
-          for (var i = 0; i < list.length; i++) {
-            if (list[i].offsetParent !== null) return list[i];
+        if (!isSecureOrigin()) return false;
+        var allInputs = findAllInputs(document);
+        var pw = null;
+        if (lastFocusedField && isPasswordField(lastFocusedField) && document.contains(lastFocusedField)) {
+          pw = lastFocusedField;
+        } else if (document.activeElement && isPasswordField(document.activeElement)) {
+          pw = document.activeElement;
+        } else {
+          for (var i = 0; i < allInputs.length; i++) {
+            if (isPasswordField(allInputs[i]) && isVisibleInput(allInputs[i])) { pw = allInputs[i]; break; }
           }
-          return list[0] || null;
         }
-        var pw = (document.activeElement && document.activeElement.type === 'password')
-          ? document.activeElement
-          : visiblePw();
-        if (!pw) return false;
-        var root = pw.form || document;
+        var root = (pw && pw.form) ? pw.form : ((lastFocusedField && lastFocusedField.form) ? lastFocusedField.form : document);
         var uf = findUserField(root, pw);
-        if (uf && user) setNativeValue(uf, user);
-        setNativeValue(pw, pass || '');
-        return true;
+        var filledUser = false, filledPass = false;
+        if (uf && user) filledUser = setNativeValue(uf, user);
+        if (pw && pass) filledPass = setNativeValue(pw, pass);
+        return filledUser || filledPass;
       };
       window.__darkOnionFillPassword = function(pass) {
-        function visiblePw() {
-          var list = document.querySelectorAll('input[type="password"]');
-          for (var i = 0; i < list.length; i++) {
-            if (list[i].offsetParent !== null) return list[i];
-          }
-          return list[0] || null;
-        }
-        var pw = (document.activeElement && document.activeElement.type === 'password')
+        if (!isSecureOrigin()) return false;
+        var allInputs = findAllInputs(document);
+        var pw = (document.activeElement && isPasswordField(document.activeElement))
           ? document.activeElement
-          : visiblePw();
+          : ((lastFocusedField && isPasswordField(lastFocusedField) && document.contains(lastFocusedField)) ? lastFocusedField : null);
+        if (!pw) {
+          for (var i = 0; i < allInputs.length; i++) {
+            if (isPasswordField(allInputs[i]) && isVisibleInput(allInputs[i])) { pw = allInputs[i]; break; }
+          }
+        }
         if (!pw) return false;
-        setNativeValue(pw, pass || '');
+        var ok = setNativeValue(pw, pass || '');
         if (pw.form) {
-          var allPw = pw.form.querySelectorAll('input[type="password"]');
-          for (var i = 0; i < allPw.length; i++) {
-            if (allPw[i] !== pw && allPw[i].offsetParent !== null && !allPw[i].value) {
-              setNativeValue(allPw[i], pass || '');
+          var allPw = pw.form.querySelectorAll('input[type="password"], input[autocomplete="new-password"]');
+          for (var j = 0; j < allPw.length; j++) {
+            var ac = (allPw[j].getAttribute('autocomplete') || '').toLowerCase();
+            if (allPw[j] !== pw && isVisibleInput(allPw[j]) && !allPw[j].value && ac !== 'current-password') {
+              setNativeValue(allPw[j], pass || '');
             }
           }
         }
-        return true;
+        return ok;
       };
     })();
     """

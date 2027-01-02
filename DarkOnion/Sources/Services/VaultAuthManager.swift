@@ -56,7 +56,6 @@ final class VaultAuthManager: ObservableObject {
             }
             if settings.vaultAutoLockTimeout == .immediate {
                 lock()
-                NotificationCenter.default.post(name: .darkOnionLockLocalStorage, object: nil)
             }
         } else if !isActive {
             // Avoid locking local storage or flashing the disguise sheet during Face ID / PhotosPicker / Control Center
@@ -69,7 +68,6 @@ final class VaultAuthManager: ObservableObject {
                 let elapsed = Date().timeIntervalSince(bgDate)
                 if elapsed >= Double(settings.vaultAutoLockTimeout.rawValue) {
                     lock()
-                    NotificationCenter.default.post(name: .darkOnionLockLocalStorage, object: nil)
                 }
             }
             backgroundedAt = nil
@@ -105,7 +103,11 @@ final class VaultAuthManager: ObservableObject {
     }
 
     func authenticateLocalStorage() async -> Bool {
-        await evaluateBiometry(reason: L10n.t("Доступ к локальному хранилищу", "Unlock local storage"))
+        let ok = await evaluateBiometry(reason: L10n.t("Доступ к локальному хранилищу", "Unlock local storage"))
+        if ok {
+            isUnlocked = true
+        }
+        return ok
     }
 
     private func evaluateBiometry(reason: String) async -> Bool {

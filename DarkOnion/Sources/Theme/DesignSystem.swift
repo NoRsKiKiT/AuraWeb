@@ -543,17 +543,29 @@ enum Haptics {
 }
 
 enum Motion {
+    private static func isReduced(_ override: Bool) -> Bool {
+        override || UIAccessibility.isReduceMotionEnabled
+    }
     static func spring(reduced: Bool = false) -> Animation {
-        reduced ? .easeOut(duration: 0.14) : .spring(response: 0.36, dampingFraction: 0.86)
+        isReduced(reduced) ? .easeOut(duration: 0.14) : .spring(response: 0.32, dampingFraction: 0.86)
+    }
+    static func interactive(reduced: Bool = false) -> Animation {
+        isReduced(reduced) ? .easeOut(duration: 0.10) : .interactiveSpring(response: 0.28, dampingFraction: 0.82)
     }
     static func snappy(reduced: Bool = false) -> Animation {
-        reduced ? .easeOut(duration: 0.10) : .spring(response: 0.30, dampingFraction: 0.86)
+        isReduced(reduced) ? .easeOut(duration: 0.10) : .spring(response: 0.28, dampingFraction: 0.86)
     }
     static func smooth(reduced: Bool = false) -> Animation {
-        reduced ? .easeOut(duration: 0.14) : .smooth(duration: 0.34)
+        isReduced(reduced) ? .easeOut(duration: 0.14) : .smooth(duration: 0.30)
     }
     static func popover(reduced: Bool = false) -> Animation {
-        reduced ? .easeOut(duration: 0.12) : .spring(response: 0.38, dampingFraction: 0.82)
+        isReduced(reduced) ? .easeOut(duration: 0.12) : .spring(response: 0.32, dampingFraction: 0.84)
+    }
+    static func progress(reduced: Bool = false) -> Animation {
+        isReduced(reduced) ? .linear(duration: 0.08) : .easeOut(duration: 0.22)
+    }
+    static func press(reduced: Bool = false) -> Animation {
+        isReduced(reduced) ? .easeOut(duration: 0.08) : .spring(response: 0.22, dampingFraction: 0.82)
     }
 }
 

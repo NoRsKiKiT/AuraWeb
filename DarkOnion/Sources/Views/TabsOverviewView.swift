@@ -6,6 +6,17 @@ struct TabsOverviewView: View {
     @ObservedObject var vaultAuth: VaultAuthManager
     @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
     @Environment(\.dismiss) private var dismiss
+    var onDismiss: (() -> Void)? = nil
+
+    private func closeOverview() {
+        if let onDismiss {
+            withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
+                onDismiss()
+            }
+        } else {
+            dismiss()
+        }
+    }
 
     @State private var selectedScope: TabScope = .regular
     @State private var searchText: String = ""
@@ -112,7 +123,7 @@ struct TabsOverviewView: View {
                 .animation(
                     (isDraggingPager || isDraggingCapsule)
                         ? nil
-                        : .spring(response: 0.36, dampingFraction: 0.88, blendDuration: 0.16),
+                        : Motion.spring(reduced: settings.reducedMotionOverride),
                     value: activeIdx
                 )
                 .contentShape(Rectangle())
@@ -232,7 +243,7 @@ struct TabsOverviewView: View {
 
                 Button {
                     Haptics.selection()
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                    withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) {
                         isSelectingTabs = false
                         selectedTabIDs.removeAll()
                     }
@@ -271,7 +282,7 @@ struct TabsOverviewView: View {
                 Menu {
                     if !currentVisibleTabs.isEmpty {
                         Button(L10n.t("Выбрать вкладки", "Select Tabs"), systemImage: "checkmark.circle") {
-                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) {
                                 isSelectingTabs = true
                                 selectedTabIDs.removeAll()
                             }
@@ -308,7 +319,7 @@ struct TabsOverviewView: View {
         if selectedScope == .incognito && target != .incognito {
             vaultAuth.lockIncognitoOnly()
         }
-        withAnimation(.spring(response: 0.36, dampingFraction: 0.88, blendDuration: 0.16)) {
+        withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
             selectedScope = target
             searchText = ""
             showSearchField = false
@@ -391,14 +402,14 @@ struct TabsOverviewView: View {
                                         Haptics.selection()
                                     } else {
                                         store.selectTab(tab)
-                                        dismiss()
+                                        closeOverview()
                                     }
                                 },
                                 onLongPressMenu: {
                                     guard !isSelectingTabs else { return }
                                     Haptics.medium()
                                     showMoveSubmenu = false
-                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                    withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) {
                                         menuTab = tab
                                     }
                                 }
@@ -474,7 +485,7 @@ struct TabsOverviewView: View {
                 store.showShieldMenu = false
                 store.newTab(scope: selectedScope, url: nil, makeActive: true)
                 store.addressInput = ""
-                dismiss()
+                closeOverview()
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 20, weight: .medium))
@@ -516,7 +527,7 @@ struct TabsOverviewView: View {
                     store.syncActiveAddress()
                     store.saveTabs()
                 }
-                dismiss()
+                closeOverview()
             } label: {
                 Image(systemName: "checkmark")
                     .font(.system(size: 19, weight: .semibold))
@@ -534,8 +545,10 @@ struct TabsOverviewView: View {
 
     private var capsuleScopeSwitcher: some View {
         let regularCount = store.tabs(for: .regular).filter { $0.url != nil }.count
+        let privateCount = store.tabs(for: .incognito).filter { $0.url != nil }.count
+        let privateLabel = privateCount > 0 ? "\(L10n.t("Частный", "Private")) (\(privateCount))" : L10n.t("Частный", "Private")
         let labels: [String] = [
-            L10n.t("Частный", "Private"),
+            privateLabel,
             russianTabsCountLabel(regularCount)
         ]
 
@@ -587,10 +600,10 @@ struct TabsOverviewView: View {
                     .animation(
                         isDraggingCapsule
                             ? nil
-                            : .spring(response: 0.36, dampingFraction: 0.88, blendDuration: 0.16),
+                            : Motion.interactive(reduced: settings.reducedMotionOverride),
                         value: activeIdx
                     )
-                    .animation(.spring(response: 0.26, dampingFraction: 0.82), value: isDraggingCapsule)
+                    .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: isDraggingCapsule)
 
                 HStack(spacing: 0) {
                     ForEach(0..<2, id: \.self) { idx in
@@ -633,11 +646,11 @@ struct TabsOverviewView: View {
                         } else {
                             targetIdx = activeIdx
                         }
-                        withAnimation(.spring(response: 0.36, dampingFraction: 0.88, blendDuration: 0.16)) {
+                        withAnimation(Motion.interactive(reduced: settings.reducedMotionOverride)) {
                             isDraggingCapsule = false
                             capsuleDragOffset = 0
-                            switchScope(to: scopeOrder[targetIdx])
                         }
+                        switchScope(to: scopeOrder[targetIdx])
                     }
             )
         }
@@ -669,7 +682,7 @@ struct TabsOverviewView: View {
             Button {
                 guard !selectedTabIDs.isEmpty else { return }
                 let ids = selectedTabIDs
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) {
                     store.closeTabs(ids: ids)
                     selectedTabIDs.removeAll()
                     isSelectingTabs = false
@@ -741,7 +754,7 @@ struct TabsOverviewView: View {
 
                     menuRow(symbol: "checkmark.circle", title: L10n.t("Выбрать вкладки", "Select Tabs"), color: fg) {
                         dismissMenuOverlay()
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) {
                             isSelectingTabs = true
                             selectedTabIDs = [liveTab.id]
                         }
@@ -754,7 +767,7 @@ struct TabsOverviewView: View {
                         color: fg,
                         trailingChevron: true
                     ) {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
                             showMoveSubmenu.toggle()
                         }
                     }
@@ -783,7 +796,7 @@ struct TabsOverviewView: View {
                     ) {
                         guard !liveTab.isPinned else { return }
                         dismissMenuOverlay()
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) {
                             store.closeTab(liveTab)
                         }
                     }
@@ -798,7 +811,7 @@ struct TabsOverviewView: View {
                     ) {
                         guard hasOtherClosable else { return }
                         dismissMenuOverlay()
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) {
                             store.closeOtherTabs(except: liveTab, in: liveTab.scope)
                         }
                     }
@@ -838,7 +851,7 @@ struct TabsOverviewView: View {
     }
 
     private func dismissMenuOverlay() {
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+        withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
             menuTab = nil
             showMoveSubmenu = false
         }
@@ -970,7 +983,7 @@ private struct TabPreviewCard: View {
                             Haptics.warning()
                             return
                         }
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) {
                             store.closeTab(tab)
                         }
                     } label: {
@@ -1027,6 +1040,18 @@ private struct TabPreviewCard: View {
             }
             .padding(.horizontal, 2)
         }
+        .background(alignment: dragOffsetX <= 0 ? .trailing : .leading) {
+            if !tab.isPinned && abs(dragOffsetX) > 22 {
+                Image(systemName: "trash.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(ThemePalette.danger.opacity(min(1.0, abs(dragOffsetX) / 76.0))))
+                    .padding(.horizontal, 12)
+                    .opacity(min(1.0, abs(dragOffsetX) / 68.0))
+                    .scaleEffect(abs(dragOffsetX) > 68 ? 1.06 : 0.85)
+            }
+        }
         .offset(x: dragOffsetX)
         .opacity(isClosing ? 0 : max(0.22, 1.0 - abs(dragOffsetX) / 220.0))
         .simultaneousGesture(
@@ -1056,11 +1081,13 @@ private struct TabPreviewCard: View {
                         isClosing = true
                         let direction: CGFloat = (abs(pred) > abs(dx) ? pred : dx) >= 0 ? 1 : -1
                         Haptics.soft()
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            dragOffsetX = direction * 290
+                        withAnimation(Motion.snappy(reduced: AppSettings.shared.reducedMotionOverride)) {
+                            dragOffsetX = direction * 300
                         }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
-                            store.closeTab(tab)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                            withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) {
+                                store.closeTab(tab)
+                            }
                         }
                     } else {
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { dragOffsetX = 0 }

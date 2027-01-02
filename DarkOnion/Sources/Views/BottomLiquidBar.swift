@@ -11,9 +11,12 @@ struct BottomLiquidBar: View {
 
     @State private var capsuleDragX: CGFloat = 0
     @State private var capsuleDragY: CGFloat = 0
+    @State private var crossedSwipeThreshold = false
 
     private var isLight: Bool { settings.themeMode == .light }
     private var iconTint: Color { isLight ? Color(hex: "1C1C1E") : .white }
+    private var isOnHomePage: Bool { store.activeTab?.url == nil }
+    private var isPrivateScope: Bool { store.activeScope == .incognito }
 
     private var statusDotColor: Color {
         if settings.torMode == .customSocks5 {
@@ -39,7 +42,14 @@ struct BottomLiquidBar: View {
         return url.host?.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression) ?? url.absoluteString
     }
 
-    private var isOnHomePage: Bool { store.activeTab?.url == nil }
+    private var auraRimColor: Color {
+        if tor.phase.isConnected { return ThemePalette.online.opacity(0.58) }
+        if tor.phase.isConnecting { return ThemePalette.warning.opacity(0.55) }
+        if case .error = tor.phase { return ThemePalette.danger.opacity(0.58) }
+        if isPrivateScope { return Color(hex: "818CF8").opacity(0.60) }
+        if tor.isExternalVPNActive { return wpTheme.activeAccent.opacity(0.52) }
+        return wpTheme.hasWallpaperTint ? wpTheme.activeAccent.opacity(0.32) : Color.white.opacity(isLight ? 0.0 : 0.14)
+    }
 
     var body: some View {
         let collapsed = store.isBarCollapsed && !isOnHomePage
@@ -55,10 +65,10 @@ struct BottomLiquidBar: View {
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, metrics.horizontalPadding)
-        .padding(.bottom, metrics.bottomBarPaddingBottom)
+        .padding(.horizontal, collapsed ? max(metrics.horizontalPadding, 54) : metrics.horizontalPadding)
+        .padding(.bottom, collapsed ? max(6, metrics.bottomBarPaddingBottom - 6) : metrics.bottomBarPaddingBottom)
         .animation(Motion.spring(reduced: settings.reducedMotionOverride), value: collapsed)
-        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: store.isHideElementMode)
+        .animation(Motion.spring(reduced: settings.reducedMotionOverride), value: store.isHideElementMode)
     }
 
     private var hideElementsBar: some View {
@@ -80,7 +90,7 @@ struct BottomLiquidBar: View {
                 }
                 .frame(width: metrics.bottomBarButtonSize, height: metrics.bottomBarButtonSize)
             }
-            .buttonStyle(LiquidPressStyle())
+            .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
 
             HStack(spacing: 7) {
                 Image(systemName: "eye.slash.fill")
@@ -135,56 +145,52 @@ struct BottomLiquidBar: View {
                 }
                 .frame(width: metrics.bottomBarButtonSize, height: metrics.bottomBarButtonSize)
             }
-            .buttonStyle(LiquidPressStyle())
+            .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
         }
     }
 
-    private var auraRimColor: Color {
-        if tor.phase.isConnected { return ThemePalette.online.opacity(0.58) }
-        if tor.phase.isConnecting { return ThemePalette.warning.opacity(0.55) }
-        if case .error = tor.phase { return ThemePalette.danger.opacity(0.58) }
-        if store.activeScope == .incognito { return Color(hex: "818CF8").opacity(0.60) }
-        if tor.isExternalVPNActive { return wpTheme.activeAccent.opacity(0.52) }
-        return wpTheme.hasWallpaperTint ? wpTheme.activeAccent.opacity(0.32) : Color.white.opacity(isLight ? 0.0 : 0.14)
-    }
-
     private func normalBar(collapsed: Bool) -> some View {
-        HStack(spacing: metrics.isCompact ? 9 : 11) {
-            // LEFT: Back Button (non-clickable on Home page)
-            Button {
-                guard !isOnHomePage else { return }
-                Haptics.light()
-                if store.canGoBack { store.goBackCommand?() }
-                else { store.openHomePage() }
-            } label: {
-                ZStack {
-                    LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: !isOnHomePage)
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: metrics.isCompact ? 17 : 19, weight: .medium))
-                        .foregroundStyle(iconTint.opacity(isOnHomePage ? 0.22 : (store.canGoBack ? 0.94 : 0.68)))
+        let dragScale: CGFloat = collapsed ? 0.99 : max(0.96, 1.0 - abs(capsuleDragY) / 900.0)
+        return HStack(spacing: collapsed ? 0 : (metrics.isCompact ? 9 : 11)) {
+            // LEFT: Back Button (smoothly collapses out into mini-capsule mode)
+            if !collapsed {
+                Button {
+                    guard !isOnHomePage else { return }
+                    Haptics.light()
+                    if store.canGoBack { store.goBackCommand?() }
+                    else { store.openHomePage() }
+                } label: {
+                    ZStack {
+                        LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: !isOnHomePage)
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: metrics.isCompact ? 17 : 19, weight: .medium))
+                            .foregroundStyle(iconTint.opacity(isOnHomePage ? 0.22 : (store.canGoBack ? 0.94 : 0.68)))
+                    }
+                    .frame(width: metrics.bottomBarButtonSize, height: metrics.bottomBarButtonSize)
                 }
-                .frame(width: collapsed ? 38 : metrics.bottomBarButtonSize, height: collapsed ? 38 : metrics.bottomBarButtonSize)
-            }
-            .buttonStyle(LiquidPressStyle())
-            .disabled(isOnHomePage)
-            .contextMenu {
-                if !isOnHomePage {
-                    if store.canGoForward { Button(L10n.t("Вперёд", "Forward"), systemImage: "chevron.right") { store.goForwardCommand?() } }
-                    Button(L10n.t("На главную", "Home"), systemImage: "house") { store.openHomePage() }
-                    Button(L10n.t("Настройки сайта", "Site Settings"), systemImage: "slider.horizontal.3") { store.showPerSiteSheet = true }
-                    Button(L10n.t("Оффлайн-архив", "Offline Archive"), systemImage: "tray.full") { store.showOfflineArchive = true }
-                    Button(L10n.t("История", "History"), systemImage: "clock") { store.showHistorySheet = true }
-                    Button(L10n.t("Загрузки", "Downloads"), systemImage: "arrow.down.circle") { store.showDownloadsSheet = true }
+                .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
+                .disabled(isOnHomePage)
+                .transition(.scale(scale: 0.72).combined(with: .opacity))
+                .contextMenu {
+                    if !isOnHomePage {
+                        if store.canGoForward { Button(L10n.t("Вперёд", "Forward"), systemImage: "chevron.right") { store.goForwardCommand?() } }
+                        Button(L10n.t("На главную", "Home"), systemImage: "house") { store.openHomePage() }
+                        Button(L10n.t("Настройки сайта", "Site Settings"), systemImage: "slider.horizontal.3") { store.showPerSiteSheet = true }
+                        Button(L10n.t("Оффлайн-архив", "Offline Archive"), systemImage: "tray.full") { store.showOfflineArchive = true }
+                        Button(L10n.t("История", "History"), systemImage: "clock") { store.showHistorySheet = true }
+                        Button(L10n.t("Загрузки", "Downloads"), systemImage: "arrow.down.circle") { store.showDownloadsSheet = true }
+                    }
                 }
             }
 
-            // CENTER: Floating Address & Tor Capsule (Swipe L/R tabs, Up overview, Down tab search!)
+            // CENTER: Floating Address & Tor Capsule (Mini-capsule on scroll, Swipe L/R tabs, Up overview, Down search)
             ZStack(alignment: .bottom) {
                 LiquidGlassBackground(shape: Capsule(), tintOpacity: settings.glassOpacity, interactive: true)
                     .overlay(
                         Capsule()
                             .strokeBorder(auraRimColor, lineWidth: tor.phase.isConnected || tor.phase.isConnecting ? 1.15 : 0.65)
-                            .animation(.easeInOut(duration: 0.45), value: tor.phase.isConnected)
+                            .animation(Motion.smooth(reduced: settings.reducedMotionOverride), value: tor.phase.isConnected)
+                            .animation(Motion.smooth(reduced: settings.reducedMotionOverride), value: isPrivateScope)
                     )
                     .shadow(
                         color: tor.phase.isConnected ? ThemePalette.online.opacity(0.20) : Color.clear,
@@ -192,50 +198,71 @@ struct BottomLiquidBar: View {
                         y: 2
                     )
 
-                if !isOnHomePage && settings.showLoadingBarOnCapsule && store.isLoading && store.loadProgress > 0.02 && store.loadProgress < 0.99 {
+                if !isOnHomePage && settings.showLoadingBarOnCapsule {
+                    let showProgress = store.isLoading || (store.loadProgress > 0.02 && store.loadProgress < 1.0)
                     GeometryReader { geo in
+                        let clamped = max(0.03, min(1.0, store.loadProgress))
                         Capsule()
                             .fill(wpTheme.activeAccent.opacity(0.92))
-                            .frame(width: max(8, geo.size.width * store.loadProgress), height: 2.2)
+                            .frame(width: max(8, geo.size.width * clamped), height: 2.2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(height: 2.2)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, collapsed ? 16 : 20)
                     .padding(.bottom, 1.5)
+                    .opacity(showProgress ? 1 : 0)
+                    .animation(Motion.progress(reduced: settings.reducedMotionOverride), value: store.loadProgress)
+                    .animation(Motion.smooth(reduced: settings.reducedMotionOverride), value: showProgress)
                     .allowsHitTesting(false)
                 }
 
-                HStack(spacing: 4) {
-                    Button {
-                        Haptics.light()
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                            store.showShieldMenu.toggle()
+                HStack(spacing: collapsed ? 0 : 4) {
+                    if !collapsed {
+                        Button {
+                            Haptics.light()
+                            withAnimation(Motion.popover(reduced: settings.reducedMotionOverride)) {
+                                store.showShieldMenu.toggle()
+                            }
+                        } label: {
+                            OnionShieldGlyph(statusColor: statusDotColor, size: 21, isLight: isLight, pulsing: tor.phase.isConnecting)
+                                .symbolEffect(.bounce, value: store.shieldPulseSeq)
+                                .frame(width: 38, height: metrics.bottomBarCapsuleHeight - 4)
+                                .contentShape(Rectangle())
                         }
-                    } label: {
-                        OnionShieldGlyph(statusColor: statusDotColor, size: collapsed ? 18 : 21, isLight: isLight, pulsing: tor.phase.isConnecting)
-                            .symbolEffect(.bounce, value: store.shieldPulseSeq)
-                            .frame(width: 38, height: 42)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(LiquidPressStyle())
-                    .contextMenu {
-                        Button(tor.phase.isConnected ? L10n.t("Выключить Tor", "Disconnect Tor") : L10n.t("Включить Tor", "Connect Tor"),
-                               systemImage: "power") {
-                            tor.toggleConnection()
+                        .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
+                        .transition(.scale(scale: 0.75).combined(with: .opacity))
+                        .contextMenu {
+                            Button(tor.phase.isConnected ? L10n.t("Выключить Tor", "Disconnect Tor") : L10n.t("Включить Tor", "Connect Tor"),
+                                   systemImage: "power") {
+                                tor.toggleConnection()
+                            }
+                            Button(L10n.t("Управление Tor", "Tor Control"), systemImage: "slider.horizontal.3") { onOpenTorSheet() }
+                            Button(L10n.t("Мосты и пинг", "Bridges & Ping"), systemImage: "antenna.radiowaves.left.and.right") { store.showBridgesSheet = true }
                         }
-                        Button(L10n.t("Управление Tor", "Tor Control"), systemImage: "slider.horizontal.3") { onOpenTorSheet() }
-                        Button(L10n.t("Мосты и пинг", "Bridges & Ping"), systemImage: "antenna.radiowaves.left.and.right") { store.showBridgesSheet = true }
                     }
 
                     Button {
+                        if collapsed {
+                            Haptics.soft()
+                            withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
+                                store.isBarCollapsed = false
+                            }
+                            return
+                        }
                         Haptics.selection()
                         store.showShieldMenu = false
                         store.addressInput = store.activeTab?.urlString ?? ""
-                        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: settings.reducedMotionOverride ? 0.12 : 0.28)) {
+                        withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
                             store.isEditingAddress = true
                         }
                     } label: {
                         HStack(spacing: 5) {
+                            if collapsed { Spacer(minLength: 0) }
+                            if isPrivateScope && !isOnHomePage {
+                                Image(systemName: "eyeglasses")
+                                    .font(.system(size: collapsed ? 10.5 : 11.5, weight: .semibold))
+                                    .foregroundStyle(Color(hex: "818CF8"))
+                            }
                             if !isOnHomePage, let scheme = store.activeTab?.url?.scheme?.lowercased(), scheme == "http" || scheme == "https" {
                                 let isOnion = store.activeTab?.url?.host?.lowercased().hasSuffix(".onion") == true
                                 if isOnion {
@@ -253,16 +280,17 @@ struct BottomLiquidBar: View {
                                 }
                             }
                             Text(displayAddressText)
-                                .font(ThemePalette.uiFont(collapsed ? 13.5 : (metrics.isCompact ? 15 : 16), weight: isOnHomePage ? .regular : .medium))
+                                .font(ThemePalette.uiFont(collapsed ? 13 : (metrics.isCompact ? 15 : 16), weight: isOnHomePage ? .regular : .medium))
                                 .foregroundStyle(isOnHomePage ? ThemePalette.secondaryText(highContrast: settings.highContrastText) : iconTint)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             Spacer(minLength: 0)
                         }
+                        .padding(.horizontal, collapsed ? 14 : 0)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride, pressedScale: 0.985))
                     .contextMenu {
                         Button(L10n.t("Вставить и перейти", "Paste & Go"), systemImage: "doc.on.clipboard") {
                             let raw = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -294,111 +322,159 @@ struct BottomLiquidBar: View {
                         }
                     }
 
-                    if isOnHomePage {
-                        Button {
-                            Haptics.light()
-                            onVoiceTap()
-                        } label: {
-                            Image(systemName: "mic")
-                                .font(.system(size: metrics.isCompact ? 16 : 17.5, weight: .medium))
-                                .foregroundStyle(iconTint.opacity(0.86))
-                                .frame(width: 40, height: 42)
-                                .contentShape(Rectangle())
+                    if !collapsed {
+                        Group {
+                            if isOnHomePage {
+                                Button {
+                                    Haptics.light()
+                                    onVoiceTap()
+                                } label: {
+                                    Image(systemName: "mic")
+                                        .font(.system(size: metrics.isCompact ? 16 : 17.5, weight: .medium))
+                                        .foregroundStyle(iconTint.opacity(0.86))
+                                        .frame(width: 40, height: metrics.bottomBarCapsuleHeight - 4)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
+                            } else if store.isLoading {
+                                Button {
+                                    Haptics.light()
+                                    store.stopCommand?()
+                                    store.isLoading = false
+                                    store.loadProgress = 0
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(iconTint.opacity(0.85))
+                                        .frame(width: 40, height: metrics.bottomBarCapsuleHeight - 4)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
+                            } else {
+                                Button {
+                                    Haptics.light()
+                                    store.showShieldMenu = false
+                                    store.reloadCommand?()
+                                } label: {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(iconTint.opacity(0.82))
+                                        .frame(width: 38, height: metrics.bottomBarCapsuleHeight - 4)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
+                            }
                         }
-                        .buttonStyle(LiquidPressStyle())
-                    } else if store.isLoading {
-                        Button {
-                            Haptics.light()
-                            store.stopCommand?()
-                            store.isLoading = false
-                            store.loadProgress = 0
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(iconTint.opacity(0.85))
-                                .frame(width: 40, height: 42)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(LiquidPressStyle())
-                    } else {
-                        Button {
-                            Haptics.light()
-                            store.showShieldMenu = false
-                            store.reloadCommand?()
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(iconTint.opacity(0.82))
-                                .frame(width: 38, height: 42)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(LiquidPressStyle())
+                        .transition(.scale(scale: 0.75).combined(with: .opacity))
                     }
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, collapsed ? 2 : 6)
             }
-            .frame(height: collapsed ? 38 : metrics.bottomBarCapsuleHeight)
-            .offset(x: capsuleDragX * 0.25, y: capsuleDragY * 0.16)
+            .frame(height: collapsed ? 36 : metrics.bottomBarCapsuleHeight)
+            .scaleEffect(dragScale)
+            .offset(x: capsuleDragX * 0.32, y: capsuleDragY * 0.20)
             .simultaneousGesture(
-                DragGesture(minimumDistance: 32)
+                DragGesture(minimumDistance: 16)
                     .onChanged { v in
-                        guard settings.swipeBarSwitchesTabs else { return }
-                        if abs(v.translation.width) > 12 || abs(v.translation.height) > 12 {
-                            capsuleDragX = v.translation.width; capsuleDragY = v.translation.height
+                        let dx = v.translation.width
+                        let dy = v.translation.height
+                        let isVertical = abs(dy) > abs(dx)
+                        if isVertical {
+                            capsuleDragY = max(-72, min(54, dy))
+                            capsuleDragX = 0
+                            let hit = dy < -46 || dy > 44
+                            if hit && !crossedSwipeThreshold {
+                                crossedSwipeThreshold = true
+                                Haptics.soft()
+                            } else if !hit && crossedSwipeThreshold {
+                                crossedSwipeThreshold = false
+                            }
+                        } else if settings.swipeBarSwitchesTabs {
+                            capsuleDragX = max(-96, min(96, dx))
+                            capsuleDragY = 0
+                            let hit = abs(dx) > 52
+                            if hit && !crossedSwipeThreshold {
+                                crossedSwipeThreshold = true
+                                Haptics.soft()
+                            } else if !hit && crossedSwipeThreshold {
+                                crossedSwipeThreshold = false
+                            }
                         }
                     }
                     .onEnded { v in
                         let dx = v.translation.width, dy = v.translation.height
-                        withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) { capsuleDragX = 0; capsuleDragY = 0 }
-                        if dy < -56 && abs(dy) > abs(dx) {
-                            Haptics.medium(); store.showTabsOverview = true
-                        } else if dy > 52 && abs(dy) > abs(dx) {
-                            Haptics.light(); store.showTabSearch = true
-                        } else if settings.swipeBarSwitchesTabs && abs(dx) > 64 && abs(dx) > abs(dy) {
-                            store.switchTabByOffset(dx < 0 ? 1 : -1)
+                        let pdx = v.predictedEndTranslation.width, pdy = v.predictedEndTranslation.height
+                        crossedSwipeThreshold = false
+                        withAnimation(Motion.interactive(reduced: settings.reducedMotionOverride)) {
+                            capsuleDragX = 0
+                            capsuleDragY = 0
+                        }
+                        if (dy < -46 || pdy < -95) && abs(dy) >= abs(dx) {
+                            Haptics.medium()
+                            withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
+                                store.showTabsOverview = true
+                            }
+                        } else if (dy > 44 || pdy > 90) && abs(dy) >= abs(dx) {
+                            Haptics.light()
+                            store.showTabSearch = true
+                        } else if settings.swipeBarSwitchesTabs && (abs(dx) > 52 || abs(pdx) > 110) && abs(dx) > abs(dy) {
+                            let goNext = (abs(pdx) > abs(dx) ? pdx : dx) < 0
+                            Haptics.selection()
+                            withAnimation(Motion.interactive(reduced: settings.reducedMotionOverride)) {
+                                store.switchTabByOffset(goNext ? 1 : -1)
+                            }
                         }
                     }
             )
 
-            // RIGHT: Tabs Button (shows count only for real open webpage tabs)
-            let realTabCount = store.tabs(for: store.activeScope == .vault ? .regular : store.activeScope).filter { $0.url != nil }.count
-            Button {
-                Haptics.medium(); store.showTabsOverview = true
-            } label: {
-                ZStack {
-                    LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: true)
-                    Image(systemName: "square.on.square")
-                        .font(.system(size: collapsed ? 16 : (metrics.isCompact ? 17 : 18.5), weight: .medium))
-                        .foregroundStyle(iconTint.opacity(0.94))
-                    if realTabCount > 0 {
-                        Text(realTabCount > 99 ? "99+" : "\(realTabCount)")
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(isLight ? .white : .black)
-                            .contentTransition(.numericText())
-                            .padding(.horizontal, 4.5)
-                            .padding(.vertical, 1.5)
-                            .background(Capsule().fill(iconTint))
-                            .offset(x: collapsed ? 11 : 13, y: collapsed ? -10 : -12)
-                            .animation(.spring(response: 0.30, dampingFraction: 0.78), value: realTabCount)
+            // RIGHT: Tabs Button (smoothly collapses out into mini-capsule mode)
+            if !collapsed {
+                let realTabCount = store.tabs(for: store.activeScope == .vault ? .regular : store.activeScope).filter { $0.url != nil }.count
+                Button {
+                    Haptics.medium()
+                    withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
+                        store.showTabsOverview = true
                     }
+                } label: {
+                    ZStack {
+                        LiquidGlassBackground(shape: Circle(), tintOpacity: settings.glassOpacity, interactive: true)
+                        Image(systemName: "square.on.square")
+                            .font(.system(size: metrics.isCompact ? 17 : 18.5, weight: .medium))
+                            .foregroundStyle(iconTint.opacity(0.94))
+                        if realTabCount > 0 {
+                            Text(realTabCount > 99 ? "99+" : "\(realTabCount)")
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(isLight ? .white : .black)
+                                .contentTransition(.numericText())
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(isPrivateScope ? Color(hex: "818CF8") : iconTint))
+                                .offset(x: 13, y: -12)
+                                .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: realTabCount)
+                        }
+                    }
+                    .frame(width: metrics.bottomBarButtonSize, height: metrics.bottomBarButtonSize)
                 }
-                .frame(width: collapsed ? 38 : metrics.bottomBarButtonSize, height: collapsed ? 38 : metrics.bottomBarButtonSize)
-            }
-            .buttonStyle(LiquidPressStyle())
-            .contextMenu {
-                Button(L10n.t("Новая вкладка", "New Tab"), systemImage: "plus") { store.newTab(scope: .regular) }
-                Button(L10n.t("Поиск вкладок", "Search Tabs"), systemImage: "magnifyingglass") { store.showTabSearch = true }
-                Button(L10n.t("Частный доступ", "Private"), systemImage: "eyeglasses") { store.newTab(scope: .incognito) }
+                .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
+                .transition(.scale(scale: 0.72).combined(with: .opacity))
+                .contextMenu {
+                    Button(L10n.t("Новая вкладка", "New Tab"), systemImage: "plus") { store.newTab(scope: .regular) }
+                    Button(L10n.t("Поиск вкладок", "Search Tabs"), systemImage: "magnifyingglass") { store.showTabSearch = true }
+                    Button(L10n.t("Частный доступ", "Private"), systemImage: "eyeglasses") { store.newTab(scope: .incognito) }
+                }
             }
         }
     }
 }
 
 struct LiquidPressStyle: ButtonStyle {
+    var reduced: Bool = false
+    var pressedScale: CGFloat = 0.94
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+            .scaleEffect(configuration.isPressed ? pressedScale : 1.0)
             .opacity(configuration.isPressed ? 0.86 : 1.0)
-            .animation(.spring(response: 0.24, dampingFraction: 0.82), value: configuration.isPressed)
+            .animation(Motion.press(reduced: reduced), value: configuration.isPressed)
     }
 }

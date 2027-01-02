@@ -116,6 +116,15 @@ struct VaultSavedSite: Identifiable, Codable, Equatable {
         self.tags = tags
     }
 
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+        urlString = (try? c.decode(String.self, forKey: .urlString)) ?? ""
+        title = (try? c.decode(String.self, forKey: .title)) ?? urlString
+        createdAt = (try? c.decode(Date.self, forKey: .createdAt)) ?? Date()
+        tags = (try? c.decode([String].self, forKey: .tags)) ?? []
+    }
+
     var url: URL? { URL(string: urlString) }
 
     var hostDisplay: String {
@@ -143,6 +152,7 @@ final class VaultMediaStore: ObservableObject {
     @Published private(set) var savedSites: [VaultSavedSite] = []
     @Published private(set) var availableTags: [String] = []
     @Published var isImporting: Bool = false
+    @Published var lastSaveError: String?
 
     private let indexKey = "DarkOnion.VaultMedia.Index.v1"
     private let sitesKey = "AuraWeb.VaultSites.v1"
@@ -222,14 +232,41 @@ final class VaultMediaStore: ObservableObject {
         availableTags = loadedTags
     }
 
-    private func save() {
-        guard !indexLoadFailed else { return }
-        SecureCryptoBox.saveEncrypted(items, forKey: indexKey)
+    @discardableResult
+    private func save() -> Bool {
+        if indexLoadFailed {
+            if let decoded = SecureCryptoBox.loadEncrypted([VaultMediaItem].self, forKey: indexKey) {
+                let fm = FileManager.default
+                items = decoded.filter { fm.fileExists(atPath: fileURL(for: $0).path) } + items
+                indexLoadFailed = false
+            } else {
+                lastSaveError = L10n.t("Ошибка ключа хранилища (индекс заблокирован)", "Vault key error (index locked)")
+                return false
+            }
+        }
+        let ok = SecureCryptoBox.saveEncrypted(items, forKey: indexKey)
+        lastSaveError = ok ? nil : L10n.t("Не удалось зашифровать хранилище", "Could not encrypt vault")
+        return ok
     }
 
-    private func saveSites() {
-        guard !sitesLoadFailed else { return }
-        SecureCryptoBox.saveEncrypted(savedSites, forKey: sitesKey)
+    @discardableResult
+    private func saveSites() -> Bool {
+        if sitesLoadFailed {
+            if let decoded = SecureCryptoBox.loadEncrypted([VaultSavedSite].self, forKey: sitesKey) {
+                var merged = decoded
+                for local in savedSites where !merged.contains(where: { $0.id == local.id }) {
+                    merged.insert(local, at: 0)
+                }
+                savedSites = merged
+                sitesLoadFailed = false
+            } else {
+                lastSaveError = L10n.t("Ошибка ключа хранилища сайтов", "Vault sites key error")
+                return false
+            }
+        }
+        let ok = SecureCryptoBox.saveEncrypted(savedSites, forKey: sitesKey)
+        lastSaveError = ok ? nil : L10n.t("Не удалось сохранить сайт в хранилище", "Could not encrypt saved site")
+        return ok
     }
 
     private func saveTags() {
@@ -316,17 +353,22 @@ final class VaultMediaStore: ObservableObject {
             }
             return (trimmedRaw.lowercased().contains(".onion") ? "http://" : "https://") + trimmedRaw
         }()
-        guard let parsed = URL(string: normalizedURLString),
+        let parsedCandidate = URL(string: normalizedURLString)
+            ?? normalizedURLString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:))
+        guard let parsed = parsedCandidate,
               let scheme = parsed.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
               let host = parsed.host, !host.isEmpty else {
+            lastSaveError = L10n.t("Некорректная ссылка", "Invalid URL")
             return nil
         }
         let cleanKey = BrowserStore.normalizedPageKey(parsed)
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayTitle = cleanTitle.isEmpty ? host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression) : cleanTitle
 
+        lastSaveError = nil
         if let existingIdx = savedSites.firstIndex(where: { BrowserStore.normalizedPageKey($0.url) == cleanKey }) {
+            let previous = savedSites
             savedSites[existingIdx].title = displayTitle
             savedSites[existingIdx].urlString = parsed.absoluteString
             for t in tags where !savedSites[existingIdx].tags.contains(t) {
@@ -334,14 +376,22 @@ final class VaultMediaStore: ObservableObject {
             }
             let updated = savedSites.remove(at: existingIdx)
             savedSites.insert(updated, at: 0)
-            saveSites()
+            guard saveSites() else {
+                savedSites = previous
+                Haptics.error()
+                return nil
+            }
             Haptics.selection()
             return (updated, false)
         }
 
         let newSite = VaultSavedSite(title: displayTitle, urlString: parsed.absoluteString, tags: tags)
         savedSites.insert(newSite, at: 0)
-        saveSites()
+        guard saveSites() else {
+            savedSites.removeAll { $0.id == newSite.id }
+            Haptics.error()
+            return nil
+        }
         Haptics.success()
         return (newSite, true)
     }
@@ -522,6 +572,10 @@ final class VaultMediaStore: ObservableObject {
         items.removeAll()
         savedSites.removeAll()
         Self.thumbCache.removeAllObjects()
+        indexLoadFailed = false
+        sitesLoadFailed = false
+        UserDefaults.standard.removeObject(forKey: indexKey + ".enc")
+        UserDefaults.standard.removeObject(forKey: sitesKey + ".enc")
         save()
         saveSites()
     }
@@ -641,31 +695,40 @@ struct VaultMediaStorageView: View {
             if settings.vaultFaceIDEnabled && !isLocallyUnlocked {
                 lockGateView
             } else {
-                SecureScreenshotProtectedView(enabled: settings.blockPrivateScreenshots) {
-                    storageContentView
-                }
+                storageContentView
             }
         }
         .background(bg.ignoresSafeArea())
         .navigationTitle(L10n.t("Приватная папка", "Private Folder"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            // One-time migration of any legacy invisible .vault tabs into Private Folder -> Sites
-            let migrationKey = "AuraWeb.MigratedVaultTabsToSites.v1"
-            if !UserDefaults.standard.bool(forKey: migrationKey) {
-                let legacy = BrowserStore.shared.tabs.filter { $0.scope == .vault && $0.url != nil }
-                for tab in legacy {
-                    if let u = tab.url {
-                        mediaStore.saveWebsite(title: tab.title, urlString: u.absoluteString)
-                    }
-                }
-                UserDefaults.standard.set(true, forKey: migrationKey)
+            if mediaStore.photoCount == 0 && mediaStore.videoCount == 0 && mediaStore.siteCount > 0 {
+                selectedCategory = .site
             }
             if !settings.vaultFaceIDEnabled {
                 isLocallyUnlocked = true
             } else if !isLocallyUnlocked {
                 let ok = await vaultAuth.authenticateLocalStorage()
                 isLocallyUnlocked = ok
+            }
+            guard isLocallyUnlocked else { return }
+            let migrationKey = "AuraWeb.MigratedVaultTabsToSites.v1"
+            if !UserDefaults.standard.bool(forKey: migrationKey) {
+                let legacy = BrowserStore.shared.tabs.filter { $0.scope == .vault && $0.url != nil }
+                var allOK = true
+                for tab in legacy {
+                    if let u = tab.url {
+                        if mediaStore.saveWebsite(title: tab.title, urlString: u.absoluteString) == nil {
+                            allOK = false
+                        }
+                    }
+                }
+                if allOK {
+                    UserDefaults.standard.set(true, forKey: migrationKey)
+                }
+            }
+            if mediaStore.photoCount == 0 && mediaStore.videoCount == 0 && mediaStore.siteCount > 0 {
+                selectedCategory = .site
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .darkOnionLockLocalStorage)) { _ in
@@ -754,6 +817,13 @@ struct VaultMediaStorageView: View {
             Text(L10n.t("Откройте с помощью \(vaultAuth.biometryLabel).", "Unlock using \(vaultAuth.biometryLabel)."))
                 .font(ThemePalette.uiFont(13.5))
                 .foregroundStyle(secondary)
+            if let err = vaultAuth.lastError, !err.isEmpty {
+                Text(err)
+                    .font(ThemePalette.uiFont(12.5))
+                    .foregroundStyle(ThemePalette.warning)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+            }
             Button {
                 Task {
                     let ok = await vaultAuth.authenticateLocalStorage()

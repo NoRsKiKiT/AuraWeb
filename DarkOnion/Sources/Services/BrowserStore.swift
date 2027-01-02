@@ -118,8 +118,8 @@ final class BrowserStore: ObservableObject {
     @Published var activeLiveTranslateHosts: Set<String> = []
     private var pendingScrollProgress: [UUID: Double] = [:]
     private var tabsPendingScrollRestore: [UUID: String] = [:]
-    var fillLoginCommand: ((String, String) -> Void)?
-    var fillGeneratedPasswordCommand: ((String) -> Void)?
+    var fillLoginCommand: ((String, String, String?, @escaping (Bool) -> Void) -> Void)?
+    var fillGeneratedPasswordCommand: ((String, String?, @escaping (Bool) -> Void) -> Void)?
     var scrollToEdgeCommand: ((Bool) -> Void)?
 
     // Isolated persistent datastore ID for Vault (`porno`) so comics keep login/chapter while isolated from regular tabs
@@ -583,7 +583,7 @@ final class BrowserStore: ObservableObject {
         }
         if host.hasPrefix("www.") { host.removeFirst(4) }
         var path = url.path
-        while path.count > 1 && path.hasSuffix("/") {
+        while path.hasSuffix("/") {
             path.removeLast()
         }
         let query = url.query.map { "?\($0)" } ?? ""
@@ -776,14 +776,25 @@ final class BrowserStore: ObservableObject {
     }
 
     func sendActiveTabToVault(collectionID: UUID? = nil, mediaType: VaultMediaType = .auto) {
-        guard let current = activeTab, let url = current.url else { return }
+        guard let current = activeTab, let url = current.url else {
+            Haptics.error()
+            showToast(L10n.t("Нет активного сайта для сохранения", "No active site to save"), symbol: "exclamationmark.triangle.fill", style: .warning)
+            return
+        }
         if let res = VaultMediaStore.shared.saveWebsite(title: current.title, urlString: url.absoluteString) {
             showToast(
                 res.created
-                    ? L10n.t("Добавлено в Приватную папку → Сайты", "Saved to Private Folder → Sites")
-                    : L10n.t("Обновлено в Приватной папке → Сайты", "Updated in Private Folder → Sites"),
+                    ? L10n.t("Добавлено в приватную папку", "Added to Private Folder")
+                    : L10n.t("Обновлено в приватной папке", "Updated in Private Folder"),
                 symbol: "lock.fill",
                 style: .success
+            )
+        } else {
+            Haptics.error()
+            showToast(
+                VaultMediaStore.shared.lastSaveError ?? L10n.t("Не удалось сохранить в приватную папку", "Could not save to Private Folder"),
+                symbol: "exclamationmark.triangle.fill",
+                style: .warning
             )
         }
     }
@@ -794,10 +805,17 @@ final class BrowserStore: ObservableObject {
         if let res = VaultMediaStore.shared.saveWebsite(title: label, urlString: url.absoluteString) {
             showToast(
                 res.created
-                    ? L10n.t("Добавлено в Приватную папку → Сайты", "Saved to Private Folder → Sites")
-                    : L10n.t("Уже в Приватной папке → Сайты", "Already in Private Folder → Sites"),
+                    ? L10n.t("Добавлено в приватную папку", "Added to Private Folder")
+                    : L10n.t("Уже в приватной папке", "Already in Private Folder"),
                 symbol: "lock.shield.fill",
                 style: .success
+            )
+        } else {
+            Haptics.error()
+            showToast(
+                VaultMediaStore.shared.lastSaveError ?? L10n.t("Не удалось сохранить в приватную папку", "Could not save to Private Folder"),
+                symbol: "exclamationmark.triangle.fill",
+                style: .warning
             )
         }
     }
@@ -983,7 +1001,7 @@ final class BrowserStore: ObservableObject {
         toastTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_300_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(Motion.snappy()) {
+            withAnimation(Motion.snappy(reduced: AppSettings.shared.reducedMotionOverride)) {
                 self?.toast = nil
             }
         }

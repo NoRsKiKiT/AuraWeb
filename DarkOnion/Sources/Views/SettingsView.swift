@@ -838,7 +838,7 @@ private struct DiagnosticsView: View {
                         "\(settings.adBlockMode == .off ? "OFF" : settings.adBlockMode.title) • \(rulesCount) • +\(totalBlocked)")
                 diagRow("lock.fill", [Color(hex: "EC4899"), Color(hex: "F43F5E")],
                         L10n.t("Хранилище", "Encrypted Vault"),
-                        "AES-256 • \(vaultCount)")
+                        "AES-256 • \(vaultCount) • \(VaultMediaStore.shared.siteCount) \(L10n.t("сайт.", "sites"))")
             }
 
             // Compact Build & Engine Specs
@@ -1322,6 +1322,10 @@ private struct OfflineTranslationPackRow: View {
     let accent: Color
     @ObservedObject private var appleTranslation = AppleTranslationBridge.shared
 
+    private var currentStatus: AppleTranslationBridge.PackAvailability {
+        appleTranslation.packStatusByTarget[targetLangCode] ?? (appleTranslation.isPackInstalledForCurrentTarget ? .installed : .supported)
+    }
+
     var body: some View {
         Button {
             Haptics.light()
@@ -1334,16 +1338,25 @@ private struct OfflineTranslationPackRow: View {
                 if appleTranslation.isCheckingPack {
                     ProgressView().controlSize(.small)
                 } else {
-                    Text(appleTranslation.isPackInstalledForCurrentTarget
-                         ? L10n.t("Установлен", "Installed")
-                         : L10n.t("Скачать", "Download"))
-                        .font(ThemePalette.uiFont(13.5, weight: .medium))
-                        .foregroundStyle(appleTranslation.isPackInstalledForCurrentTarget ? Color(hex: "34C759") : accent)
+                    switch currentStatus {
+                    case .installed:
+                        Text(L10n.t("Установлен", "Installed"))
+                            .font(ThemePalette.uiFont(13.5, weight: .medium))
+                            .foregroundStyle(Color(hex: "34C759"))
+                    case .unsupported, .unavailable:
+                        Text(L10n.t("Недоступен", "Unavailable"))
+                            .font(ThemePalette.uiFont(13.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    case .supported:
+                        Text(L10n.t("Скачать", "Download"))
+                            .font(ThemePalette.uiFont(13.5, weight: .medium))
+                            .foregroundStyle(accent)
+                    }
                 }
             }
         }
         .listRowBackground(rowBg)
-        .task {
+        .task(id: targetLangCode) {
             await appleTranslation.refreshPackStatus(source: "en", target: targetLangCode)
         }
     }

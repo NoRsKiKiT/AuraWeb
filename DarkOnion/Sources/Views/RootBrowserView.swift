@@ -31,17 +31,15 @@ struct RootBrowserView: View {
                     if tor.shouldBlockClearnetRequests || (tab.isOnion && !tor.hasLiveProxy) {
                         torWaitingInterstitial(url: url)
                     } else {
-                        SecureScreenshotProtectedView(enabled: settings.blockPrivateScreenshots && (tab.scope == .incognito || tab.scope == .vault || tor.torSessionWanted || tor.phase.isConnected)) {
-                            WebViewContainer(
-                                tab: tab,
-                                url: url,
-                                proxyGeneration: tor.proxyGeneration,
-                                store: store,
-                                tor: tor,
-                                settings: settings
-                            )
-                            .id("\(tab.id.uuidString)-\(tor.socksPort)-\(tor.circuitResetEpoch)")
-                        }
+                        WebViewContainer(
+                            tab: tab,
+                            url: url,
+                            proxyGeneration: tor.proxyGeneration,
+                            store: store,
+                            tor: tor,
+                            settings: settings
+                        )
+                        .id("\(tab.id.uuidString)-\(tor.socksPort)-\(tor.circuitResetEpoch)")
                         .ignoresSafeArea(edges: .bottom)
                         .overlay {
                             if settings.comicBrightnessDimmer > 0.01 {
@@ -123,7 +121,7 @@ struct RootBrowserView: View {
                         }
                     }
                     .padding(.trailing, max(12, metrics.horizontalPadding - 2))
-                    .padding(.bottom, (store.isBarCollapsed ? 58 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 16)
+                    .padding(.bottom, (store.isBarCollapsed ? 38 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 14)
                     .transition(.scale(scale: 0.85, anchor: .trailing).combined(with: .opacity))
                     .zIndex(14)
                 }
@@ -191,7 +189,25 @@ struct RootBrowserView: View {
                 }
 
                 if showVoiceSheet {
-                    voiceListeningOverlay.zIndex(25)
+                    voiceListeningOverlay
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                        .zIndex(25)
+                }
+
+                if store.showTabsOverview {
+                    TabsOverviewView(
+                        store: store,
+                        settings: settings,
+                        vaultAuth: vaultAuth,
+                        onDismiss: { store.showTabsOverview = false }
+                    )
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .background(WallpaperBackdrop(settings: settings))
+                    .transition(.asymmetric(
+                        insertion: .scale(scale: 0.91).combined(with: .opacity),
+                        removal: .scale(scale: 0.93).combined(with: .opacity)
+                    ))
+                    .zIndex(40)
                 }
 
                 } // end else (hasCompletedOnboarding)
@@ -232,7 +248,7 @@ struct RootBrowserView: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
-        .fullScreenCover(isPresented: $store.showTabsOverview) { TabsOverviewView(store: store, settings: settings, vaultAuth: vaultAuth) }
+        // TabsOverviewView is mounted as a GPU zoom/scale overlay inside the root ZStack above.
         .sheet(isPresented: $store.showTabSearch) { TabSearchOverlay(store: store, settings: settings, vaultAuth: vaultAuth) }
         .sheet(isPresented: $store.showSettings) { SettingsView(settings: settings, tor: tor, bridgeStore: bridgeStore, browser: store) }
         .sheet(isPresented: $store.showPrivacySheet) {
@@ -532,10 +548,24 @@ struct RootBrowserView: View {
                     guard unlocked else { return }
                     let matches = passwordManager.matchingCredentials(for: host)
                     if let first = matches.first, matches.count == 1 {
-                        store.fillLoginCommand?(first.username, first.password)
-                        store.passwordFieldFocused = false
-                        if !wasUnlocked { passwordManager.lock() }
-                        store.showToast(L10n.t("Пароль подставлен", "Password filled"), symbol: "key.fill", style: .success)
+                        if let fillCmd = store.fillLoginCommand {
+                            fillCmd(first.username, first.password, host) { ok in
+                                if !wasUnlocked { passwordManager.lock() }
+                                if ok {
+                                    withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
+                                        store.passwordFieldFocused = false
+                                    }
+                                    Haptics.success()
+                                    store.showToast(L10n.t("Данные подставлены", "Credentials filled"), symbol: "key.fill", style: .success)
+                                } else {
+                                    Haptics.warning()
+                                    store.showToast(L10n.t("Не удалось заполнить поле (проверьте HTTPS/домен)", "Could not fill field (check HTTPS/domain)"), symbol: "exclamationmark.triangle.fill", style: .warning)
+                                }
+                            }
+                        } else {
+                            if !wasUnlocked { passwordManager.lock() }
+                            store.showToast(L10n.t("Поле ввода недоступно", "Input field unavailable"), symbol: "exclamationmark.triangle.fill", style: .warning)
+                        }
                     } else {
                         store.showPasswordManager = true
                     }
@@ -559,16 +589,31 @@ struct RootBrowserView: View {
             .buttonStyle(LiquidPressStyle())
 
             Button {
+                let host = store.activeTab?.url?.host
                 let pwd = PasswordManagerService.generateStrongPassword(length: 20, includeSymbols: true)
-                store.fillGeneratedPasswordCommand?(pwd)
-                ClipboardGuard.copySensitive(pwd, expiresIn: 30)
-                store.passwordFieldFocused = false
-                Haptics.success()
-                store.showToast(
-                    L10n.t("Сложный пароль создан и скопирован (30с)", "Strong password filled & copied (30s)"),
-                    symbol: "lock.rotation",
-                    style: .success
-                )
+                if let genCmd = store.fillGeneratedPasswordCommand {
+                    genCmd(pwd, host) { ok in
+                        if ok {
+                            ClipboardGuard.copySensitive(pwd, expiresIn: 30)
+                            withAnimation(Motion.snappy(reduced: settings.reducedMotionOverride)) {
+                                store.passwordFieldFocused = false
+                            }
+                            Haptics.success()
+                            store.showToast(
+                                L10n.t("Сложный пароль создан и скопирован (30с)", "Strong password filled & copied (30s)"),
+                                symbol: "lock.rotation",
+                                style: .success
+                            )
+                        } else {
+                            Haptics.warning()
+                            store.showToast(
+                                L10n.t("Выберите поле пароля на HTTPS-сайте", "Focus a password field on an HTTPS site"),
+                                symbol: "exclamationmark.triangle.fill",
+                                style: .warning
+                            )
+                        }
+                    }
+                }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "wand.and.stars")
@@ -1026,7 +1071,7 @@ struct RootBrowserView: View {
                         .fill(active ? wpTheme.activeAccent : (isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.10)))
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
     }
 
     private func selectTorModeFromShield(_ mode: TorMode) {
@@ -1081,11 +1126,11 @@ struct RootBrowserView: View {
             .padding(.vertical, 8.5)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride, pressedScale: 0.975))
     }
 
     private func closeShieldMenu() {
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+        withAnimation(Motion.popover(reduced: settings.reducedMotionOverride)) {
             store.showShieldMenu = false
         }
     }

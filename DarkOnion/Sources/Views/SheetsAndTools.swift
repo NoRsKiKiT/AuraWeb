@@ -11,7 +11,7 @@ struct AddressEditorOverlay: View {
 
     private func dismissOverlay() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: settings.reducedMotionOverride ? 0.12 : 0.25)) {
+        withAnimation(Motion.spring(reduced: settings.reducedMotionOverride)) {
             store.isEditingAddress = false
         }
     }
