@@ -322,6 +322,9 @@ final class AppleTranslationBridge: ObservableObject {
     }
 
     func dismissPendingPackDownload() {
+        if let prompt = pendingPackDownloadPrompt {
+            autoPromptedPairs.remove("\(prompt.source)->\(prompt.target)")
+        }
         pendingPackDownloadPrompt = nil
     }
 
@@ -358,7 +361,8 @@ final class AppleTranslationBridge: ObservableObject {
                     case .translated:
                         self.invalidateNegativeCache()
                         await self.refreshPackStatus(source: srcLang.minimalIdentifier, target: tgtLang.minimalIdentifier)
-                        let tgtCode = AppSettings.shared.translationTarget.rawValue
+                        let activeLang = BrowserStore.shared.activeTranslatedLanguage
+                        let tgtCode = activeLang.isEmpty ? AppSettings.shared.translationTarget.rawValue : activeLang
                         if BrowserStore.shared.activeTab?.url != nil {
                             BrowserStore.shared.showToast(
                                 L10n.t("Пакет установлен — перевожу страницу", "Pack installed — translating page"),

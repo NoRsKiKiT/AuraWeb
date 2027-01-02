@@ -60,7 +60,10 @@ struct RootBrowserView: View {
                         let currentURL = currentTab?.url
                         let isBlockedByTor = (currentURL != nil) && (tor.shouldBlockClearnetRequests || (currentTab?.isOnion == true && !tor.hasLiveProxy))
                         let showWebView = (currentURL != nil) && !isBlockedByTor
-                        let barInset = metrics.bottomBarCapsuleHeight + metrics.bottomBarPaddingBottom + 16
+                        let barCollapsed = settings.autoHideBarOnScroll && store.isBarCollapsed && (currentURL != nil)
+                        let barInset: CGFloat = barCollapsed
+                            ? (36 + max(4, metrics.bottomBarPaddingBottom - 10) + 10)
+                            : (metrics.bottomBarCapsuleHeight + metrics.bottomBarPaddingBottom + 16)
 
                         // Permanently mounted host backed by RAM-only LRU WebViewPool (0ms instant switch, zero black flash)
                         WebViewContainer(

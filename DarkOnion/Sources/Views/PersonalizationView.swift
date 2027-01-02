@@ -124,6 +124,8 @@ struct PersonalizationView: View {
                             .font(ThemePalette.uiFont(16, weight: .regular))
                             .foregroundStyle(primary)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                            .layoutPriority(1)
                     }
                     .pickerStyle(.menu)
                     .tint(secondary)
@@ -145,6 +147,8 @@ struct PersonalizationView: View {
                             .font(ThemePalette.uiFont(16, weight: .regular))
                             .foregroundStyle(primary)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                            .layoutPriority(1)
                     }
                     .pickerStyle(.menu)
                     .tint(secondary)
@@ -170,6 +174,8 @@ struct PersonalizationView: View {
                             .font(ThemePalette.uiFont(16, weight: .regular))
                             .foregroundStyle(primary)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                            .layoutPriority(1)
                     }
                     .pickerStyle(.menu)
                     .tint(secondary)
@@ -223,10 +229,14 @@ struct PersonalizationView: View {
     private func toggleRow(_ symbol: String, _ color: Color, _ title: String, isOn: Binding<Bool>) -> some View {
         HStack(spacing: 12) {
             TelegramSquircleIcon(symbol: symbol, colors: [color], size: 29)
-            Toggle(title, isOn: isOn)
-                .font(ThemePalette.uiFont(16, weight: .regular))
-                .foregroundStyle(primary)
-                .tint(accent)
+            Toggle(isOn: isOn) {
+                Text(title)
+                    .font(ThemePalette.uiFont(16, weight: .regular))
+                    .foregroundStyle(primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+            }
+            .tint(accent)
         }
         .listRowBackground(rowBg)
     }
@@ -238,12 +248,14 @@ struct PersonalizationView: View {
                 .font(ThemePalette.uiFont(16, weight: .regular))
                 .foregroundStyle(primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.9)
+                .minimumScaleFactor(0.78)
+                .layoutPriority(1)
             Spacer(minLength: 6)
             Text(value)
                 .font(ThemePalette.uiFont(14))
                 .foregroundStyle(secondary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.80)
         }
     }
 }
