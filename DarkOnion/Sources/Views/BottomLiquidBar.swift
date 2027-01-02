@@ -17,6 +17,7 @@ struct BottomLiquidBar: View {
     @State private var capsuleDragY: CGFloat = 0
     @State private var dragAxis: Axis? = nil
     @State private var crossedSwipeThreshold = false
+    @State private var didStartSwitcherDrag = false
 
     private var isLight: Bool { settings.themeMode.resolvedIsLight }
     private var iconTint: Color { isLight ? Color(hex: "1C1C1E") : .white }
@@ -381,14 +382,17 @@ struct BottomLiquidBar: View {
             }
             .frame(height: capsuleH)
             .scaleEffect(dragScale)
-            .offset(x: capsuleDragX, y: dragAxis == .vertical ? max(-24, min(20, capsuleDragY * 0.22)) : 0)
+            .offset(
+                x: capsuleDragX,
+                y: dragAxis == .vertical ? (capsuleDragY > 0 ? min(18, capsuleDragY * 0.20) : max(-8, capsuleDragY * 0.05)) : 0
+            )
             .simultaneousGesture(
-                DragGesture(minimumDistance: 12)
+                DragGesture(minimumDistance: 10, coordinateSpace: .global)
                     .onChanged { v in
                         let dx = v.translation.width
                         let dy = v.translation.height
                         if dragAxis == nil {
-                            if abs(dy) > 10 || abs(dx) > 10 {
+                            if abs(dy) > 8 || abs(dx) > 10 {
                                 dragAxis = abs(dy) > abs(dx) * 1.1 ? .vertical : .horizontal
                             }
                         }
@@ -396,11 +400,14 @@ struct BottomLiquidBar: View {
                         if axis == .vertical {
                             capsuleDragX = 0
                             capsuleDragY = max(-180, min(60, dy))
-                            if dy < 0, let onChanged = onSwitcherDragChanged {
-                                let p = min(1.0, max(0.0, (-dy) / 165.0))
+                            if dy < 0 {
+                                didStartSwitcherDrag = true
+                            }
+                            if didStartSwitcherDrag, let onChanged = onSwitcherDragChanged {
+                                let p = min(1.0, max(0.0, (-dy) / 150.0))
                                 onChanged(p)
                             }
-                            let hit = dy < -56 || dy > 44
+                            let hit = dy < -48 || dy > 44
                             if hit && !crossedSwipeThreshold {
                                 crossedSwipeThreshold = true
                                 Haptics.soft()
@@ -429,7 +436,9 @@ struct BottomLiquidBar: View {
                         let pdx = v.predictedEndTranslation.width
                         let pdy = v.predictedEndTranslation.height
                         let finishedAxis = dragAxis
+                        let startedSwitcher = didStartSwitcherDrag
                         dragAxis = nil
+                        didStartSwitcherDrag = false
                         crossedSwipeThreshold = false
 
                         withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
@@ -438,12 +447,12 @@ struct BottomLiquidBar: View {
                         }
 
                         if finishedAxis == .vertical {
-                            if dy < 0, let onEnded = onSwitcherDragEnded {
-                                let p = min(1.0, max(0.0, (-dy) / 165.0))
-                                let predP = min(1.3, max(0.0, (-pdy) / 165.0))
+                            if startedSwitcher, let onEnded = onSwitcherDragEnded {
+                                let p = min(1.0, max(0.0, (-dy) / 150.0))
+                                let predP = min(1.3, max(0.0, (-pdy) / 150.0))
                                 onEnded(p, predP)
-                            } else if dy < -46 || pdy < -95 {
-                                Haptics.medium()
+                            } else if dy < -42 || pdy < -90 {
+                                Haptics.light()
                                 if let onOpenTabsOverview {
                                     onOpenTabsOverview()
                                 } else {
@@ -465,12 +474,14 @@ struct BottomLiquidBar: View {
                             } else {
                                 Haptics.soft()
                             }
+                        } else if startedSwitcher, let onEnded = onSwitcherDragEnded {
+                            onEnded(0, 0)
                         }
                     }
             )
 
             // RIGHT: Tabs Button (stays visible & compact when bar shrinks on scroll, just like Safari!)
-            let realTabCount = store.visibleBadgeCount
+            let realTabCount = store.tabs(for: .regular).filter { $0.url != nil }.count
             Button {
                 Haptics.medium()
                 if let onOpenTabsOverview {
@@ -493,7 +504,7 @@ struct BottomLiquidBar: View {
                             .contentTransition(.numericText())
                             .padding(.horizontal, collapsed ? 3.5 : 4.5)
                             .padding(.vertical, collapsed ? 1.0 : 1.5)
-                            .background(Capsule().fill(isPrivateScope ? Color(hex: "818CF8") : iconTint))
+                            .background(Capsule().fill(iconTint))
                             .offset(x: collapsed ? 11 : 13, y: collapsed ? -10 : -12)
                             .animation(Motion.snappy(reduced: settings.reducedMotionOverride), value: realTabCount)
                     }
@@ -502,9 +513,12 @@ struct BottomLiquidBar: View {
             }
             .buttonStyle(LiquidPressStyle(reduced: settings.reducedMotionOverride))
             .contextMenu {
-                Button(L10n.t("Новая вкладка", "New Tab"), systemImage: "plus") { store.newTab(scope: .regular) }
+                Button(L10n.t("Новая вкладка", "New Tab"), systemImage: "plus") {
+                    store.activeScope = .regular
+                    store.activeGroupID = nil
+                    store.newTab(scope: .regular, groupID: nil)
+                }
                 Button(L10n.t("Поиск вкладок", "Search Tabs"), systemImage: "magnifyingglass") { store.showTabSearch = true }
-                Button(L10n.t("Частный доступ", "Private"), systemImage: "eyeglasses") { store.newTab(scope: .incognito) }
             }
         }
     }

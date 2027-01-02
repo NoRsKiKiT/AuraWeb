@@ -22,8 +22,8 @@ struct RootBrowserView: View {
         GeometryReader { geo in
             let metrics = DeviceMetrics(width: geo.size.width, height: geo.size.height)
             let p = max(0, min(1, switcherProgress))
-            let browserOpacity = Double(max(0, 1.0 - max(0, p - 0.62) / 0.38))
-            let barOpacity = Double(max(0, 1.0 - p * 1.45))
+            let browserOpacity = Double(max(0, 1.0 - max(0, (p - 0.12) / 0.72)))
+            let barOpacity = Double(max(0, 1.0 - p * 1.55))
 
             ZStack {
                 if !settings.hasCompletedOnboarding {
@@ -33,7 +33,7 @@ struct RootBrowserView: View {
                         .transition(.opacity)
                         .zIndex(80)
                 } else {
-                    // Always-mounted TabsOverviewView (zero first-frame mount hitch on tap/swipe-up!)
+                    // Always-mounted TabsOverviewView (zero mount hitch, zero zIndex swap!)
                     TabsOverviewView(
                         store: store,
                         settings: settings,
@@ -45,12 +45,13 @@ struct RootBrowserView: View {
                         }
                     )
                     .frame(width: geo.size.width, height: geo.size.height)
-                    .scaleEffect(0.94 + 0.06 * p)
-                    .opacity(p > 0.002 ? Double(min(1, p * 1.15)) : 0)
+                    .scaleEffect(0.93 + 0.07 * p)
+                    .offset(y: 22 * (1.0 - p))
+                    .opacity(p > 0.002 ? Double(min(1, p * 1.22)) : 0)
                     .allowsHitTesting(store.showTabsOverview || p > 0.85)
-                    .zIndex(store.showTabsOverview && p >= 0.99 ? 26 : 4)
+                    .zIndex(4)
 
-                    // Active Tab Layer (GPU-only transform during swipe-up; Tor & barInset isolated inside leaf view!)
+                    // Active Tab Layer (pure GPU transform — no per-frame RoundedRectangle mask over WKWebView!)
                     ActiveTabBrowserLayer(
                         metrics: metrics,
                         store: store,
@@ -59,9 +60,8 @@ struct RootBrowserView: View {
                         onOpenTorSheet: { store.showTorSheet = true }
                     )
                     .frame(width: geo.size.width, height: geo.size.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 24 * p, style: .continuous))
-                    .scaleEffect(1.0 - 0.16 * p)
-                    .offset(y: -46 * p)
+                    .scaleEffect(1.0 - 0.14 * p, anchor: .center)
+                    .offset(y: -48 * p)
                     .opacity(browserOpacity)
                     .allowsHitTesting(!store.showTabsOverview && p < 0.05)
                     .zIndex(8)
@@ -89,28 +89,21 @@ struct RootBrowserView: View {
                             onSwitcherDragChanged: { progress in
                                 if !isDraggingSwitcher {
                                     isDraggingSwitcher = true
-                                    if !didCaptureDragSnapshot {
-                                        didCaptureDragSnapshot = true
-                                        store.captureActiveSnapshotCommand?()
-                                    }
+                                }
+                                if progress > 0.04 && !didCaptureDragSnapshot {
+                                    didCaptureDragSnapshot = true
+                                    store.captureActiveSnapshotCommand?()
                                 }
                                 switcherProgress = progress
                             },
                             onSwitcherDragEnded: { progress, predictedProgress in
                                 isDraggingSwitcher = false
                                 didCaptureDragSnapshot = false
-                                let shouldOpen = progress > 0.30 || predictedProgress > 0.48
-                                if shouldOpen {
-                                    Haptics.light()
-                                    withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
-                                        switcherProgress = 1.0
-                                        store.showTabsOverview = true
-                                    }
-                                } else {
-                                    withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
-                                        switcherProgress = 0.0
-                                        store.showTabsOverview = false
-                                    }
+                                let shouldOpen = progress > 0.26 || predictedProgress > 0.44
+                                Haptics.light()
+                                withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                                    switcherProgress = shouldOpen ? 1.0 : 0.0
+                                    store.showTabsOverview = shouldOpen
                                 }
                             },
                             onOpenTabsOverview: {
@@ -119,10 +112,10 @@ struct RootBrowserView: View {
                         )
                     }
                     .ignoresSafeArea(.keyboard, edges: .bottom)
-                    .offset(y: 26 * p)
-                    .scaleEffect(1.0 - 0.06 * p, anchor: .bottom)
+                    .offset(y: -24 * p)
+                    .scaleEffect(1.0 - 0.05 * p, anchor: .bottom)
                     .opacity(barOpacity)
-                    .allowsHitTesting(!store.showTabsOverview && p < 0.75)
+                    .allowsHitTesting(!store.showTabsOverview && p < 0.55)
                     .zIndex(12)
 
                     // Keyboard-aware floating banners (password prompt, autofill pill, toast)
