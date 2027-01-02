@@ -13,10 +13,10 @@ final class WebViewPool {
         let scope: TabScope
         let securitySignature: String
         let webView: WKWebView
-        let coordinator: WebViewContainer.Coordinator
+        let coordinator: WebViewContainer.TabCoordinator
         var lastUsedAt: Date = Date()
 
-        init(tabID: UUID, scope: TabScope, securitySignature: String, webView: WKWebView, coordinator: WebViewContainer.Coordinator) {
+        init(tabID: UUID, scope: TabScope, securitySignature: String, webView: WKWebView, coordinator: WebViewContainer.TabCoordinator) {
             self.tabID = tabID
             self.scope = scope
             self.securitySignature = securitySignature
@@ -329,7 +329,7 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         // Pool miss (or stale scope/securitySignature): build a fresh isolated WKWebView
-        let coord = Coordinator(self, tab: tab, url: url)
+        let coord = TabCoordinator(self, tab: tab, url: url)
         let (webView, pendingRules) = buildWebView(tab: tab, url: url, coordinator: coord)
         webView.scrollView.contentInset.bottom = targetBottomInset
         webView.scrollView.verticalScrollIndicatorInsets.bottom = targetBottomInset
@@ -424,7 +424,7 @@ struct WebViewContainer: UIViewRepresentable {
         host.display(nil)
     }
 
-    private func buildWebView(tab: TabItem, url: URL, coordinator: Coordinator) -> (WKWebView, [() async -> WKContentRuleList?]) {
+    private func buildWebView(tab: TabItem, url: URL, coordinator: TabCoordinator) -> (WKWebView, [() async -> WKContentRuleList?]) {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.dataDetectorTypes = settings.dataDetectorsEnabled ? [.phoneNumber, .link, .calendarEvent] : []
@@ -600,14 +600,14 @@ struct WebViewContainer: UIViewRepresentable {
         webView.scrollView.verticalScrollIndicatorInsets.bottom = 90
         webView.customUserAgent = Self.userAgent(desktop: desktop, randomize: settings.randomizeUserAgent)
 
-        let imgPress = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.handleImageLongPress(_:)))
+        let imgPress = UILongPressGestureRecognizer(target: coordinator, action: #selector(TabCoordinator.handleImageLongPress(_:)))
         imgPress.minimumPressDuration = 0.45
         imgPress.delegate = coordinator
         webView.addGestureRecognizer(imgPress)
 
         let refresh = UIRefreshControl()
         refresh.tintColor = ThemePalette.isLight ? .darkGray : UIColor.white.withAlphaComponent(0.8)
-        refresh.addTarget(coordinator, action: #selector(Coordinator.handlePullToRefresh(_:)), for: .valueChanged)
+        refresh.addTarget(coordinator, action: #selector(TabCoordinator.handlePullToRefresh(_:)), for: .valueChanged)
         refresh.isEnabled = settings.pullToRefreshEnabled
         webView.scrollView.refreshControl = refresh
 
@@ -621,7 +621,7 @@ struct WebViewContainer: UIViewRepresentable {
         return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+    final class TabCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var parent: WebViewContainer
         var tabSnapshot: TabItem
         var currentTabURL: URL

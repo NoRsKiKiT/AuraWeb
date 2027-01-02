@@ -729,6 +729,7 @@ enum AppThemeMode: String, CaseIterable, Codable, Identifiable {
     case oled = "oled"
 
     var id: String { rawValue }
+    @MainActor
     var title: String {
         switch self {
         case .system: return L10n.t("Системная", "System")
