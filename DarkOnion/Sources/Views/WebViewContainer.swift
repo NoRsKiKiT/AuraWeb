@@ -1139,7 +1139,7 @@ struct WebViewContainer: UIViewRepresentable {
                     let sourceHint = (batch["sourceLang"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                     let safeTexts = Array(texts.prefix(200))
                     Task { [weak wv] in
-                        let translated = await LiveTranslationService.shared.translateBatch(safeTexts, sourceHint: sourceHint, target: target, useTor: useTor, accurate: useAccurate)
+                        let translated = await LiveTranslationService.shared.translateBatch(safeTexts, target: target, sourceHint: sourceHint, useTor: useTor, accurate: useAccurate)
                         guard let jsonData = try? JSONSerialization.data(withJSONObject: translated, options: []),
                               let jsonStr = String(data: jsonData, encoding: .utf8) else { return }
                         await MainActor.run {
