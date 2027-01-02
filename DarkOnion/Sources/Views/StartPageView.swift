@@ -256,6 +256,10 @@ struct StartPageView: View {
                 tor.connect()
             }
         }
-        .onAppear { withAnimation { appearAnimated = true } }
+        .onAppear {
+            withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                appearAnimated = true
+            }
+        }
     }
 }

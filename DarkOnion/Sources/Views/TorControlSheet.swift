@@ -389,7 +389,7 @@ struct TorControlSheet: View {
                         .stroke(statusAccent, style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
                         .rotationEffect(.degrees(orbitSpin ? 270 : -90))
                         .frame(width: 62, height: 62)
-                        .animation(settings.reducedMotionOverride ? nil : .spring(response: 0.4, dampingFraction: 0.85), value: progressValue)
+                        .animation(settings.reducedMotionOverride ? nil : .spring(response: 0.64, dampingFraction: 0.93), value: progressValue)
 
                     Circle()
                         .fill(tor.phase == .disconnected ? (isLight ? Color(hex: "F2F2F7") : Color(hex: "2C2C2E")) : statusAccent)

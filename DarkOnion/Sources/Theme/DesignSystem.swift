@@ -82,7 +82,7 @@ final class WallpaperThemeEngine: ObservableObject {
 
         if !sampleWallpaper {
             let derived = Self.derivePalette(from: fallbackAccent)
-            withAnimation(.easeInOut(duration: 0.28)) {
+            withAnimation(.easeInOut(duration: 0.56)) {
                 self.apply(derived)
             }
             return
@@ -90,13 +90,13 @@ final class WallpaperThemeEngine: ObservableObject {
 
         if wallpaper == .pureBlack {
             let derived = Self.derivePalette(from: fallbackAccent)
-            withAnimation(.easeInOut(duration: 0.28)) {
+            withAnimation(.easeInOut(duration: 0.56)) {
                 self.apply(derived)
             }
             return
         }
         if let hit = cachedTokens[key] {
-            withAnimation(.easeInOut(duration: 0.30)) {
+            withAnimation(.easeInOut(duration: 0.58)) {
                 apply(hit)
             }
             return
@@ -113,7 +113,7 @@ final class WallpaperThemeEngine: ObservableObject {
                 guard let self else { return }
                 self.cachedTokens[key] = extracted
                 if self.lastKey == key {
-                    withAnimation(.easeInOut(duration: 0.35)) {
+                    withAnimation(.easeInOut(duration: 0.62)) {
                         self.apply(extracted)
                     }
                 }
@@ -604,28 +604,28 @@ enum Motion {
         override || UIAccessibility.isReduceMotionEnabled
     }
     static func spring(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .easeOut(duration: 0.16) : .spring(response: 0.46, dampingFraction: 0.90)
+        isReduced(reduced) ? .easeOut(duration: 0.16) : .spring(response: 0.66, dampingFraction: 0.94)
     }
     static func switcher(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .easeOut(duration: 0.18) : .spring(response: 0.48, dampingFraction: 0.90)
+        isReduced(reduced) ? .easeOut(duration: 0.18) : .spring(response: 0.72, dampingFraction: 0.94)
     }
     static func interactive(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .easeOut(duration: 0.12) : .interactiveSpring(response: 0.36, dampingFraction: 0.88)
+        isReduced(reduced) ? .easeOut(duration: 0.12) : .interactiveSpring(response: 0.56, dampingFraction: 0.93)
     }
     static func snappy(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .easeOut(duration: 0.12) : .spring(response: 0.38, dampingFraction: 0.90)
+        isReduced(reduced) ? .easeOut(duration: 0.12) : .spring(response: 0.54, dampingFraction: 0.93)
     }
     static func smooth(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .easeOut(duration: 0.16) : .smooth(duration: 0.42)
+        isReduced(reduced) ? .easeOut(duration: 0.16) : .smooth(duration: 0.64)
     }
     static func popover(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .easeOut(duration: 0.14) : .spring(response: 0.40, dampingFraction: 0.88)
+        isReduced(reduced) ? .easeOut(duration: 0.14) : .spring(response: 0.60, dampingFraction: 0.93)
     }
     static func progress(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .linear(duration: 0.08) : .easeOut(duration: 0.22)
+        isReduced(reduced) ? .linear(duration: 0.10) : .easeInOut(duration: 0.36)
     }
     static func press(reduced: Bool = false) -> Animation {
-        isReduced(reduced) ? .easeOut(duration: 0.08) : .spring(response: 0.22, dampingFraction: 0.82)
+        isReduced(reduced) ? .easeOut(duration: 0.10) : .spring(response: 0.36, dampingFraction: 0.88)
     }
 }
 

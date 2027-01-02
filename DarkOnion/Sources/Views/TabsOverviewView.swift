@@ -690,7 +690,7 @@ private struct TabPreviewCard: View {
                     )
             )
             .scaleEffect(isHoldingDown ? 0.955 : 1.0)
-            .animation(.easeOut(duration: 0.16), value: isHoldingDown)
+            .animation(.easeInOut(duration: 0.30), value: isHoldingDown)
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .onTapGesture {
                 guard !isClosing && abs(dragOffsetX) < 8 else { return }
@@ -759,7 +759,7 @@ private struct TabPreviewCard: View {
                     let pred = v.predictedEndTranslation.width
                     if tab.isPinned {
                         if abs(dx) > 40 { Haptics.warning() }
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { dragOffsetX = 0 }
+                        withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) { dragOffsetX = 0 }
                     } else if abs(dx) > 68 || abs(pred) > 125 {
                         isClosing = true
                         let direction: CGFloat = (abs(pred) > abs(dx) ? pred : dx) >= 0 ? 1 : -1
@@ -767,13 +767,13 @@ private struct TabPreviewCard: View {
                         withAnimation(Motion.snappy(reduced: AppSettings.shared.reducedMotionOverride)) {
                             dragOffsetX = direction * 300
                         }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
                             withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) {
                                 store.closeTab(tab)
                             }
                         }
                     } else {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { dragOffsetX = 0 }
+                        withAnimation(Motion.spring(reduced: AppSettings.shared.reducedMotionOverride)) { dragOffsetX = 0 }
                     }
                 }
         )

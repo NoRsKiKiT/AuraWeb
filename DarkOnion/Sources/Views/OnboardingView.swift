@@ -24,7 +24,7 @@ struct OnboardingView: View {
     }
 
     private var anim: Animation {
-        settings.reducedMotionOverride ? .easeOut(duration: 0.14) : .spring(response: 0.36, dampingFraction: 0.90)
+        settings.reducedMotionOverride ? .easeOut(duration: 0.16) : .spring(response: 0.64, dampingFraction: 0.94)
     }
 
     private var adBlockBinding: Binding<Bool> {
@@ -613,7 +613,7 @@ struct OnboardingView: View {
             fallbackAccent: settings.accentPalette,
             useWallpaperHue: settings.autoAccentFromWallpaper
         )
-        withAnimation(.easeInOut(duration: 0.26)) {
+        withAnimation(.easeInOut(duration: 0.54)) {
             settings.hasCompletedOnboarding = true
         }
         if settings.autoConnectTor && !tor.phase.isConnected {

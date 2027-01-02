@@ -1241,7 +1241,7 @@ private struct AuraDimmerSlider: View {
                             let finalVal = nextRatio * maxDimmer
                             localValue = finalVal
                             value = finalVal
-                            withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                            withAnimation(.spring(response: 0.38, dampingFraction: 0.90)) {
                                 isDragging = false
                             }
                         }

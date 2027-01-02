@@ -404,10 +404,10 @@ struct BottomLiquidBar: View {
                                 didStartSwitcherDrag = true
                             }
                             if didStartSwitcherDrag, let onChanged = onSwitcherDragChanged {
-                                let p = min(1.0, max(0.0, (-dy) / 150.0))
+                                let p = min(1.0, max(0.0, (-dy) / 200.0))
                                 onChanged(p)
                             }
-                            let hit = dy < -48 || dy > 44
+                            let hit = dy < -52 || dy > 44
                             if hit && !crossedSwipeThreshold {
                                 crossedSwipeThreshold = true
                                 Haptics.soft()
@@ -448,8 +448,8 @@ struct BottomLiquidBar: View {
 
                         if finishedAxis == .vertical {
                             if startedSwitcher, let onEnded = onSwitcherDragEnded {
-                                let p = min(1.0, max(0.0, (-dy) / 150.0))
-                                let predP = min(1.3, max(0.0, (-pdy) / 150.0))
+                                let p = min(1.0, max(0.0, (-dy) / 200.0))
+                                let predP = min(1.3, max(0.0, (-pdy) / 200.0))
                                 onEnded(p, predP)
                             } else if dy < -42 || pdy < -90 {
                                 Haptics.light()
