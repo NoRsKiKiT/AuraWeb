@@ -227,59 +227,63 @@ enum PageTranslationScript {
               var fgColor = parseHexColor(b.fg, '#111111');
               var linesMeta = Array.isArray(b.lines) && b.lines.length ? b.lines : null;
 
-              // 1) Paint ONLY tight per-line masks (never a huge bloated white rectangle over artwork/faces!)
+              // 1) For speech bubbles paint ONE clean soft-padded fill covering the full text block union
+              //    (so wrapped Russian never reveals stray English fragments behind line gaps, matching Safari).
+              //    For floating/transparent text over artwork keep compact rounded dark scrim.
               ctx.save();
               ctx.fillStyle = bgColor;
+              var ux = bx, uy = by, ux2 = bx + bw, uy2 = by + bh;
               if (linesMeta) {
-                if (!isFloating) {
-                  ctx.shadowColor = bgColor;
-                  ctx.shadowBlur = 2.0;
-                }
                 for (var li = 0; li < linesMeta.length; li++) {
                   var ln = linesMeta[li];
-                  var padX = isFloating ? 4 : 2.5;
-                  var padY = isFloating ? 2.5 : 2.0;
-                  var lx = Math.max(0, ln.x * cssW - padX);
-                  var ly = Math.max(0, ln.y * cssH - padY);
-                  var lw = Math.min(cssW - lx, ln.w * cssW + padX * 2);
-                  var lh = Math.min(cssH - ly, ln.h * cssH + padY * 2);
-                  drawRoundedRect(ctx, lx, ly, lw, lh, Math.min(6, lh * 0.32));
-                  ctx.fill();
+                  var lx0 = ln.x * cssW;
+                  var ly0 = ln.y * cssH;
+                  var lx1 = lx0 + ln.w * cssW;
+                  var ly1 = ly0 + ln.h * cssH;
+                  if (lx0 < ux) ux = lx0;
+                  if (ly0 < uy) uy = ly0;
+                  if (lx1 > ux2) ux2 = lx1;
+                  if (ly1 > uy2) uy2 = ly1;
                 }
-              } else {
-                var pad = isFloating ? 4 : 2.5;
-                if (!isFloating) {
-                  ctx.shadowColor = bgColor;
-                  ctx.shadowBlur = 2.0;
-                }
-                drawRoundedRect(ctx, Math.max(0, bx - pad), Math.max(0, by - pad), Math.min(cssW, bw + pad * 2), Math.min(cssH, bh + pad * 2), Math.min(8, bh * 0.25));
-                ctx.fill();
               }
+              var padX = isFloating ? 5.0 : 4.0;
+              var padY = isFloating ? 3.5 : 3.5;
+              var mx = Math.max(0, ux - padX);
+              var my = Math.max(0, uy - padY);
+              var mwBox = Math.min(cssW - mx, (ux2 - ux) + padX * 2);
+              var mhBox = Math.min(cssH - my, (uy2 - uy) + padY * 2);
+              if (!isFloating) {
+                ctx.shadowColor = bgColor;
+                ctx.shadowBlur = 2.5;
+              }
+              var cornerR = isFloating ? Math.min(8, mhBox * 0.25) : Math.min(18, Math.min(mwBox, mhBox) * 0.42);
+              drawRoundedRect(ctx, mx, my, mwBox, mhBox, cornerR);
+              ctx.fill();
               ctx.restore();
 
-              // 2) Binary-search font size so translated Russian text fits cleanly inside the tight block
-              var innerW = Math.max(12, bw);
-              var innerH = Math.max(10, bh + 2);
+              // 2) Binary-search font size so translated text fits strictly INSIDE the speech bubble bounds
+              var innerW = Math.max(12, mwBox - (isFloating ? 6 : 5));
+              var innerH = Math.max(10, mhBox - (isFloating ? 4 : 4));
               var lineCountHint = Math.max(1, b.lc || 1);
               var avgLineH = Math.max(8, (b.lh ? b.lh * cssH : bh / lineCountHint));
-              var lo = 6.5;
-              var hi = Math.min(34, Math.max(lo + 1, avgLineH * 1.15));
+              var lo = 5.5;
+              var hi = Math.min(30, Math.max(lo + 1, avgLineH * 1.10));
               var bestSize = lo;
               var bestLines = [txt];
-              var weight = isFloating ? '600' : '700';
+              var weight = isFloating ? '600' : '600';
 
-              for (var step = 0; step < 9; step++) {
+              for (var step = 0; step < 10; step++) {
                 var mid = (lo + hi) * 0.5;
                 ctx.font = weight + ' ' + mid.toFixed(1) + 'px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
                 var wrapped = wrapTextLines(ctx, txt, innerW);
-                var lineH = mid * 1.18;
+                var lineH = mid * 1.12;
                 var totalH = wrapped.length * lineH;
                 var maxLineW = 0;
                 for (var wi = 0; wi < wrapped.length; wi++) {
                   var mw = ctx.measureText(wrapped[wi]).width;
                   if (mw > maxLineW) maxLineW = mw;
                 }
-                if (totalH <= innerH * 1.08 && maxLineW <= innerW * 1.04) {
+                if (totalH <= innerH && maxLineW <= innerW) {
                   bestSize = mid;
                   bestLines = wrapped;
                   lo = mid;
@@ -293,10 +297,10 @@ enum PageTranslationScript {
               ctx.fillStyle = fgColor;
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
-              var finalLH = bestSize * 1.16;
+              var finalLH = bestSize * 1.12;
               var blockTextH = bestLines.length * finalLH;
-              var startY = (by + bh * 0.5) - (blockTextH * 0.5) + (finalLH * 0.5);
-              var centerX = bx + bw * 0.5;
+              var startY = (my + mhBox * 0.5) - (blockTextH * 0.5) + (finalLH * 0.5);
+              var centerX = mx + mwBox * 0.5;
               for (var ti = 0; ti < bestLines.length; ti++) {
                 ctx.fillText(bestLines[ti], centerX, startY + ti * finalLH);
               }

@@ -3,6 +3,20 @@ import Combine
 import SwiftUI
 import WebKit
 
+/// High-frequency transient UI state isolated from `BrowserStore` so scroll pixels,
+/// loading ticks, and tab-switcher drags never invalidate `RootBrowserView` or `TabsOverviewView`.
+@MainActor
+final class LiveBrowserTelemetry: ObservableObject {
+    static let shared = LiveBrowserTelemetry()
+    @Published var loadProgress: Double = 0
+    @Published var isBarCollapsed: Bool = false
+    @Published var showScrollEdgeButton: Bool = false
+    @Published var isNearPageBottom: Bool = false
+    @Published var switcherProgress: CGFloat = 0
+    @Published var isDraggingSwitcher: Bool = false
+    private init() {}
+}
+
 @MainActor
 final class BrowserStore: ObservableObject {
     static let shared = BrowserStore()
@@ -20,10 +34,25 @@ final class BrowserStore: ObservableObject {
 
     // Live UI state for active web page
     @Published var isLoading: Bool = false
-    @Published var loadProgress: Double = 0
+    var loadProgress: Double {
+        get { LiveBrowserTelemetry.shared.loadProgress }
+        set {
+            let clamped = max(0, min(1, newValue))
+            if abs(LiveBrowserTelemetry.shared.loadProgress - clamped) >= 0.005 || clamped == 0 || clamped == 1 {
+                LiveBrowserTelemetry.shared.loadProgress = clamped
+            }
+        }
+    }
     @Published var canGoBack: Bool = false
     @Published var canGoForward: Bool = false
-    @Published var isBarCollapsed: Bool = false
+    var isBarCollapsed: Bool {
+        get { LiveBrowserTelemetry.shared.isBarCollapsed }
+        set {
+            if LiveBrowserTelemetry.shared.isBarCollapsed != newValue {
+                LiveBrowserTelemetry.shared.isBarCollapsed = newValue
+            }
+        }
+    }
     @Published var addressInput: String = ""
     @Published var isEditingAddress: Bool = false
     @Published var showFindInPage: Bool = false
@@ -76,8 +105,42 @@ final class BrowserStore: ObservableObject {
     private var debouncedHistorySaveTask: Task<Void, Never>?
     var boundWebViewID: ObjectIdentifier?
 
-    // Snapshots cache for tab switcher (in-memory only)
+    // Snapshots cache for tab switcher (RAM-only NSCache, off-main thumbnail downscale, never written to disk)
+    let tabSnapshotNSCache: NSCache<NSUUID, UIImage> = {
+        let c = NSCache<NSUUID, UIImage>()
+        c.countLimit = 24
+        return c
+    }()
     @Published var tabSnapshots: [UUID: UIImage] = [:]
+
+    func storeTabSnapshot(_ image: UIImage, for tabID: UUID, maxPixelWidth: CGFloat = 420) {
+        let key = tabID as NSUUID
+        let size = image.size
+        let maxSide = max(size.width, size.height)
+        if maxSide <= 1 { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let prepared: UIImage
+            if maxSide > maxPixelWidth {
+                let scale = maxPixelWidth / maxSide
+                let targetSize = CGSize(width: max(1, (size.width * scale).rounded()), height: max(1, (size.height * scale).rounded()))
+                if let thumb = image.preparingThumbnail(of: targetSize) {
+                    prepared = thumb
+                } else {
+                    let fmt = UIGraphicsImageRendererFormat()
+                    fmt.scale = 1.0
+                    let r = UIGraphicsImageRenderer(size: targetSize, format: fmt)
+                    prepared = r.image { _ in image.draw(in: CGRect(origin: .zero, size: targetSize)) }
+                }
+            } else {
+                prepared = image.preparingForDisplay() ?? image
+            }
+            Task { @MainActor [weak self] in
+                guard let self, self.tabs.contains(where: { $0.id == tabID }) else { return }
+                self.tabSnapshotNSCache.setObject(prepared, forKey: key)
+                self.tabSnapshots[tabID] = prepared
+            }
+        }
+    }
 
     // Weak command hooks to active WebView
     var reloadCommand: (() -> Void)?
@@ -118,8 +181,22 @@ final class BrowserStore: ObservableObject {
     @Published var isPageTranslated: Bool = false
     @Published var activePageHasOnlySecureContent: Bool = true
     @Published var isSpeakingPage: Bool = false
-    @Published var showScrollEdgeButton: Bool = false
-    @Published var isNearPageBottom: Bool = false
+    var showScrollEdgeButton: Bool {
+        get { LiveBrowserTelemetry.shared.showScrollEdgeButton }
+        set {
+            if LiveBrowserTelemetry.shared.showScrollEdgeButton != newValue {
+                LiveBrowserTelemetry.shared.showScrollEdgeButton = newValue
+            }
+        }
+    }
+    var isNearPageBottom: Bool {
+        get { LiveBrowserTelemetry.shared.isNearPageBottom }
+        set {
+            if LiveBrowserTelemetry.shared.isNearPageBottom != newValue {
+                LiveBrowserTelemetry.shared.isNearPageBottom = newValue
+            }
+        }
+    }
     @Published var activeLiveTranslateHosts: Set<String> = []
     private var pendingScrollProgress: [UUID: Double] = [:]
     private var tabsPendingScrollRestore: [UUID: String] = [:]
@@ -1117,6 +1194,7 @@ final class BrowserStore: ObservableObject {
         closeAllTabs(in: .regular, groupID: nil)
         WebViewPool.shared.purgeAll(reason: "wipe")
         tabSnapshots.removeAll()
+        tabSnapshotNSCache.removeAllObjects()
         TorManager.shared.clearLogs()
         history.removeAll()
         saveHistory()
@@ -1248,6 +1326,7 @@ final class BrowserStore: ObservableObject {
         let sensitiveIDs = tabs.filter { scopes.contains($0.scope) }.map(\.id)
         for id in sensitiveIDs {
             tabSnapshots.removeValue(forKey: id)
+            tabSnapshotNSCache.removeObject(forKey: id as NSUUID)
         }
     }
 

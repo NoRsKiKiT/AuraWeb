@@ -237,7 +237,7 @@ struct SettingsView: View {
                 case .privacy: PrivacySettingsView(settings: settings, browser: browser)
                 case .passwords: PasswordManagerView(settings: settings, isEmbedded: true)
                 case .mediaVault: VaultMediaStorageView(mediaStore: VaultMediaStore.shared, settings: settings)
-                case .personalization: PersonalizationView(settings: settings)
+                case .personalization: PersonalizationView(settings: settings, store: browser)
                 case .downloads: DownloadsView(settings: settings, isEmbedded: true)
                 case .history: HistoryView(store: browser, settings: settings, isEmbedded: true)
                 case .archive: OfflineArchiveView(store: browser, settings: settings, isEmbedded: true)

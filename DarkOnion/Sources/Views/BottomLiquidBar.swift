@@ -6,6 +6,7 @@ struct BottomLiquidBar: View {
     @ObservedObject var tor: TorManager
     @ObservedObject var settings: AppSettings
     @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
+    @ObservedObject private var telemetry = LiveBrowserTelemetry.shared
     let onVoiceTap: () -> Void
     let onOpenTorSheet: () -> Void
     var onSwitcherDragChanged: ((CGFloat) -> Void)? = nil
@@ -56,7 +57,7 @@ struct BottomLiquidBar: View {
     }
 
     var body: some View {
-        let collapsed = settings.autoHideBarOnScroll && store.isBarCollapsed && !isOnHomePage
+        let collapsed = settings.autoHideBarOnScroll && telemetry.isBarCollapsed && !isOnHomePage
         Group {
             if store.isHideElementMode && !isOnHomePage {
                 hideElementsBar
@@ -203,9 +204,9 @@ struct BottomLiquidBar: View {
                     )
 
                 if !isOnHomePage && settings.showLoadingBarOnCapsule {
-                    let showProgress = store.isLoading || (store.loadProgress > 0.02 && store.loadProgress < 1.0)
+                    let showProgress = store.isLoading || (telemetry.loadProgress > 0.02 && telemetry.loadProgress < 1.0)
                     GeometryReader { geo in
-                        let clamped = max(0.03, min(1.0, store.loadProgress))
+                        let clamped = max(0.03, min(1.0, telemetry.loadProgress))
                         Capsule()
                             .fill(wpTheme.activeAccent.opacity(0.92))
                             .frame(width: max(8, geo.size.width * clamped), height: 2.2)
@@ -215,7 +216,7 @@ struct BottomLiquidBar: View {
                     .padding(.horizontal, collapsed ? 16 : 20)
                     .padding(.bottom, 1.5)
                     .opacity(showProgress ? 1 : 0)
-                    .animation(Motion.progress(reduced: settings.reducedMotionOverride), value: store.loadProgress)
+                    .animation(Motion.progress(reduced: settings.reducedMotionOverride), value: telemetry.loadProgress)
                     .animation(Motion.smooth(reduced: settings.reducedMotionOverride), value: showProgress)
                     .allowsHitTesting(false)
                 }
@@ -249,7 +250,7 @@ struct BottomLiquidBar: View {
                         if collapsed {
                             Haptics.soft()
                             withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
-                                store.isBarCollapsed = false
+                                telemetry.isBarCollapsed = false
                             }
                             return
                         }
@@ -402,7 +403,7 @@ struct BottomLiquidBar: View {
                                     Haptics.light()
                                     store.stopCommand?()
                                     store.isLoading = false
-                                    store.loadProgress = 0
+                                    telemetry.loadProgress = 0
                                 } label: {
                                     Image(systemName: "xmark")
                                         .font(.system(size: 14, weight: .semibold))

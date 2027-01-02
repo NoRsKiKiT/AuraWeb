@@ -402,74 +402,121 @@ enum ThemePalette {
 final class WallpaperImageCache: ObservableObject {
     static let shared = WallpaperImageCache()
     @Published private(set) var cachedImage: UIImage?
-    private var cachedKey: String = ""
-    private var loadingKey: String = ""
+    @Published private(set) var cacheVersion: Int = 0
+    private let memoryCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 18
+        return c
+    }()
+    private var inFlightKeys: Set<String> = []
     private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private nonisolated(unsafe) var memoryWarningObserver: NSObjectProtocol?
 
-    private init() {}
+    private init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.memoryCache.removeAllObjects()
+                self?.cachedImage = nil
+            }
+        }
+    }
 
-    func image(forPath path: String, blurRadius: Double = 0) -> UIImage? {
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+    }
+
+    func image(forPath path: String, blurRadius: Double = 0, maxDimension: CGFloat = 1280) -> UIImage? {
         guard !path.isEmpty else {
             cachedImage = nil
-            cachedKey = ""
             return nil
         }
         let roundedBlur = (blurRadius * 2).rounded() / 2
-        let key = "file:\(path)|b:\(roundedBlur)"
-        return resolve(key: key, sourcePath: path, assetName: nil, blurRadius: roundedBlur)
+        let bucket = Int(max(200, (maxDimension / 100).rounded() * 100))
+        let key = "file:\(path)|w:\(bucket)|b:\(roundedBlur)"
+        return resolve(key: key, sourcePath: path, assetName: nil, blurRadius: roundedBlur, maxDimension: CGFloat(bucket), updatePrimary: maxDimension >= 900)
     }
 
-    func assetImage(named name: String, blurRadius: Double = 0) -> UIImage? {
+    func assetImage(named name: String, blurRadius: Double = 0, maxDimension: CGFloat = 1280) -> UIImage? {
         guard !name.isEmpty else { return nil }
         let roundedBlur = (blurRadius * 2).rounded() / 2
-        if roundedBlur < 0.5 { return UIImage(named: name) }
-        let key = "asset:\(name)|b:\(roundedBlur)"
-        return resolve(key: key, sourcePath: nil, assetName: name, blurRadius: roundedBlur)
+        let bucket = Int(max(200, (maxDimension / 100).rounded() * 100))
+        let key = "asset:\(name)|w:\(bucket)|b:\(roundedBlur)"
+        return resolve(key: key, sourcePath: nil, assetName: name, blurRadius: roundedBlur, maxDimension: CGFloat(bucket), updatePrimary: false)
     }
 
-    private func resolve(key: String, sourcePath: String?, assetName: String?, blurRadius: Double) -> UIImage? {
-        if key == cachedKey, let img = cachedImage {
-            return img
+    private static func downscaleOffMain(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+        let size = image.size
+        let maxSide = max(size.width, size.height)
+        guard maxSide > maxDimension, maxSide > 1 else {
+            return image.preparingForDisplay() ?? image
         }
-        if key != loadingKey {
-            loadingKey = key
+        let scale = maxDimension / maxSide
+        let target = CGSize(width: max(1, (size.width * scale).rounded()), height: max(1, (size.height * scale).rounded()))
+        if let thumb = image.preparingThumbnail(of: target) {
+            return thumb
+        }
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: target, format: fmt)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+    }
+
+    private func resolve(key: String, sourcePath: String?, assetName: String?, blurRadius: Double, maxDimension: CGFloat, updatePrimary: Bool) -> UIImage? {
+        let nsKey = key as NSString
+        if let hit = memoryCache.object(forKey: nsKey) {
+            return hit
+        }
+        if !inFlightKeys.contains(key) {
+            inFlightKeys.insert(key)
             DispatchQueue.global(qos: .userInitiated).async {
                 let raw: UIImage? = sourcePath.flatMap { UIImage(contentsOfFile: $0) }
                     ?? assetName.flatMap { UIImage(named: $0) }
                 guard let base = raw else {
                     DispatchQueue.main.async { [weak self] in
-                        if self?.loadingKey == key { self?.loadingKey = "" }
+                        self?.inFlightKeys.remove(key)
                     }
                     return
                 }
+                let scaled = Self.downscaleOffMain(base, maxDimension: maxDimension)
                 let output: UIImage
-                if blurRadius >= 0.5, let ci = CIImage(image: base) {
+                if blurRadius >= 0.5, let ci = CIImage(image: scaled) {
                     let clamped = ci.clampedToExtent()
                     if let filter = CIFilter(name: "CIGaussianBlur") {
                         filter.setValue(clamped, forKey: kCIInputImageKey)
                         filter.setValue(blurRadius * 1.4, forKey: kCIInputRadiusKey)
                         if let outCI = filter.outputImage?.cropped(to: ci.extent),
                            let cg = Self.ciContext.createCGImage(outCI, from: ci.extent) {
-                            output = UIImage(cgImage: cg, scale: base.scale, orientation: base.imageOrientation)
+                            output = UIImage(cgImage: cg, scale: scaled.scale, orientation: scaled.imageOrientation)
                         } else {
-                            output = base
+                            output = scaled
                         }
                     } else {
-                        output = base
+                        output = scaled
                     }
                 } else {
-                    output = base
+                    output = scaled
                 }
                 let prepared = output.preparingForDisplay() ?? output
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.loadingKey == key else { return }
-                    self.cachedKey = key
-                    self.cachedImage = prepared
-                    self.loadingKey = ""
+                    guard let self else { return }
+                    self.inFlightKeys.remove(key)
+                    self.memoryCache.setObject(prepared, forKey: nsKey)
+                    if updatePrimary {
+                        self.cachedImage = prepared
+                    }
+                    self.cacheVersion &+= 1
                 }
             }
         }
-        return key == cachedKey ? cachedImage : nil
+        return nil
     }
 }
 
@@ -1005,7 +1052,7 @@ struct WallpaperBackdrop: View {
                 ThemePalette.background(mode: settings.themeMode)
                 if settings.wallpaper == .customPhoto,
                    !settings.customWallpaperPath.isEmpty,
-                   let uiImg = wpCache.image(forPath: settings.customWallpaperPath, blurRadius: settings.wallpaperBlur) {
+                   let uiImg = wpCache.image(forPath: settings.customWallpaperPath, blurRadius: settings.wallpaperBlur, maxDimension: 1280) {
                     Image(uiImage: uiImg)
                         .resizable()
                         .scaledToFill()
@@ -1025,18 +1072,14 @@ struct WallpaperBackdrop: View {
                     }
                     Color(isLight ? .white : .black).opacity(isLight ? 0.24 : 0.42)
                 } else if settings.wallpaper != .pureBlack {
-                    Group {
-                        if settings.wallpaperBlur >= 0.5,
-                           let blurred = wpCache.assetImage(named: settings.wallpaper.rawValue, blurRadius: settings.wallpaperBlur) {
-                            Image(uiImage: blurred).resizable()
-                        } else {
-                            Image(settings.wallpaper.rawValue).resizable()
-                        }
+                    if let assetImg = wpCache.assetImage(named: settings.wallpaper.rawValue, blurRadius: settings.wallpaperBlur, maxDimension: 1280) {
+                        Image(uiImage: assetImg)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .opacity(settings.wallpaperOpacity)
+                            .clipped()
                     }
-                    .scaledToFill()
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .opacity(settings.wallpaperOpacity)
-                    .clipped()
                     if harmonyStrength > 0.01 {
                         wpTheme.activeAccent
                             .opacity(harmonyStrength * (isLight ? 0.40 : 0.72))

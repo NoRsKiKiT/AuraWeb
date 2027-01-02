@@ -3,6 +3,7 @@ import PhotosUI
 
 struct PersonalizationView: View {
     @ObservedObject var settings: AppSettings
+    @ObservedObject var store: BrowserStore
     @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
 
     private var isLight: Bool { settings.themeMode.resolvedIsLight }
@@ -18,10 +19,12 @@ struct PersonalizationView: View {
 
     var body: some View {
         List {
-            // 1. Live Preview (scrolls naturally inside List, never sticky)
+            // 1. Real Live Start Page Preview (scrolls naturally, exact 12pt spacing below title, zero giant gap)
             Section {
-                LiveBrowserPreviewCard(settings: settings, accent: accent)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                LiveBrowserPreviewCard(settings: settings, store: store, accent: accent)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 238)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     .listRowBackground(Color.clear)
             }
 
@@ -218,12 +221,13 @@ struct PersonalizationView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .listSectionSpacing(.compact)
+        .listSectionSpacing(14)
+        .contentMargins(.top, 10, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(bg.ignoresSafeArea())
         .tint(accent)
         .navigationTitle(L10n.t("Персонализация", "Personalization"))
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func toggleRow(_ symbol: String, _ color: Color, _ title: String, isOn: Binding<Bool>) -> some View {
@@ -265,6 +269,7 @@ struct PersonalizationView: View {
 private struct WallpaperPickerSubView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
+    @ObservedObject private var wpCache = WallpaperImageCache.shared
 
     @State private var wpCategory: WallpaperCategory = .all
     @State private var selectedPhotoItem: PhotosPickerItem?
@@ -330,8 +335,13 @@ private struct WallpaperPickerSubView: View {
                         } label: {
                             ZStack(alignment: .bottom) {
                                 Group {
-                                    if wp == .pureBlack { Color.black }
-                                    else { Image(wp.rawValue).resizable().scaledToFill() }
+                                    if wp == .pureBlack {
+                                        Color.black
+                                    } else if let thumb = wpCache.assetImage(named: wp.rawValue, blurRadius: 0, maxDimension: 360) {
+                                        Image(uiImage: thumb).resizable().scaledToFill()
+                                    } else {
+                                        Color(hex: "1C1C22")
+                                    }
                                 }
                                 .frame(height: 130)
                                 .clipped()
@@ -659,179 +669,260 @@ private struct StartPageGridSubView: View {
     }
 }
 
-// MARK: - Live Interactive Mini-Browser Preview Card (scrolls naturally inside List)
+// MARK: - Real Live Start Page Miniature Preview (actual wallpaper, favorites, grid, font & bar)
 
 private struct LiveBrowserPreviewCard: View {
     @ObservedObject var settings: AppSettings
+    @ObservedObject var store: BrowserStore
+    @ObservedObject private var wpCache = WallpaperImageCache.shared
     @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
     let accent: Color
 
     private var isLight: Bool { settings.themeMode.resolvedIsLight }
     private var isCompactBar: Bool { settings.bottomBarSize == .compact }
-    private var cardBg: Color {
-        switch settings.themeMode {
-        case .system: return isLight ? Color(hex: "F5F5F7") : Color(hex: "141720")
-        case .light: return Color(hex: "F5F5F7")
-        case .dark: return Color(hex: "141720")
-        case .oled: return Color.black
-        }
-    }
-    private var fg: Color { isLight ? Color(hex: "1C1C1E") : .white }
+    private var cardBg: Color { ThemePalette.background(mode: settings.themeMode) }
+    private var fg: Color { ThemePalette.primaryText(highContrast: settings.highContrastText) }
     private var harmony: Double {
         settings.harmonizeWallpaperTint && wpTheme.hasWallpaperTint ? settings.wallpaperTintStrength : 0
     }
-    private let demoIcons: [(String, Color, String)] = [
-        ("safari.fill", Color(hex: "007AFF"), "Apple"),
-        ("play.rectangle.fill", Color(hex: "FF3B30"), "YouTube"),
-        ("book.fill", Color(hex: "5856D6"), "Wiki"),
-        ("magnifyingglass", Color(hex: "34C759"), "Search")
-    ]
+
+    private var previewFavorites: [FavoriteItem] {
+        let maxCount = settings.showAddFavoriteTile ? (settings.favoriteColumns == 3 ? 5 : 7) : (settings.favoriteColumns == 3 ? 6 : 8)
+        return Array(store.favorites.prefix(maxCount))
+    }
 
     var body: some View {
-        let cols = settings.favoriteColumns
-        let tileSize: CGFloat = cols == 3 ? 28 : 24
-        let iconCorner = settings.favoriteIconShape.cornerRadius(for: tileSize)
-        let showBarHeight: CGFloat = isCompactBar ? 22 : 28
+        let cols = settings.favoriteColumns == 3 ? 3 : 4
+        let iconScale = CGFloat(max(0.85, min(1.15, settings.favoriteIconScale)))
+        let tileSize: CGFloat = (cols == 3 ? 30 : 25) * iconScale
+        let barHeight: CGFloat = isCompactBar ? 20 : 25
+        let addCorner = settings.favoriteIconShape.cornerRadius(for: tileSize)
+        let titleWeight: Font.Weight = settings.uiFontWeightLevel == 0 ? .medium : (settings.uiFontWeightLevel == 2 ? .heavy : .bold)
+        let labelWeight: Font.Weight = settings.uiFontWeightLevel == 0 ? .regular : (settings.uiFontWeightLevel == 2 ? .semibold : .medium)
+        let labelSize: CGFloat = 7.4 * CGFloat(max(0.85, min(1.20, settings.uiFontScale)))
 
-        ZStack {
-            cardBg
-            previewWallpaperLayer
-
+        HStack {
+            Spacer(minLength: 0)
+            // Sleek thin iPhone bezel with soft wallpaper-tinted glow
             VStack(spacing: 0) {
-                HStack(alignment: .center) {
-                    Text(settings.effectiveDisguiseLabel)
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .foregroundStyle(fg)
-                    Spacer()
-                    Circle()
-                        .fill(isLight ? Color.white.opacity(0.78) : Color.white.opacity(0.16))
-                        .frame(width: 20, height: 20)
-                        .overlay(
-                            Image(systemName: "gearshape.fill")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(fg.opacity(0.85))
-                        )
+                // Mini Dynamic Island
+                Capsule()
+                    .fill(Color.black.opacity(isLight ? 0.88 : 0.96))
+                    .frame(width: 44, height: 11)
+                    .padding(.top, 7)
+
+                // Real Header (centered or left-aligned)
+                ZStack {
+                    if settings.homeHeaderCentered {
+                        Text(settings.effectiveDisguiseLabel)
+                            .font(.system(size: 13 * CGFloat(max(0.9, min(1.15, settings.uiFontScale))), weight: titleWeight, design: .rounded))
+                            .foregroundStyle(fg)
+                            .lineLimit(1)
+                    }
+                    HStack {
+                        if !settings.homeHeaderCentered {
+                            Text(settings.effectiveDisguiseLabel)
+                                .font(.system(size: 13 * CGFloat(max(0.9, min(1.15, settings.uiFontScale))), weight: titleWeight, design: .rounded))
+                                .foregroundStyle(fg)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Circle()
+                            .fill(isLight ? Color.white.opacity(0.76) : Color.white.opacity(0.16))
+                            .frame(width: 18, height: 18)
+                            .overlay(
+                                Image(systemName: "gearshape")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(fg.opacity(0.88))
+                            )
+                    }
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
 
-                Spacer(minLength: 4)
-
-                HStack(spacing: cols == 3 ? 16 : 12) {
-                    ForEach(0..<min(cols, demoIcons.count), id: \.self) { idx in
-                        let item = demoIcons[idx]
-                        VStack(spacing: 3) {
-                            RoundedRectangle(cornerRadius: iconCorner, style: .continuous)
-                                .fill(item.1.opacity(isLight ? 0.90 : 0.86))
-                                .frame(width: tileSize, height: tileSize)
-                                .overlay(
-                                    Image(systemName: item.0)
-                                        .font(.system(size: tileSize * 0.44, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                )
+                // Real Favorites Grid from BrowserStore (exact columns, shape, labels, + Add tile)
+                let items = previewFavorites
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: cols == 3 ? 10 : 7), count: cols),
+                    spacing: settings.showFavoriteLabels ? 9 : 7
+                ) {
+                    ForEach(items) { fav in
+                        VStack(spacing: 2.5) {
+                            FavoriteBrandIcon(item: fav, size: tileSize, iconShape: settings.favoriteIconShape)
                             if settings.showFavoriteLabels {
-                                Text(item.2)
-                                    .font(.system(size: 8.5, weight: .medium))
+                                Text(fav.title)
+                                    .font(.system(size: labelSize, weight: labelWeight))
+                                    .foregroundStyle(fg.opacity(0.90))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                        }
+                    }
+                    if settings.showAddFavoriteTile {
+                        VStack(spacing: 2.5) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: addCorner, style: .continuous)
+                                    .fill(isLight ? Color(hex: "E8E8ED").opacity(0.92) : (settings.themeMode == .dark ? Color(hex: "1E1E24").opacity(0.92) : Color(hex: "141418").opacity(0.92)))
+                                RoundedRectangle(cornerRadius: addCorner, style: .continuous)
+                                    .strokeBorder(isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.16), lineWidth: 0.6)
+                                Image(systemName: "plus")
+                                    .font(.system(size: tileSize * 0.36, weight: .medium))
+                                    .foregroundStyle(fg.opacity(0.68))
+                            }
+                            .frame(width: tileSize, height: tileSize)
+                            if settings.showFavoriteLabels {
+                                Text(L10n.t("Добавить", "Add"))
+                                    .font(.system(size: labelSize, weight: labelWeight))
                                     .foregroundStyle(fg.opacity(0.78))
                                     .lineLimit(1)
                             }
                         }
                     }
                 }
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
 
-                Spacer(minLength: 6)
+                Spacer(minLength: 4)
 
-                HStack(spacing: 6) {
+                // Real Bottom Bar Miniature (Liquid Glass 3-piece vs Compact)
+                HStack(spacing: 5) {
                     if !isCompactBar {
                         Circle()
-                            .fill(isLight ? Color.white.opacity(0.78) : Color.white.opacity(0.14))
-                            .frame(width: showBarHeight, height: showBarHeight)
+                            .fill(isLight ? Color.white.opacity(0.78) : Color.white.opacity(0.16))
+                            .frame(width: barHeight, height: barHeight)
                             .overlay(
                                 Image(systemName: "chevron.left")
-                                    .font(.system(size: 9, weight: .semibold))
+                                    .font(.system(size: 8.5, weight: .semibold))
                                     .foregroundStyle(fg.opacity(0.45))
                             )
                     }
 
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Circle()
                             .fill(ThemePalette.online)
-                            .frame(width: 6, height: 6)
+                            .frame(width: 5.5, height: 5.5)
                         RoundedRectangle(cornerRadius: 2)
-                            .fill(fg.opacity(0.30))
-                            .frame(width: 58, height: 4.5)
-                        Spacer()
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(accent)
+                            .fill(fg.opacity(0.28))
+                            .frame(maxWidth: 68)
+                            .frame(height: 4)
+                        Spacer(minLength: 0)
+                        Image(systemName: "mic")
+                            .font(.system(size: 7.5, weight: .semibold))
+                            .foregroundStyle(fg.opacity(0.72))
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: showBarHeight)
+                    .padding(.horizontal, 8)
+                    .frame(height: barHeight)
                     .background(
                         Capsule()
-                            .fill(isLight ? Color.white.opacity(0.84) : Color.white.opacity(0.14))
+                            .fill(isLight ? Color.white.opacity(0.84) : Color.white.opacity(0.16))
                             .overlay(
                                 Capsule()
-                                    .strokeBorder(accent.opacity(0.55), lineWidth: 0.9)
+                                    .strokeBorder(accent.opacity(0.58), lineWidth: 0.85)
                             )
                     )
 
                     if !isCompactBar {
                         Circle()
-                            .fill(isLight ? Color.white.opacity(0.78) : Color.white.opacity(0.14))
-                            .frame(width: showBarHeight, height: showBarHeight)
+                            .fill(isLight ? Color.white.opacity(0.78) : Color.white.opacity(0.16))
+                            .frame(width: barHeight, height: barHeight)
                             .overlay(
                                 Image(systemName: "square.on.square")
-                                    .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundStyle(fg.opacity(0.75))
+                                    .font(.system(size: 8, weight: .semibold))
+                                    .foregroundStyle(fg.opacity(0.78))
                             )
                     }
                 }
-                .padding(.horizontal, isCompactBar ? 28 : 14)
-                .padding(.bottom, 11)
+                .padding(.horizontal, isCompactBar ? 26 : 11)
+                .padding(.bottom, 9)
             }
+            .frame(width: 248, height: 226)
+            .background {
+                GeometryReader { g in
+                    ZStack {
+                        cardBg
+                        previewWallpaperLayer(width: g.size.width, height: g.size.height)
+                    }
+                    .frame(width: g.size.width, height: g.size.height)
+                    .clipped()
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                accent.opacity(isLight ? 0.42 : 0.62),
+                                (isLight ? Color.black : Color.white).opacity(isLight ? 0.14 : 0.22),
+                                accent.opacity(isLight ? 0.24 : 0.36)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 2.0
+                    )
+            )
+            .shadow(color: accent.opacity(isLight ? 0.16 : 0.28), radius: 14, y: 6)
+            Spacer(minLength: 0)
         }
-        .frame(height: 144)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.12), lineWidth: 0.8)
-        )
-        .shadow(color: Color.black.opacity(isLight ? 0.08 : 0.34), radius: 10, y: 4)
+        .frame(height: 238)
+        .environment(\.colorScheme, isLight ? .light : .dark)
         .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.themeMode)
         .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.accentPalette)
         .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.wallpaper)
+        .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.customWallpaperPath)
+        .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.harmonizeWallpaperTint)
         .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.bottomBarSize)
         .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.favoriteColumns)
         .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.favoriteIconShape)
         .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.showFavoriteLabels)
+        .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.showAddFavoriteTile)
+        .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.uiFontWeightLevel)
+        .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.uiFontScale)
     }
 
     @ViewBuilder
-    private var previewWallpaperLayer: some View {
+    private func previewWallpaperLayer(width: CGFloat, height: CGFloat) -> some View {
         let wp = settings.wallpaper
         if wp == .pureBlack {
-            Color.black.opacity(0.95)
-        } else if wp == .customPhoto, let custom = WallpaperImageCache.shared.cachedImage {
+            Color.black
+        } else if wp == .customPhoto,
+                  !settings.customWallpaperPath.isEmpty,
+                  let custom = wpCache.image(forPath: settings.customWallpaperPath, blurRadius: 0, maxDimension: 500) {
             Image(uiImage: custom)
                 .resizable()
                 .scaledToFill()
-                .opacity(isLight ? 0.36 : 0.62)
+                .frame(width: width, height: height)
+                .opacity(settings.wallpaperOpacity)
+                .clipped()
                 .overlay {
                     if harmony > 0.01 {
-                        accent.opacity(harmony * 0.45).blendMode(.color)
+                        accent.opacity(harmony * (isLight ? 0.40 : 0.62)).blendMode(.color)
                     }
                 }
-        } else if wp != .customPhoto {
-            Image(wp.rawValue)
+                .overlay(Color(isLight ? .white : .black).opacity(isLight ? 0.24 : 0.38))
+        } else if wp != .customPhoto,
+                  let preset = wpCache.assetImage(named: wp.rawValue, blurRadius: 0, maxDimension: 500) {
+            Image(uiImage: preset)
                 .resizable()
                 .scaledToFill()
-                .opacity(isLight ? 0.34 : 0.66)
+                .frame(width: width, height: height)
+                .opacity(settings.wallpaperOpacity)
+                .clipped()
                 .overlay {
                     if harmony > 0.01 {
-                        accent.opacity(harmony * 0.48).blendMode(.color)
+                        accent.opacity(harmony * (isLight ? 0.38 : 0.66)).blendMode(.color)
                     }
                 }
+                .overlay(
+                    LinearGradient(
+                        colors: isLight
+                            ? [Color.white.opacity(0.42), Color.white.opacity(0.24), Color.white.opacity(0.48)]
+                            : [Color.black.opacity(0.28), Color.black.opacity(0.12), Color.black.opacity(0.42)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
         }
     }
 }

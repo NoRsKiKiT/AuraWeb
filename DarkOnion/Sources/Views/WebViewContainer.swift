@@ -25,7 +25,7 @@ final class WebViewPool {
         }
     }
 
-    private let maxEntries = 7
+    private let maxEntries = 6
     private var entries: [UUID: Entry] = [:]
     private var lruOrder: [UUID] = []
     private var activeTabID: UUID?
@@ -883,7 +883,7 @@ struct WebViewContainer: UIViewRepresentable {
                 webView.takeSnapshot(with: snapCfg) { img, _ in
                     guard let img else { return }
                     Task { @MainActor in
-                        self.parent.store.tabSnapshots[tabID] = img
+                        self.parent.store.storeTabSnapshot(img, for: tabID, maxPixelWidth: 420)
                     }
                 }
             }
@@ -1248,12 +1248,12 @@ struct WebViewContainer: UIViewRepresentable {
                 }
                 return
             }
-            if delta > 20 {
+            if delta > 18 {
                 lastScrollOffsetY = clampedY
                 if !parent.store.isBarCollapsed {
                     withAnimation(Motion.switcher(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = true }
                 }
-            } else if delta < -14 {
+            } else if delta < -12 {
                 lastScrollOffsetY = clampedY
                 if parent.store.isBarCollapsed {
                     withAnimation(Motion.switcher(reduced: parent.settings.reducedMotionOverride)) { parent.store.isBarCollapsed = false }
@@ -1797,7 +1797,7 @@ struct WebViewContainer: UIViewRepresentable {
                 if let tabID = self.currentTabID, !(self.tabSnapshot.scope == .vault && self.parent.settings.vaultBlurPreviews) {
                     let snapCfg = WKSnapshotConfiguration(); snapCfg.snapshotWidth = 320
                     webView.takeSnapshot(with: snapCfg) { img, _ in
-                        if let img { Task { @MainActor in self.parent.store.tabSnapshots[tabID] = img } }
+                        if let img { Task { @MainActor in self.parent.store.storeTabSnapshot(img, for: tabID, maxPixelWidth: 420) } }
                     }
                 }
             }

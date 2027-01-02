@@ -2,7 +2,7 @@ import SwiftUI
 
 struct RootBrowserView: View {
     @ObservedObject var store: BrowserStore
-    @ObservedObject var tor: TorManager
+    let tor: TorManager
     @ObservedObject var bridgeStore: BridgeStore
     @ObservedObject var settings: AppSettings
     @ObservedObject var vaultAuth: VaultAuthManager
@@ -34,78 +34,42 @@ struct RootBrowserView: View {
                         .transition(.opacity)
                         .zIndex(80)
                 } else {
-                    // Always-mounted TabsOverviewView behind active shrinking browser card (zero .sheet/.fullScreenCover jank!)
-                    TabsOverviewView(
-                        store: store,
-                        settings: settings,
-                        vaultAuth: vaultAuth,
-                        isPresented: store.showTabsOverview,
-                        switcherProgress: p,
-                        onDismiss: {
-                            withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
-                                store.showTabsOverview = false
-                                switcherProgress = 0
-                            }
+                    // Lightweight host: DO NOT render heavy TabsOverviewView card grid while completely hidden!
+                    Group {
+                        if store.showTabsOverview || p > 0.004 || isDraggingSwitcher {
+                            TabsOverviewView(
+                                store: store,
+                                settings: settings,
+                                vaultAuth: vaultAuth,
+                                isPresented: store.showTabsOverview,
+                                switcherProgress: p,
+                                onDismiss: {
+                                    withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
+                                        store.showTabsOverview = false
+                                        switcherProgress = 0
+                                    }
+                                }
+                            )
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .scaleEffect(0.94 + 0.06 * p)
+                            .opacity(Double(min(1, p * 1.15)))
+                        } else {
+                            Color.clear
                         }
-                    )
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .scaleEffect(0.92 + 0.08 * p)
-                    .opacity(Double(min(1, p * 1.15)))
+                    }
                     .allowsHitTesting(store.showTabsOverview || p > 0.85)
                     .zIndex(store.showTabsOverview && p >= 0.99 ? 26 : 4)
 
-                    // Active Tab Layer (shrinks, offsets up, rounds corners smoothly on swipe-up; pooled WKWebViews NEVER recreated on tab switch!)
-                    ZStack {
-                        let currentTab = store.activeTab
-                        let currentURL = currentTab?.url
-                        let isBlockedByTor = (currentURL != nil) && (tor.shouldBlockClearnetRequests || (currentTab?.isOnion == true && !tor.hasLiveProxy))
-                        let showWebView = (currentURL != nil) && !isBlockedByTor
-                        let barCollapsed = settings.autoHideBarOnScroll && store.isBarCollapsed && (currentURL != nil)
-                        let barInset: CGFloat = barCollapsed
-                            ? (36 + max(4, metrics.bottomBarPaddingBottom - 10) + 10)
-                            : (metrics.bottomBarCapsuleHeight + metrics.bottomBarPaddingBottom + 16)
-
-                        // Permanently mounted host backed by RAM-only LRU WebViewPool (0ms instant switch, zero black flash)
-                        WebViewContainer(
-                            activeTab: currentTab,
-                            activeURL: currentURL,
-                            bottomBarInset: barInset,
-                            proxyGeneration: tor.proxyGeneration,
-                            store: store,
-                            tor: tor,
-                            settings: settings
-                        )
-                        .ignoresSafeArea(edges: .bottom)
-                        .opacity(showWebView ? 1 : 0)
-                        .allowsHitTesting(showWebView)
-                        .overlay {
-                            if showWebView && settings.comicBrightnessDimmer > 0.01 {
-                                Color.black.opacity(settings.comicBrightnessDimmer)
-                                    .allowsHitTesting(false)
-                                    .ignoresSafeArea()
-                            }
-                        }
-
-                        if let url = currentURL, isBlockedByTor {
-                            torWaitingInterstitial(url: url)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
-                        } else if currentURL == nil {
-                            StartPageView(
-                                metrics: metrics,
-                                store: store,
-                                tor: tor,
-                                settings: settings,
-                                onOpenTorSheet: { store.showTorSheet = true }
-                            )
-                            .background {
-                                WallpaperBackdrop(settings: settings)
-                            }
-                        }
-                    }
+                    // Active Tab Layer (GPU-only transform during swipe-up; Tor & barInset isolated inside leaf view!)
+                    ActiveTabBrowserLayer(
+                        metrics: metrics,
+                        store: store,
+                        tor: tor,
+                        settings: settings,
+                        onOpenTorSheet: { store.showTorSheet = true }
+                    )
                     .frame(width: geo.size.width, height: geo.size.height)
                     .clipShape(RoundedRectangle(cornerRadius: 24 * p, style: .continuous))
-                    .shadow(color: Color.black.opacity(Double(p * 0.44)), radius: 24 * p, y: 12 * p)
                     .scaleEffect(1.0 - 0.16 * p)
                     .offset(y: -46 * p)
                     .opacity(browserOpacity)
@@ -194,29 +158,29 @@ struct RootBrowserView: View {
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                     }
-                    .padding(.bottom, (settings.autoHideBarOnScroll && store.isBarCollapsed && store.activeTab?.url != nil ? 38 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 6)
+                    .modifier(BarAwareBottomPadding(
+                        metrics: metrics,
+                        settings: settings,
+                        store: store,
+                        extra: 6,
+                        collapsedHeight: 38
+                    ))
                     .opacity(barOpacity)
                     .zIndex(13)
 
-                    // Compact floating «Вверх / Вниз» pill on long pages
-                    if store.showScrollEdgeButton,
-                       store.activeTab?.url != nil,
+                    // Compact floating «Вверх / Вниз» pill on long pages (isolated telemetry observer!)
+                    if store.activeTab?.url != nil,
                        !store.isEditingAddress,
                        !store.showShieldMenu,
                        !store.showTabsOverview,
                        p < 0.05,
                        !store.isHideElementMode,
                        !store.passwordFieldFocused {
-                        VStack {
-                            Spacer()
-                            HStack {
-                                Spacer()
-                                scrollEdgePill
-                            }
-                        }
-                        .padding(.trailing, max(12, metrics.horizontalPadding - 2))
-                        .padding(.bottom, (settings.autoHideBarOnScroll && store.isBarCollapsed ? 36 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 14)
-                        .transition(.scale(scale: 0.85, anchor: .trailing).combined(with: .opacity))
+                        ScrollEdgePillOverlay(
+                            metrics: metrics,
+                            store: store,
+                            settings: settings
+                        )
                         .zIndex(14)
                     }
 
@@ -369,9 +333,6 @@ struct RootBrowserView: View {
                     store.isBarCollapsed = false
                 }
             }
-        }
-        .onChange(of: WebViewContainer.securitySignature(tor: tor, settings: settings)) { _, sig in
-            WebViewPool.shared.syncSecuritySignature(sig)
         }
         .sheet(isPresented: $store.showAddFavoriteSheet) { AddFavoriteSheet(store: store, settings: settings) }
         .sheet(isPresented: $store.showBookmarksSheet) { BookmarksManagerView(store: store, settings: settings) }
@@ -1342,3 +1303,184 @@ private extension TorConnectionPhase {
 extension Notification.Name {
     static let darkOnionComicScroll = Notification.Name("darkOnionComicScroll")
 }
+
+// MARK: - Isolated Performance Layers (prevent Tor logs, loadProgress & scroll pixels from redrawing RootBrowserView/TabsOverviewView)
+
+private struct ActiveTabBrowserLayer: View {
+    let metrics: DeviceMetrics
+    @ObservedObject var store: BrowserStore
+    @ObservedObject var tor: TorManager
+    @ObservedObject var settings: AppSettings
+    @ObservedObject private var telemetry = LiveBrowserTelemetry.shared
+    @ObservedObject private var wpTheme = WallpaperThemeEngine.shared
+    let onOpenTorSheet: () -> Void
+
+    var body: some View {
+        let currentTab = store.activeTab
+        let currentURL = currentTab?.url
+        let isBlockedByTor = (currentURL != nil) && (tor.shouldBlockClearnetRequests || (currentTab?.isOnion == true && !tor.hasLiveProxy))
+        let showWebView = (currentURL != nil) && !isBlockedByTor
+        let barCollapsed = settings.autoHideBarOnScroll && telemetry.isBarCollapsed && (currentURL != nil)
+        let barInset: CGFloat = barCollapsed
+            ? (36 + max(4, metrics.bottomBarPaddingBottom - 10) + 10)
+            : (metrics.bottomBarCapsuleHeight + metrics.bottomBarPaddingBottom + 16)
+
+        ZStack {
+            // Permanently mounted host backed by RAM-only LRU WebViewPool (0ms instant switch, zero black flash)
+            WebViewContainer(
+                activeTab: currentTab,
+                activeURL: currentURL,
+                bottomBarInset: barInset,
+                proxyGeneration: tor.proxyGeneration,
+                store: store,
+                tor: tor,
+                settings: settings
+            )
+            .ignoresSafeArea(edges: .bottom)
+            .opacity(showWebView ? 1 : 0)
+            .allowsHitTesting(showWebView)
+            .overlay {
+                if showWebView && settings.comicBrightnessDimmer > 0.01 {
+                    Color.black.opacity(settings.comicBrightnessDimmer)
+                        .allowsHitTesting(false)
+                        .ignoresSafeArea()
+                }
+            }
+
+            if let url = currentURL, isBlockedByTor {
+                torWaitingCard(url: url)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(ThemePalette.background(mode: settings.themeMode).ignoresSafeArea())
+            } else if currentURL == nil {
+                StartPageView(
+                    metrics: metrics,
+                    store: store,
+                    tor: tor,
+                    settings: settings,
+                    onOpenTorSheet: onOpenTorSheet
+                )
+                .background {
+                    WallpaperBackdrop(settings: settings)
+                }
+            }
+        }
+        .onChange(of: WebViewContainer.securitySignature(tor: tor, settings: settings)) { _, sig in
+            WebViewPool.shared.syncSecuritySignature(sig)
+        }
+    }
+
+    private func torWaitingCard(url: URL) -> some View {
+        VStack(spacing: 18) {
+            Spacer()
+            OnionShieldGlyph(statusColor: tor.phase.isConnecting ? ThemePalette.warning : ThemePalette.danger, size: 54, isLight: ThemePalette.isLight, pulsing: tor.phase.isConnecting)
+            VStack(spacing: 6) {
+                Text(tor.phase.isConnecting ? L10n.t("Подключаем Tor…", "Connecting Tor…") : L10n.t("Ожидание сети Tor", "Waiting for Tor"))
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(ThemePalette.primaryText(highContrast: true))
+                Text(url.host ?? url.absoluteString)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .foregroundStyle(ThemePalette.secondaryText(highContrast: true))
+                    .lineLimit(1).padding(.horizontal, 36)
+            }
+            if case .connecting(let p, let summary) = tor.phase {
+                VStack(spacing: 8) {
+                    ProgressView(value: Double(p) / 100.0).tint(ThemePalette.online).frame(maxWidth: 220)
+                    Text("\(p)% • \(summary)").font(.system(size: 12.5)).foregroundStyle(ThemePalette.secondaryText(highContrast: true))
+                }
+            }
+            HStack(spacing: 10) {
+                Button { tor.connect() } label: {
+                    Text(tor.phase.isConnecting ? L10n.t("Перезапуск", "Restart") : L10n.t("Подключить Tor", "Connect Tor"))
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 20).padding(.vertical, 11).background(Capsule().fill(wpTheme.activeAccent))
+                }
+                .buttonStyle(LiquidPressStyle())
+                Button { onOpenTorSheet() } label: {
+                    Text(L10n.t("Настроить", "Configure"))
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(ThemePalette.primaryText(highContrast: true))
+                        .padding(.horizontal, 18).padding(.vertical, 11)
+                        .background(Capsule().fill(ThemePalette.surface(mode: settings.themeMode)).overlay(Capsule().strokeBorder(ThemePalette.hairline(), lineWidth: 1)))
+                }
+                .buttonStyle(LiquidPressStyle())
+            }
+            Spacer()
+        }
+        .padding(.bottom, 70)
+    }
+}
+
+private struct BarAwareBottomPadding: ViewModifier {
+    let metrics: DeviceMetrics
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var store: BrowserStore
+    @ObservedObject private var telemetry = LiveBrowserTelemetry.shared
+    let extra: CGFloat
+    let collapsedHeight: CGFloat
+
+    func body(content: Content) -> some View {
+        let collapsed = settings.autoHideBarOnScroll && telemetry.isBarCollapsed && (store.activeTab?.url != nil)
+        content.padding(.bottom, (collapsed ? collapsedHeight : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + extra)
+    }
+}
+
+private struct ScrollEdgePillOverlay: View {
+    let metrics: DeviceMetrics
+    let store: BrowserStore
+    @ObservedObject var settings: AppSettings
+    @ObservedObject private var telemetry = LiveBrowserTelemetry.shared
+
+    var body: some View {
+        if telemetry.showScrollEdgeButton {
+            let isLight = settings.themeMode.resolvedIsLight
+            let fg: Color = isLight ? Color(hex: "1C1C1E") : .white
+            let divColor: Color = isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.14)
+            let collapsed = settings.autoHideBarOnScroll && telemetry.isBarCollapsed
+
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    VStack(spacing: 0) {
+                        Button {
+                            Haptics.light()
+                            store.scrollToEdgeCommand?(true)
+                        } label: {
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(fg.opacity(telemetry.isNearPageBottom ? 1.0 : 0.78))
+                                .frame(width: 38, height: 34)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.t("Вверх", "Scroll to Top"))
+
+                        Rectangle()
+                            .fill(divColor)
+                            .frame(width: 20, height: 0.6)
+
+                        Button {
+                            Haptics.light()
+                            store.scrollToEdgeCommand?(false)
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(fg.opacity(telemetry.isNearPageBottom ? 0.35 : 0.92))
+                                .frame(width: 38, height: 34)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.t("Вниз", "Scroll to Bottom"))
+                    }
+                    .background {
+                        LiquidGlassBackground(shape: Capsule(), tintOpacity: max(0.76, settings.glassOpacity), interactive: true)
+                    }
+                    .shadow(color: .black.opacity(isLight ? 0.10 : 0.36), radius: 10, y: 4)
+                }
+            }
+            .padding(.trailing, max(12, metrics.horizontalPadding - 2))
+            .padding(.bottom, (collapsed ? 36 : metrics.bottomBarCapsuleHeight) + metrics.bottomBarPaddingBottom + 14)
+            .transition(.scale(scale: 0.85, anchor: .trailing).combined(with: .opacity))
+        }
+    }
+}
+
