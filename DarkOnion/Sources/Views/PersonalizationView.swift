@@ -19,12 +19,11 @@ struct PersonalizationView: View {
 
     var body: some View {
         List {
-            // 1. Real Live Start Page Preview (scrolls naturally, exact 12pt spacing below title, zero giant gap)
+            // 1. Real Live Start Page Preview (stretches full width, zero side margins or top gap)
             Section {
                 LiveBrowserPreviewCard(settings: settings, store: store, accent: accent)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 238)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 6, trailing: 0))
                     .listRowBackground(Color.clear)
             }
 
@@ -727,178 +726,167 @@ private struct LiveBrowserPreviewCard: View {
     var body: some View {
         let cols = settings.favoriteColumns == 3 ? 3 : 4
         let iconScale = CGFloat(max(0.85, min(1.15, settings.favoriteIconScale)))
-        let tileSize: CGFloat = (cols == 3 ? 30 : 25) * iconScale
-        let barHeight: CGFloat = isCompactBar ? 20 : 25
+        let tileSize: CGFloat = (cols == 3 ? 36 : 32) * iconScale
+        let barHeight: CGFloat = isCompactBar ? 26 : 32
         let addCorner = settings.favoriteIconShape.cornerRadius(for: tileSize)
         let titleWeight: Font.Weight = settings.uiFontWeightLevel == 0 ? .medium : (settings.uiFontWeightLevel == 2 ? .heavy : .bold)
         let labelWeight: Font.Weight = settings.uiFontWeightLevel == 0 ? .regular : (settings.uiFontWeightLevel == 2 ? .semibold : .medium)
-        let labelSize: CGFloat = 7.4 * CGFloat(max(0.85, min(1.20, settings.uiFontScale)))
+        let labelSize: CGFloat = 9.5 * CGFloat(max(0.85, min(1.20, settings.uiFontScale)))
 
-        HStack {
-            Spacer(minLength: 0)
-            // Sleek thin iPhone bezel with soft wallpaper-tinted glow
-            VStack(spacing: 0) {
-                // Mini Dynamic Island
-                Capsule()
-                    .fill(Color.black.opacity(isLight ? 0.88 : 0.96))
-                    .frame(width: 44, height: 11)
-                    .padding(.top, 7)
-
-                // Real Header (centered or left-aligned)
-                ZStack {
-                    if settings.homeHeaderCentered {
+        VStack(spacing: 0) {
+            // Real Header (centered or left-aligned)
+            ZStack {
+                if settings.homeHeaderCentered {
+                    Text(settings.effectiveDisguiseLabel)
+                        .font(.system(size: 16.5 * CGFloat(max(0.9, min(1.15, settings.uiFontScale))), weight: titleWeight, design: .rounded))
+                        .foregroundStyle(fg)
+                        .lineLimit(1)
+                }
+                HStack {
+                    if !settings.homeHeaderCentered {
                         Text(settings.effectiveDisguiseLabel)
-                            .font(.system(size: 13 * CGFloat(max(0.9, min(1.15, settings.uiFontScale))), weight: titleWeight, design: .rounded))
+                            .font(.system(size: 16.5 * CGFloat(max(0.9, min(1.15, settings.uiFontScale))), weight: titleWeight, design: .rounded))
                             .foregroundStyle(fg)
                             .lineLimit(1)
                     }
-                    HStack {
-                        if !settings.homeHeaderCentered {
-                            Text(settings.effectiveDisguiseLabel)
-                                .font(.system(size: 13 * CGFloat(max(0.9, min(1.15, settings.uiFontScale))), weight: titleWeight, design: .rounded))
-                                .foregroundStyle(fg)
+                    Spacer()
+                    Circle()
+                        .fill(isLight ? Color.white.opacity(0.78) : Color.white.opacity(0.16))
+                        .frame(width: 24, height: 24)
+                        .overlay(
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(fg.opacity(0.88))
+                        )
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+
+            // Real Favorites Grid from BrowserStore (exact columns, shape, labels, + Add tile)
+            let items = previewFavorites
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: cols == 3 ? 14 : 10), count: cols),
+                spacing: settings.showFavoriteLabels ? 11 : 10
+            ) {
+                ForEach(items) { fav in
+                    VStack(spacing: 3.5) {
+                        FavoriteBrandIcon(item: fav, size: tileSize, iconShape: settings.favoriteIconShape)
+                        if settings.showFavoriteLabels {
+                            Text(fav.title)
+                                .font(.system(size: labelSize, weight: labelWeight))
+                                .foregroundStyle(fg.opacity(0.92))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                    }
+                }
+                if settings.showAddFavoriteTile {
+                    VStack(spacing: 3.5) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: addCorner, style: .continuous)
+                                .fill(isLight ? Color(hex: "E8E8ED").opacity(0.92) : (settings.themeMode == .dark ? Color(hex: "1E1E24").opacity(0.92) : Color(hex: "141418").opacity(0.92)))
+                            RoundedRectangle(cornerRadius: addCorner, style: .continuous)
+                                .strokeBorder(isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.16), lineWidth: 0.7)
+                            Image(systemName: "plus")
+                                .font(.system(size: tileSize * 0.36, weight: .medium))
+                                .foregroundStyle(fg.opacity(0.70))
+                        }
+                        .frame(width: tileSize, height: tileSize)
+                        if settings.showFavoriteLabels {
+                            Text(L10n.t("Добавить", "Add"))
+                                .font(.system(size: labelSize, weight: labelWeight))
+                                .foregroundStyle(fg.opacity(0.80))
                                 .lineLimit(1)
                         }
-                        Spacer()
-                        Circle()
-                            .fill(isLight ? Color.white.opacity(0.76) : Color.white.opacity(0.16))
-                            .frame(width: 18, height: 18)
-                            .overlay(
-                                Image(systemName: "gearshape")
-                                    .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundStyle(fg.opacity(0.88))
-                            )
                     }
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
-
-                // Real Favorites Grid from BrowserStore (exact columns, shape, labels, + Add tile)
-                let items = previewFavorites
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: cols == 3 ? 10 : 7), count: cols),
-                    spacing: settings.showFavoriteLabels ? 9 : 7
-                ) {
-                    ForEach(items) { fav in
-                        VStack(spacing: 2.5) {
-                            FavoriteBrandIcon(item: fav, size: tileSize, iconShape: settings.favoriteIconShape)
-                            if settings.showFavoriteLabels {
-                                Text(fav.title)
-                                    .font(.system(size: labelSize, weight: labelWeight))
-                                    .foregroundStyle(fg.opacity(0.90))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
-                            }
-                        }
-                    }
-                    if settings.showAddFavoriteTile {
-                        VStack(spacing: 2.5) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: addCorner, style: .continuous)
-                                    .fill(isLight ? Color(hex: "E8E8ED").opacity(0.92) : (settings.themeMode == .dark ? Color(hex: "1E1E24").opacity(0.92) : Color(hex: "141418").opacity(0.92)))
-                                RoundedRectangle(cornerRadius: addCorner, style: .continuous)
-                                    .strokeBorder(isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.16), lineWidth: 0.6)
-                                Image(systemName: "plus")
-                                    .font(.system(size: tileSize * 0.36, weight: .medium))
-                                    .foregroundStyle(fg.opacity(0.68))
-                            }
-                            .frame(width: tileSize, height: tileSize)
-                            if settings.showFavoriteLabels {
-                                Text(L10n.t("Добавить", "Add"))
-                                    .font(.system(size: labelSize, weight: labelWeight))
-                                    .foregroundStyle(fg.opacity(0.78))
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-
-                Spacer(minLength: 4)
-
-                // Real Bottom Bar Miniature (Liquid Glass 3-piece vs Compact)
-                HStack(spacing: 5) {
-                    if !isCompactBar {
-                        Circle()
-                            .fill(isLight ? Color.white.opacity(0.78) : Color.white.opacity(0.16))
-                            .frame(width: barHeight, height: barHeight)
-                            .overlay(
-                                Image(systemName: "chevron.left")
-                                    .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundStyle(fg.opacity(0.45))
-                            )
-                    }
-
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(ThemePalette.online)
-                            .frame(width: 5.5, height: 5.5)
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(fg.opacity(0.28))
-                            .frame(maxWidth: 68)
-                            .frame(height: 4)
-                        Spacer(minLength: 0)
-                        Image(systemName: "mic")
-                            .font(.system(size: 7.5, weight: .semibold))
-                            .foregroundStyle(fg.opacity(0.72))
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: barHeight)
-                    .background(
-                        Capsule()
-                            .fill(isLight ? Color.white.opacity(0.84) : Color.white.opacity(0.16))
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(accent.opacity(0.58), lineWidth: 0.85)
-                            )
-                    )
-
-                    if !isCompactBar {
-                        Circle()
-                            .fill(isLight ? Color.white.opacity(0.78) : Color.white.opacity(0.16))
-                            .frame(width: barHeight, height: barHeight)
-                            .overlay(
-                                Image(systemName: "square.on.square")
-                                    .font(.system(size: 8, weight: .semibold))
-                                    .foregroundStyle(fg.opacity(0.78))
-                            )
-                    }
-                }
-                .padding(.horizontal, isCompactBar ? 26 : 11)
-                .padding(.bottom, 9)
-            }
-            .frame(width: 248, height: 226)
-            .background {
-                GeometryReader { g in
-                    ZStack {
-                        cardBg
-                        previewWallpaperLayer(width: g.size.width, height: g.size.height)
-                    }
-                    .frame(width: g.size.width, height: g.size.height)
-                    .clipped()
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                accent.opacity(isLight ? 0.42 : 0.62),
-                                (isLight ? Color.black : Color.white).opacity(isLight ? 0.14 : 0.22),
-                                accent.opacity(isLight ? 0.24 : 0.36)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 2.0
-                    )
-            )
-            .shadow(color: accent.opacity(isLight ? 0.16 : 0.28), radius: 14, y: 6)
-            Spacer(minLength: 0)
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+
+            Spacer(minLength: 8)
+
+            // Real Bottom Bar Miniature (Liquid Glass 3-piece vs Compact)
+            HStack(spacing: 7) {
+                if !isCompactBar {
+                    Circle()
+                        .fill(isLight ? Color.white.opacity(0.80) : Color.white.opacity(0.16))
+                        .frame(width: barHeight, height: barHeight)
+                        .overlay(
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(fg.opacity(0.46))
+                        )
+                }
+
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(ThemePalette.online)
+                        .frame(width: 7, height: 7)
+                    RoundedRectangle(cornerRadius: 2.5)
+                        .fill(fg.opacity(0.30))
+                        .frame(maxWidth: 96)
+                        .frame(height: 5)
+                    Spacer(minLength: 0)
+                    Image(systemName: "mic")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(fg.opacity(0.74))
+                }
+                .padding(.horizontal, 11)
+                .frame(height: barHeight)
+                .background(
+                    Capsule()
+                        .fill(isLight ? Color.white.opacity(0.86) : Color.white.opacity(0.16))
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(accent.opacity(0.62), lineWidth: 1.0)
+                        )
+                )
+
+                if !isCompactBar {
+                    Circle()
+                        .fill(isLight ? Color.white.opacity(0.80) : Color.white.opacity(0.16))
+                        .frame(width: barHeight, height: barHeight)
+                        .overlay(
+                            Image(systemName: "square.on.square")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(fg.opacity(0.80))
+                        )
+                }
+            }
+            .padding(.horizontal, isCompactBar ? 34 : 14)
+            .padding(.bottom, 12)
         }
+        .frame(maxWidth: .infinity)
         .frame(height: 238)
+        .background {
+            GeometryReader { g in
+                ZStack {
+                    cardBg
+                    previewWallpaperLayer(width: g.size.width, height: g.size.height)
+                }
+                .frame(width: g.size.width, height: g.size.height)
+                .clipped()
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            accent.opacity(isLight ? 0.36 : 0.56),
+                            (isLight ? Color.black : Color.white).opacity(isLight ? 0.12 : 0.18),
+                            accent.opacity(isLight ? 0.22 : 0.34)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.4
+                )
+        )
+        .shadow(color: accent.opacity(isLight ? 0.14 : 0.24), radius: 12, y: 5)
         .environment(\.colorScheme, isLight ? .light : .dark)
         .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.themeMode)
         .animation(Motion.switcher(reduced: settings.reducedMotionOverride), value: settings.accentPalette)

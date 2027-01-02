@@ -65,6 +65,7 @@ enum PageTranslationScript {
             var old = document.querySelectorAll('.__do-ocr-layer');
             for (var i = 0; i < old.length; i++) removeOverlayElement(old[i]);
             if (window.__doImgRequested) window.__doImgRequested.clear();
+            window.__doImgAttempts = {};
           }
 
           function pruneDetachedOverlays() {
@@ -246,37 +247,39 @@ enum PageTranslationScript {
                   if (ly1 > uy2) uy2 = ly1;
                 }
               }
-              var padX = isFloating ? 5.0 : 4.0;
-              var padY = isFloating ? 3.5 : 3.5;
-              var mx = Math.max(0, ux - padX);
+              var padX = isFloating ? 6.0 : 5.0;
+              var padY = isFloating ? 4.0 : 3.5;
+              var baseW = ux2 - ux;
+              var baseH = uy2 - uy;
+              // Gently widen narrow speech bubbles (e.g. vertical CJK or "WAIT" -> "ПОДОЖДИ!") so Russian stays readable instead of breaking per letter
+              var extraW = (!isFloating && txt.length >= 4 && baseW < baseH * 1.45) ? Math.min(18, Math.max(4, baseW * 0.28)) : 0;
+              var mx = Math.max(0, ux - padX - extraW * 0.5);
               var my = Math.max(0, uy - padY);
-              var mwBox = Math.min(cssW - mx, (ux2 - ux) + padX * 2);
-              var mhBox = Math.min(cssH - my, (uy2 - uy) + padY * 2);
+              var mwBox = Math.min(cssW - mx, baseW + padX * 2 + extraW);
+              var mhBox = Math.min(cssH - my, baseH + padY * 2);
               if (!isFloating) {
                 ctx.shadowColor = bgColor;
-                ctx.shadowBlur = 2.5;
+                ctx.shadowBlur = 2.0;
               }
-              var cornerR = isFloating ? Math.min(8, mhBox * 0.25) : Math.min(18, Math.min(mwBox, mhBox) * 0.42);
-              drawRoundedRect(ctx, mx, my, mwBox, mhBox, cornerR);
-              ctx.fill();
-              ctx.restore();
+              var cornerR = isFloating ? Math.min(9, mhBox * 0.28) : Math.min(18, Math.min(mwBox, mhBox) * 0.40);
 
-              // 2) Binary-search font size so translated text fits strictly INSIDE the speech bubble bounds
-              var innerW = Math.max(12, mwBox - (isFloating ? 6 : 5));
-              var innerH = Math.max(10, mhBox - (isFloating ? 4 : 4));
+              // 2) Binary-search font size with readable minimum floor so translated Russian is never microscopic
+              var innerW = Math.max(18, mwBox - (isFloating ? 8 : 6));
+              var innerH = Math.max(12, mhBox - (isFloating ? 5 : 4));
               var lineCountHint = Math.max(1, b.lc || 1);
-              var avgLineH = Math.max(8, (b.lh ? b.lh * cssH : bh / lineCountHint));
-              var lo = 5.5;
-              var hi = Math.min(30, Math.max(lo + 1, avgLineH * 1.10));
+              var avgLineH = Math.max(10, (b.lh ? b.lh * cssH : bh / lineCountHint));
+              var lo = 7.8;
+              var hi = Math.min(30, Math.max(lo + 1.5, avgLineH * 1.12));
               var bestSize = lo;
-              var bestLines = [txt];
-              var weight = isFloating ? '600' : '600';
+              var weight = isFloating ? '700' : '600';
+              ctx.font = weight + ' ' + lo.toFixed(1) + 'px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+              var bestLines = wrapTextLines(ctx, txt, innerW);
 
               for (var step = 0; step < 10; step++) {
                 var mid = (lo + hi) * 0.5;
                 ctx.font = weight + ' ' + mid.toFixed(1) + 'px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
                 var wrapped = wrapTextLines(ctx, txt, innerW);
-                var lineH = mid * 1.12;
+                var lineH = mid * 1.14;
                 var totalH = wrapped.length * lineH;
                 var maxLineW = 0;
                 for (var wi = 0; wi < wrapped.length; wi++) {
@@ -292,14 +295,21 @@ enum PageTranslationScript {
                 }
               }
 
+              // Expand pill vertically if Russian wraps onto an extra line at minimum legible size
+              var finalLH = bestSize * 1.14;
+              var blockTextH = bestLines.length * finalLH;
+              var drawH = Math.max(mhBox, Math.min(cssH - my, blockTextH + padY * 2));
+              var drawY = Math.max(0, Math.min(cssH - drawH, (my + mhBox * 0.5) - drawH * 0.5));
+              drawRoundedRect(ctx, mx, drawY, mwBox, drawH, isFloating ? Math.min(9, drawH * 0.28) : cornerR);
+              ctx.fill();
+              ctx.restore();
+
               ctx.save();
               ctx.font = weight + ' ' + bestSize.toFixed(1) + 'px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
               ctx.fillStyle = fgColor;
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
-              var finalLH = bestSize * 1.12;
-              var blockTextH = bestLines.length * finalLH;
-              var startY = (my + mhBox * 0.5) - (blockTextH * 0.5) + (finalLH * 0.5);
+              var startY = (drawY + drawH * 0.5) - (blockTextH * 0.5) + (finalLH * 0.5);
               var centerX = mx + mwBox * 0.5;
               for (var ti = 0; ti < bestLines.length; ti++) {
                 ctx.fillText(bestLines[ti], centerX, startY + ti * finalLH);
@@ -601,12 +611,23 @@ enum PageTranslationScript {
               var ctx = c.getContext('2d');
               if (!ctx) return null;
               ctx.imageSmoothingEnabled = true;
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(0, 0, cw, ch);
               ctx.drawImage(img, 0, 0, cw, ch);
-              var out = c.toDataURL('image/png');
+              var out = c.toDataURL('image/jpeg', 0.88);
               if (out && out.length > 100 && out.length <= 2800000) return out;
             } catch(e) {}
             return null;
           }
+
+          window.__doImgAttempts = window.__doImgAttempts || {};
+          window.__doMarkImageFailed = function(url) {
+            if (!url || !window.__doImgRequested) return;
+            var n = (window.__doImgAttempts && window.__doImgAttempts[url]) || 1;
+            if (n < 2) {
+              window.__doImgRequested.delete(url);
+            }
+          };
 
           function requestImageOCR(img) {
             if (!window.__doTranslateActive || !window.__doTranslateImages || window.__doTranslateSession !== mySession) return;
@@ -619,6 +640,7 @@ enum PageTranslationScript {
               img.addEventListener('load', function() { requestImageOCR(img); }, { once: true });
               return;
             }
+            window.__doImgAttempts[src] = ((window.__doImgAttempts[src]) || 0) + 1;
             window.__doImgRequested.add(src);
             var inline = tryCanvasDataURL(img);
             if (inline) {

@@ -33,29 +33,20 @@ struct RootBrowserView: View {
                         .transition(.opacity)
                         .zIndex(80)
                 } else {
-                    // Lightweight host: DO NOT render heavy TabsOverviewView card grid while completely hidden!
-                    Group {
-                        if store.showTabsOverview || p > 0.004 || isDraggingSwitcher {
-                            TabsOverviewView(
-                                store: store,
-                                settings: settings,
-                                vaultAuth: vaultAuth,
-                                isPresented: store.showTabsOverview,
-                                switcherProgress: p,
-                                onDismiss: {
-                                    withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
-                                        store.showTabsOverview = false
-                                        switcherProgress = 0
-                                    }
-                                }
-                            )
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .scaleEffect(0.94 + 0.06 * p)
-                            .opacity(Double(min(1, p * 1.15)))
-                        } else {
-                            Color.clear
+                    // Always-mounted TabsOverviewView (zero first-frame mount hitch on tap/swipe-up!)
+                    TabsOverviewView(
+                        store: store,
+                        settings: settings,
+                        vaultAuth: vaultAuth,
+                        isPresented: store.showTabsOverview,
+                        switcherProgress: p,
+                        onDismiss: {
+                            store.showTabsOverview = false
                         }
-                    }
+                    )
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .scaleEffect(0.94 + 0.06 * p)
+                    .opacity(p > 0.002 ? Double(min(1, p * 1.15)) : 0)
                     .allowsHitTesting(store.showTabsOverview || p > 0.85)
                     .zIndex(store.showTabsOverview && p >= 0.99 ? 26 : 4)
 
@@ -123,11 +114,7 @@ struct RootBrowserView: View {
                                 }
                             },
                             onOpenTabsOverview: {
-                                store.captureActiveSnapshotCommand?()
-                                withAnimation(Motion.switcher(reduced: settings.reducedMotionOverride)) {
-                                    switcherProgress = 1.0
-                                    store.showTabsOverview = true
-                                }
+                                store.showTabsOverview = true
                             }
                         )
                     }
@@ -273,7 +260,7 @@ struct RootBrowserView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                let needsWallpaper = (store.activeTab?.url == nil) || store.showTabsOverview || p > 0.01
+                let needsWallpaper = (store.activeTab?.url == nil) && !store.showTabsOverview
                 if needsWallpaper {
                     WallpaperBackdrop(settings: settings)
                 } else {

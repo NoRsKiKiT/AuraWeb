@@ -393,7 +393,7 @@ enum ImageOCRService {
                             acc + blk.text.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
                         }
                         let latinAvgConf = latinLetters > 0 ? (latinResult.1 / Double(latinLetters)) : 0
-                        if latinLetters >= 3 && latinAvgConf >= 0.48 {
+                        if latinLetters >= 14 && latinAvgConf >= 0.62 {
                             finish(latinResult.0)
                             return
                         }
@@ -409,7 +409,7 @@ enum ImageOCRService {
                         let filteredAlt = targetIsCyrillic
                             ? altResult.0.filter { !Self.looksLikeCyrillicHomoglyphNoise($0.text) }
                             : altResult.0
-                        if !filteredAlt.isEmpty && altResult.1 > latinResult.1 * 1.18 {
+                        if !filteredAlt.isEmpty && altResult.1 > latinResult.1 * 1.12 {
                             finish(filteredAlt)
                         } else {
                             finish(latinResult.0)
@@ -513,6 +513,14 @@ enum ImageOCRService {
         return 0.299 * r + 0.587 * g + 0.114 * b
     }
 
+    private static func containsCJK(_ text: String) -> Bool {
+        text.unicodeScalars.contains { sc in
+            (0x3040...0x30FF).contains(sc.value) ||
+            (0x4E00...0x9FFF).contains(sc.value) ||
+            (0xAC00...0xD7AF).contains(sc.value)
+        }
+    }
+
     private static func mergeComicBubbles(_ input: [OCRTextBlock]) -> [OCRTextBlock] {
         guard input.count > 1 else { return input }
         let sorted = input.sorted {
@@ -527,27 +535,42 @@ enum ImageOCRService {
             var placed = false
             let bb = block.boundingBox
             let lum = hexLuminance(block.bgHex)
+            let isVertCJK = containsCJK(block.text) && bb.height > bb.width * 1.35
             for idx in groups.indices {
                 guard let last = groups[idx].last else { continue }
                 let gu = groupUnions[idx]
                 let lb = last.boundingBox
                 if block.isFloatingText != last.isFloatingText { continue }
                 let isWhiteSpeech = !block.isFloatingText && lum > 0.78 && hexLuminance(last.bgHex) > 0.78
+                let sameTone = abs(lum - hexLuminance(last.bgHex)) < 0.24
+                guard sameTone else { continue }
+
+                if isVertCJK && containsCJK(last.text) && lb.height > lb.width * 1.25 {
+                    let yOverlap = min(bb.maxY, gu.maxY) - max(bb.minY, gu.minY)
+                    let minH = max(0.01, min(bb.height, gu.height))
+                    let avgW = max(0.008, (bb.width + lb.width) * 0.5)
+                    let hGap = max(gu.minX - bb.maxX, bb.minX - gu.maxX)
+                    if yOverlap / minH >= 0.45 && hGap >= -avgW * 0.35 && hGap <= avgW * 1.25 {
+                        groups[idx].append(block)
+                        groupUnions[idx] = gu.union(bb)
+                        placed = true
+                        break
+                    }
+                }
+
                 let heightRatio = max(bb.height, lb.height) / max(0.005, min(bb.height, lb.height))
-                if heightRatio > (isWhiteSpeech ? 2.6 : 2.2) { continue }
+                if heightRatio > (isWhiteSpeech ? 2.4 : 2.1) { continue }
 
                 let avgH = max(0.010, (bb.height + lb.height) * 0.5)
                 let verticalGap = min(lb.minY - bb.maxY, gu.minY - bb.maxY)
                 let xOverlap = min(bb.maxX, gu.maxX) - max(bb.minX, gu.minX)
                 let minW = max(0.01, min(bb.width, gu.width))
                 let centerDelta = abs(bb.midX - gu.midX)
-                let maxCenterDelta = max(bb.width, gu.width) * (isWhiteSpeech ? 0.60 : 0.44)
-                let sameTone = abs(lum - hexLuminance(last.bgHex)) < 0.26
+                let maxCenterDelta = max(bb.width, gu.width) * (isWhiteSpeech ? 0.52 : 0.40)
 
-                if sameTone &&
-                    verticalGap >= -avgH * 0.45 &&
-                    verticalGap <= avgH * (isWhiteSpeech ? 1.25 : 1.05) &&
-                    (xOverlap / minW >= 0.25 || centerDelta <= maxCenterDelta * 0.85) {
+                if verticalGap >= -avgH * 0.40 &&
+                    verticalGap <= avgH * (isWhiteSpeech ? 0.95 : 0.85) &&
+                    (xOverlap / minW >= 0.28 || centerDelta <= maxCenterDelta * 0.85) {
                     groups[idx].append(block)
                     groupUnions[idx] = gu.union(bb)
                     placed = true
@@ -562,11 +585,18 @@ enum ImageOCRService {
 
         return groups.map { group in
             guard group.count > 1 else { return group[0] }
-            let ordered = group.sorted {
-                if abs($0.boundingBox.maxY - $1.boundingBox.maxY) > ($0.boundingBox.height * 0.45) {
-                    return $0.boundingBox.maxY > $1.boundingBox.maxY
+            let allVertCJK = group.allSatisfy { containsCJK($0.text) && $0.boundingBox.height > $0.boundingBox.width * 1.25 }
+            let ordered: [OCRTextBlock]
+            if allVertCJK {
+                // Classic manga vertical reading order: right-to-left columns
+                ordered = group.sorted { $0.boundingBox.midX > $1.boundingBox.midX }
+            } else {
+                ordered = group.sorted {
+                    if abs($0.boundingBox.maxY - $1.boundingBox.maxY) > ($0.boundingBox.height * 0.45) {
+                        return $0.boundingBox.maxY > $1.boundingBox.maxY
+                    }
+                    return $0.boundingBox.minX < $1.boundingBox.minX
                 }
-                return $0.boundingBox.minX < $1.boundingBox.minX
             }
             var mergedText = ""
             var unionBox = ordered[0].boundingBox
@@ -581,6 +611,8 @@ enum ImageOCRService {
                 let piece = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if mergedText.isEmpty {
                     mergedText = piece
+                } else if allVertCJK {
+                    mergedText += piece
                 } else {
                     mergedText = Self.dehyphenateAndJoin(mergedText, piece)
                 }
@@ -678,26 +710,33 @@ enum ImageOCRService {
             }
             guard !rs.isEmpty else { return ("#FFFFFF", "#111111", false) }
 
-            // Measure fraction of clean bright speech-bubble background pixels (ignoring dark text strokes inside box)
             var brightNeutral = 0
+            var brightPastel = 0
             var darkNeutral = 0
             var coloredSamples = 0
+            var pR: [Double] = [], pG: [Double] = [], pB: [Double] = []
             for i in 0..<rs.count {
                 if lums[i] >= 195 && sats[i] < 0.16 {
                     brightNeutral += 1
+                } else if lums[i] >= 185 && sats[i] < 0.42 {
+                    brightPastel += 1
+                    pR.append(rs[i]); pG.append(gs[i]); pB.append(bs[i])
                 } else if lums[i] <= 48 && sats[i] < 0.18 {
                     darkNeutral += 1
-                } else if sats[i] >= 0.26 {
+                } else if sats[i] >= 0.28 {
                     coloredSamples += 1
                 }
             }
             let total = Double(rs.count)
-            if Double(brightNeutral) / total >= 0.34 {
-                // Crisp comic speech bubble white — never grey or black!
+            if Double(brightNeutral) / total >= 0.28 {
                 return ("#FFFFFF", "#111111", false)
             }
+            if Double(brightNeutral + brightPastel) / total >= 0.36, !pR.isEmpty {
+                let sR = pR.sorted(), sG = pG.sorted(), sB = pB.sorted()
+                let bgHex = String(format: "#%02X%02X%02X", Int(sR[sR.count / 2]), Int(sG[sG.count / 2]), Int(sB[sB.count / 2]))
+                return (bgHex, "#111111", false)
+            }
 
-            // Compute median + spread for non-white regions
             let sortedR = rs.sorted(), sortedG = gs.sorted(), sortedB = bs.sorted()
             let rMed = sortedR[sortedR.count / 2]
             let gMed = sortedG[sortedG.count / 2]
@@ -708,9 +747,8 @@ enum ImageOCRService {
             }
             let meanAbsDev = totalDev / (total * 3.0)
 
-            // Large/textured colored cover art renders as a sleek frosted pill instead of an opaque slab
             if (Double(coloredSamples) / total >= 0.28) || (meanAbsDev > 34.0 && Double(darkNeutral) / total < 0.65) {
-                return ("rgba(12,12,16,0.78)", "#FFFFFF", true)
+                return ("rgba(12,12,16,0.82)", "#FFFFFF", true)
             }
             if Double(darkNeutral) / total >= 0.50 {
                 return ("#121216", "#FFFFFF", false)

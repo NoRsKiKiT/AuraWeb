@@ -127,22 +127,19 @@ actor LiveTranslationService {
         if protectedMode {
             if case .packNotInstalled(let srcCode, let tgtCode) = nativeOutcome,
                Date().timeIntervalSince(lastFallbackWarningAt) > 25 {
-                let promptVisible = await MainActor.run { AppleTranslationBridge.shared.pendingPackDownloadPrompt != nil }
-                if !promptVisible {
-                    lastFallbackWarningAt = Date()
-                    await MainActor.run {
-                        let torWarn = (useTor || torWanted)
-                            ? L10n.t(" (Tor активен — внешний перевод заблокирован)", " (Tor active — external translation blocked)")
-                            : ""
-                        BrowserStore.shared.showToast(
-                            L10n.t(
-                                "Требуется пакет Apple \(srcCode)→\(tgtCode)\(torWarn)",
-                                "Apple \(srcCode)→\(tgtCode) pack required\(torWarn)"
-                            ),
-                            symbol: "arrow.down.circle",
-                            style: .warning
-                        )
-                    }
+                lastFallbackWarningAt = Date()
+                await MainActor.run {
+                    let torWarn = (useTor || torWanted)
+                        ? L10n.t(" (Tor активен — внешний перевод заблокирован)", " (Tor active — external translation blocked)")
+                        : ""
+                    BrowserStore.shared.showToast(
+                        L10n.t(
+                            "Требуется пакет Apple \(srcCode)→\(tgtCode)\(torWarn)",
+                            "Apple \(srcCode)→\(tgtCode) pack required\(torWarn)"
+                        ),
+                        symbol: "arrow.down.circle",
+                        style: .warning
+                    )
                 }
             }
             return (output, flags)
@@ -177,7 +174,7 @@ actor LiveTranslationService {
             for _ in 0..<min(maxConcurrent, chunks.count) { launchNext() }
             for await resolved in group {
                 for (orig, translated) in resolved {
-                    let clean = translated.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let clean = Self.decodeBasicHTMLEntities(translated).trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !clean.isEmpty, clean.lowercased() != orig.lowercased() else { continue }
                     cache["\(target)|\(accurate ? "a" : "f")|\(orig)"] = clean
                     if let indices = uniqueToIndices[orig] {
@@ -226,12 +223,45 @@ actor LiveTranslationService {
         return "auto"
     }
 
-    /// Converts SHOUTING ALL-CAPS comic text ("SOLO UN DÍA, TE VAS") to natural Sentence case
+    private static let knownAcronyms: Set<String> = [
+        "URL", "API", "PDF", "VPN", "TOR", "DNS", "SSL", "TLS", "CSS", "HTML",
+        "HTTP", "HTTPS", "JSON", "XML", "FAQ", "IOS", "MAC", "USB", "CPU", "GPU",
+        "RAM", "SSD", "DVD", "GPS", "VIP", "PRO", "MAX", "HDR", "FPS", "ID",
+        "UI", "UX", "AI", "RU", "EN", "US", "EU", "UK", "TV", "HD", "GIF", "PNG", "JPG"
+    ]
+
+    private static func decodeBasicHTMLEntities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        var s = text
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&apos;", with: "'")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+        if let re = try? NSRegularExpression(pattern: "&#(\\d+);") {
+            let matches = re.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed()
+            for m in matches {
+                if let codeRange = Range(m.range(at: 1), in: s),
+                   let fullRange = Range(m.range, in: s),
+                   let scalarVal = UInt32(s[codeRange]),
+                   let scalar = UnicodeScalar(scalarVal) {
+                    s.replaceSubrange(fullRange, with: String(scalar))
+                }
+            }
+        }
+        return s
+    }
+
+    /// Converts SHOUTING ALL-CAPS comic text ("SOLO UN DÍA, TE VAS", "WAIT!", "STOP") to natural Sentence case
     /// so neural translators recognize grammar and vocabulary instead of treating words as acronyms.
     private static func normalizeComicCase(_ input: String) -> String {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let alphaOnly = trimmed.trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespacesAndNewlines)).uppercased()
+        if knownAcronyms.contains(alphaOnly) { return trimmed }
         let letters = trimmed.unicodeScalars.filter { CharacterSet.letters.contains($0) }
-        guard letters.count >= 5 else { return trimmed }
+        guard letters.count >= 3 else { return trimmed }
         let upperCount = letters.filter { CharacterSet.uppercaseLetters.contains($0) }.count
         guard Double(upperCount) / Double(letters.count) >= 0.80 else { return trimmed }
 
@@ -365,9 +395,11 @@ actor LiveTranslationService {
                         }
                     }
                     if (single == nil || Self.looksUntranslated(original: send, candidate: single ?? "", target: target)) && allowMyMemory {
-                        if let mm = await self.fetchMyMemory(text: send, source: source, target: target, session: session),
-                           !mm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            single = mm
+                        if let mm = await self.fetchMyMemory(text: send, source: source, target: target, session: session) {
+                            let cleanMM = Self.decodeBasicHTMLEntities(mm).trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !cleanMM.isEmpty && !Self.looksUntranslated(original: send, candidate: cleanMM, target: target) {
+                                single = cleanMM
+                            }
                         }
                     }
                     guard let clean = single?.trimmingCharacters(in: .whitespacesAndNewlines), !clean.isEmpty else {

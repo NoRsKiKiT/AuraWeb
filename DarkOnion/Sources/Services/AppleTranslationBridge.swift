@@ -84,7 +84,14 @@ final class AppleTranslationBridge: ObservableObject {
     }
 
     static func detectDominantLanguage(in texts: [String]) -> String {
-        let sample = texts.prefix(32).joined(separator: " ").prefix(1600)
+        let normalized = texts.prefix(32).map { line -> String in
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            let letters = trimmed.unicodeScalars.filter { CharacterSet.letters.contains($0) }
+            guard letters.count >= 4 else { return trimmed }
+            let upper = letters.filter { CharacterSet.uppercaseLetters.contains($0) }.count
+            return Double(upper) / Double(letters.count) >= 0.78 ? trimmed.lowercased() : trimmed
+        }
+        let sample = normalized.joined(separator: " ").prefix(1600)
         guard !sample.isEmpty else { return "en" }
         let rec = NLLanguageRecognizer()
         rec.processString(String(sample))
@@ -441,6 +448,7 @@ struct AppleTranslationHostView: View {
 private struct TranslationTaskRunner: View {
     @ObservedObject var bridge: AppleTranslationBridge
     @State private var config: TranslationSession.Configuration?
+    @State private var isTaskRunning = false
 
     var body: some View {
         Color.clear
@@ -453,14 +461,35 @@ private struct TranslationTaskRunner: View {
                 if var existing = config,
                    existing.source == src,
                    existing.target == tgt {
-                    existing.invalidate()
-                    config = existing
+                    // Do NOT invalidate an already-running session for the same pair — its while loop drains the queue.
+                    if !isTaskRunning {
+                        existing.invalidate()
+                        config = existing
+                    }
                 } else {
                     bridge.markActivePair(job.pairKey)
                     config = TranslationSession.Configuration(source: src, target: tgt)
                 }
             }
             .translationTask(config) { session in
+                await MainActor.run { isTaskRunning = true }
+                defer {
+                    Task { @MainActor in
+                        isTaskRunning = false
+                        // If a job arrived right as the task exited, re-trigger runner once.
+                        if let pending = bridge.peekCurrentJob() {
+                            if var existing = config,
+                               existing.source == pending.sourceLang,
+                               existing.target == pending.targetLang {
+                                existing.invalidate()
+                                config = existing
+                            } else {
+                                bridge.markActivePair(pending.pairKey)
+                                config = TranslationSession.Configuration(source: pending.sourceLang, target: pending.targetLang)
+                            }
+                        }
+                    }
+                }
                 while let (job, currentCfg) = await MainActor.run(body: { (bridge.peekCurrentJob(), config) }) {
                     guard let job, job.sourceLang == currentCfg?.source && job.targetLang == currentCfg?.target else {
                         break

@@ -1541,7 +1541,15 @@ struct WebViewContainer: UIViewRepresentable {
                             guard wv != nil else { return }
                             Task {
                                 guard let data = await ImageOCRService.downloadImageData(from: imgURL, usingTor: useTor, referer: referer, cookieHeader: cookie, userAgent: ua, allowedLocalHost: currentHost ?? ""),
-                                      let image = UIImage(data: data) else { return }
+                                      let image = UIImage(data: data) else {
+                                    if let urlData = try? JSONSerialization.data(withJSONObject: [urlStr], options: []),
+                                       let urlJson = String(data: urlData, encoding: .utf8) {
+                                        await MainActor.run {
+                                            wv?.evaluateJavaScript("window.__doMarkImageFailed && window.__doMarkImageFailed(\(urlJson)[0]);", in: nil, in: .defaultClient, completionHandler: nil)
+                                        }
+                                    }
+                                    return
+                                }
                                 processImage(image)
                             }
                         }
